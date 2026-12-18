@@ -2,8 +2,8 @@
 # transition: the Peach, Henry, Butler and DETAIL fits, the fits of Verner et al., Werner's Gaunt factors and
 # Koester's fits to He I.
 
-include("verner_generated.jl")
-include("koester_generated.jl")
+include("vernerphotoion.jl")
+include("helium1coeff.jl")
 
 # Werner's Gaunt factors of the levels n = 1 to 3: the sign of the correction, then the coefficients
 const WERNER = ((1.0, single(0.9916), 2.71852e13, 2.26846e30), (-1.0, single(1.1050), 2.37490e14, 4.07677e28),

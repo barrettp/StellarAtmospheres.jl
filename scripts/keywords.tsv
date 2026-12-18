@@ -1,0 +1,237 @@
+keyword	name	conf	meaning
+isplin	scheme	M	formal-solution scheme: 0 second-order Feautrier, 1 spline collocation, 2 fourth-order Auer, 3 Rybicki-Hummer, 5 DFE
+irte	irte	?	not in the guides; radiative-transfer related switch
+ibc	lowerbc	M	lower-boundary treatment of Λ*: 0 approximate, >0 exact, 3 also exact derivatives
+ilmcor	λcorrection	M	Λ* correction acts on η/(κ+σ) (0) or on η/κ (1)
+ilpsct	scatprecond	M	electron-scattering correction in the preconditioning
+ilasct	scatderiv	M	electron-scattering correction in the derivatives
+djmax	ΔJmax	M	convergence limit of the internal ALI loop (DFE scheme only)
+ntrali	nali	M	number of internal ALI iterations (DFE scheme only)
+ipslte	ipslte	?	not in the guides
+ioptab	table	M	opacity-table mode: 0 none, -1 full table with EOS on the fly, -2 full table with tabulated EOS, >0 hybrid
+ifmol	molecules	M	include molecules in the equation of state (T below tmolim)
+ifentr	entropy	M	adiabatic gradient from entropy (1) or from internal energy (0)
+nfrecl	nfrecl	?	not in the guides; frequency-grid related
+ifryb	rybicki	M	iteration scheme: 0 hybrid CL/ALI, 1 simple Rybicki (LTE), 2 extended Rybicki (NLTE)
+ifrayl	rayleigh	M	Rayleigh scattering in full-table mode: >0 analytic H, He, H2; 0 off
+hcmass	hmass	M	mass of the hydrogen layer in stratified (white-dwarf) models
+radstr	radius	M	stellar radius in solar radii
+bergfc	bergfc	?	pseudocontinuum factor; guide text and table disagree on its default
+ihydpr	hydrogenprofile	M	hydrogen line broadening: 0 per line, 1 Lemke tables, 2 Tremblay-Bergeron
+iirwin	irwin	M	Irwin partition functions for T below 16000 K
+icompt	scattering	M	include Compton scattering
+izscal	zscale	M	disk vertical scale: 0 column mass, 1 geometric
+ibche	diskform	M	0 atmosphere form, 1 disk form of the equations
+ivisc	viscosity	S	viscosity mode of the disk
+alphav	αvisc	M	Shakura-Sunyaev viscosity parameter α (≤0 uses the Reynolds number)
+zeta0	ζ₀	M	viscosity exponent in the inner disk
+zeta1	ζ₁	M	viscosity exponent in the outer disk
+fractv	fractv	?	fraction of column mass for the viscosity division (<0: derived from dmvisc)
+dmvisc	dmvisc	M	column-mass fraction where the viscosity law changes
+reynum	Re	M	Reynolds number, used when αvisc ≤ 0
+ifz0	zsymmetry	M	z-structure: ≥0 symmetric, <0 diffusion; magnitude is the number of z-scale iterations
+iheso6	sixvariable	M	disks: six-variable solver
+icolhn	hcollisions	M	collisional rates for hydrogen: 0 per ICOL, 1 Przybilla-Butler, 2 Giovanardi et al.
+ifali	ali	M	ALI scheme: 0 none, 5 diagonal Λ*, 6 tridiagonal
+ifpopr	popupdate	M	population update scheme (4 is the default; others are historical)
+jali	alitype	M	ALI formal solver: 1 Rybicki-Hummer, 2 Olson-Kunasz
+ifrali	aliglobal	M	global ALI override; -1 linearizes everything
+ifalih	ifalih	?	not in the guides
+ifprec	precond	M	preconditioning: 0 none, 1 diagonal, >1 tridiagonal
+ielcor	ncorrection	M	global-iteration limit for the electron-density correction
+ichc	chargecons	M	0 abundance definition, 1 charge conservation
+irsplt	splitspecies	M	0 solve all species together, 1 one at a time
+iatref	refatom	M	index of the reference atom
+modref	refmode	M	reference level: 0 highest ion, 1 ground of the most populated ion, 2 ground of the second highest
+iacpp	ngformal	M	Ng acceleration in the formal solution (0 disables)
+iacdp	ngformalstep	M	interval of the Ng acceleration in the formal solution
+iflev	resetlte	M	reset levels to updated LTE populations
+idlte	ltedepth	M	depth index below which the levels are forced to LTE
+popzer	popzero	M	populations below this fraction are set to zero
+popzr2	popzero2	M	second population cutoff
+popzch	popzch	?	not in the guides
+nitzer	zeroiter	S	iteration limit for zeroing small quantities
+radzer	radzero	M	mean intensity below this fraction of the maximum is set to zero
+ifdiel	dielectronic	M	dielectronic recombination for smooth cross sections
+ifchtr	chargetransfer	M	charge transfer with hydrogen for Z = 2-30
+shfac	shfac	?	not in the guides
+qtlas	qlaser	S	laser-line threshold
+itlucy	itlucy	?	not in the guides
+iaclt	ngtemp	S	Ng acceleration start for temperature iterations
+iacldt	ngtempstep	S	interval of that acceleration
+ifmoff	ifmoff	M	auxiliary switch ("mostly obsolete" section)
+iover	overlap	M	line overlap in the radiative rates
+itlas	laserstart	M	iteration at which laser-line zeroing starts
+niter	niter	M	maximum number of global iterations
+nlambd	nλ	M	number of global Λ iterations (1 for LTE)
+ifrset	nfreqtable	M	number of frequencies taken from the opacity table (0 keeps the linearization frequencies)
+nd	nd	M	number of depth points
+jids	jids	?	depths used for the line-ODF grouping (0 means the default 3)
+idmfix	dmfix	M	disk starting model: 1 fixes Teff
+itndre	itndre	?	not in the guides
+nmu	nμ	M	number of angle points
+ioscor	smooth	M	oscillation smoothing of the temperature; magnitude is the deepest index
+nelsc	thermalscat	M	electron scattering: 0 exact, >0 thermal (testing)
+ihecor	hydrocorr	M	recompute total density from hydrostatic equilibrium
+ibfint	bfinterp	M	0 all frequencies, 1 continuum only with interpolated lines
+irder	derivatives	M	derivative scheme (3 is full)
+chmax	Δmax	M	convergence criterion on relative changes
+ilder	ilder	M	testing
+ibpope	ibpope	M	testing
+chmaxt	Δmaxtemp	M	convergence criterion for the temperature iterations
+nlamt	nλtemp	M	number of Λ iterations in the temperature loop
+intrpl	interpolate	M	starting-model interpolation: 0 none, >0 order+1, <0 Kurucz model
+ichang	change	M	starting-model modification: 0 none, 1 add LTE species, <0 detailed input
+ifixmo	fixmodel	M	fix the model structure (T, n_e, density)
+ifixde	fixdensity	M	fix the mass density; N and n_e may vary
+inhe	positionN	M	position of the density in the linearization vector (0 fixed)
+inre	positionT	M	position of the temperature (0 fixed)
+inpc	positionP	M	position of the pressure term (4 with convection)
+inzd	positionZ	M	position of the z-depth variable
+inse	positionS	M	position of the statistical-equilibrium block
+inmp	inmp	M	historical
+indl	positionL	M	position of the Λ term (3 with convection)
+ndre	ndre	M	radiative-equilibrium form (>0 outdated)
+taudiv	τdiv	M	Rosseland depth dividing the differential and integral forms of radiative equilibrium
+idlst	lowerboundary	M	treatment of the energy equation at the lower boundary
+nretc	nfixedT	M	surface points with fixed temperature
+iconv	convective	M	convection on (set to 1 when hmix0 > 0)
+ipress	pressure	M	0 total pressure fixed in flux derivatives, 1 computed
+itemp	tempscheme	M	temperature correction: 0 normal, 1 via the gradient in convective zones, 2 everywhere
+itmcor	itmcor	M	old, essentially obsolete
+iconre	correction	M	temperature-correction switch
+ideepc	gaphandling	M	handling of convective gaps (0-4)
+ndcgap	gapdepths	M	number of depth zones that define a gap
+crflim	crflim	?	not described in the guide
+iophmi	hminus	M	H- opacity
+ioph2p	h2plus	M	H2+ opacity
+iophem	heminus	S	He- opacity
+iopch	ch	M	CH opacity
+iopoh	oh	M	OH opacity
+ioph2m	h2minus	M	H2- opacity
+ioh2h2	ciah2h2	M	collision-induced absorption H2-H2
+ioh2he	ciah2he	M	collision-induced absorption H2-He
+ioh2h	ciah2h	M	collision-induced absorption H2-H
+iohhe	ciahhe	M	collision-induced absorption H-He
+ioplym	ioplym	?	not in the guides
+iopold	oldtable	M	read the old opacity-table header
+irwtab	irwintable	M	improved Irwin molecular partition-function table (0 original)
+moltab	moltable	M	improved molecular equilibrium table (0 Tsuji 1973)
+irsct	rayleighH	M	Rayleigh scattering by hydrogen
+irsch2	rayleighH2	M	Rayleigh scattering by H2
+irsche	rayleighHe	M	Rayleigh scattering by He
+keepop	keepopacity	M	do not drop switches that the opacity table already covers
+iquasi	quasi	M	quasi-explicit species
+nunalp	nsatα	M	number of Lyman-α satellite entries
+nunbet	nsatβ	M	number of Lyman-β satellite entries
+tqmprf	Tquasi	M	fixed temperature for the quasi-molecular profiles (testing)
+iacc	ngstart	M	iteration at which Ng acceleration starts
+iacd	ngstep	M	interval between Ng accelerations
+ksng	ksng	?	not described
+itek	kantorovich	M	iteration at which Kantorovich acceleration starts
+orelax	overrelax	M	over-relaxation factor
+iwinbl	windblanketing	M	wind blanketing (relatively obsolete)
+icomgr	greycompton	M	Compton scattering in the LTE-grey start
+icrsw	crswitch	M	obsolete collisional-radiative switching
+swpfac	swpfac	M	obsolete collisional-radiative switching
+swplim	swplim	M	obsolete collisional-radiative switching
+swpinc	swpinc	M	obsolete collisional-radiative switching
+taufir	τ₁	M	Rosseland optical depth of the first point
+taulas	τₙ	M	Rosseland optical depth of the last point
+abros0	κR₀	M	estimate of the Rosseland opacity per gram at the first point
+tsurf	Tsurf	M	surface temperature; 0 evaluates the Hopf function exactly
+albave	albedo	M	averaged wind albedo for the grey start; 0 means no wind blanketing
+dion0	ionization0	M	initial degree of ionization at the first point
+ndgrey	greynd	M	number of depth points of the grey model (0 means nd)
+idgrey	depthmode	M	depth-scale mode: 0 uses τmin and τmax, 1 explicit values, 2 table, 3 given mass scale
+nconit	nconv	M	internal iterations for the grey model with convection (10 when hmix0 > 0)
+ipring	greyoutput	M	grey-model output: 0 none, 1 final, 2 every iteration
+dm1	dm1	M	disk grey model: first column mass
+abpla0	κP₀	M	disk grey model: initial Planck opacity estimate
+abpmin	κPmin	M	disk grey model: minimum Planck opacity
+itgmax	ntemp	M	disk grey model: maximum temperature iterations
+nnewd	nnewd	M	disk grey model
+ihm	hminuscons	M	include H- in the grey-model particle and charge conservation
+ih2	h2cons	M	include H2 in the grey-model particle conservation
+ih2p	h2pluscons	M	include H2+ in the grey-model conservation
+iftene	energyterms	M	0-1 ionization energies only; >1 also partition-function terms
+trad	Trad	M	temperature of the external radiation (<0 reads a spectrum)
+wdil	Wdil	M	dilution factor of the external radiation
+tdisk	Tdisk	M	disk grey model temperature; 0 uses energy balance
+tfloor	Tfloor	M	lower limit for the temperature
+tmolim	Tmolecules	M	temperature above which molecules are dropped
+hmix0	hmix	M	mixing length in pressure scale heights; >0 turns convection on
+mltype	mltype	M	mixing-length variant (2 is ML2)
+vtb	ξ	M	microturbulent velocity
+ipturb	turbpressure	M	include turbulent pressure
+ilgder	logderivatives	M	0 arithmetic means, ≠0 geometric means
+xgrad	xgrad	M	radiation-pressure truncation: 0 automatic limit in the top 10 points
+strl1	strength1	M	line-strength grouping threshold 1
+strl2	strength2	M	line-strength grouping threshold 2
+strlx	strengthmin	M	line-strength threshold
+frcmax	νcmax	M	maximum continuum frequency (0 automatic)
+frcmin	νcmin	M	minimum continuum frequency in s⁻¹
+frlmax	νlmax	M	maximum line frequency
+frlmin	νlmin	M	lines below this frequency are put in detailed balance
+cfrmax	cνmax	M	factor for the maximum frequency (0 for disks)
+dftail	Δνtail	M	spacing fraction of the tail frequency points
+nftail	ntail	M	number of tail frequency points; the sign selects the spacing
+tsnu	tsnu	?	not in the guides
+vtnu	vtnu	?	not in the guides
+ddnu	Δνsample	M	sampling step in Doppler widths for iron lines
+ielnu	ielnu	?	not in the guides
+cnu1	νlinemax	M	maximum line frequency, in units of 1e11 Teff
+cnu2	νsamplemin	M	minimum sampling frequency
+ispodf	sampling	M	0 classical line treatment, ≥1 opacity sampling
+dpsilg	limitglobal	M	limit on relative changes
+dpsilt	limittemp	M	limit on relative temperature changes
+dpsiln	limitdensity	M	limit on relative density changes
+dpsild	limitconv	M	limit on relative changes with convection
+icomst	stimulated	M	stimulated emission in Compton scattering
+icomde	icomde	M	testing
+icombc	icombc	?	not in the guides
+icomve	eddington	M	update the Eddington factor
+icomrt	transport	M	0 Feautrier, otherwise DFE
+icmdra	linearize	M	linearize Compton scattering in radiative equilibrium
+knish	knish	M	testing
+frlcom	νlinearize	M	above this frequency all points are linearized
+ichcoo	changcooper	M	0 Hubeny et al. 2011, >0 Chang-Cooper
+ncfor1	ncfor1	M	nested iteration count
+ncfor2	ncfor2	M	nested iteration count
+nccoup	nccoup	M	nested iteration count
+ncitot	ncitot	M	nested iteration count
+ncfull	ncfull	M	outer-loop iteration count
+ifprd	redistribution	M	partial redistribution for Lyman α, Mg I and Mg II
+xpdiv	xpdiv	M	guide table and text disagree on the default
+ifpzev	ifpzev	?	not in the guides
+iprini	iprini	?	not in the guides
+idconz	topdepth	M	depth index above which convection is switched off
+intens	nintensity	M	number of directional cosines for the emergent intensities
+icoolp	cooling	M	cooling-rate output
+iprind	iprind	M	extra output, unit 17
+iprinp	iprinp	M	extra output
+ichckp	check	M	check output, unit 16
+ipopac	opacities	M	opacity output, units 85-86
+ilbc	ilbc	?	not in the guides
+iubc	iubc	?	not in the guides
+dert	δTflux	M	relative temperature step for flux derivatives
+iconrs	iconrs	M	iteration range of the correction
+imucon	imucon	M	iteration from which the additional correction acts
+ifprad	radiationpressure	M	0 radiation pressure set to zero, 1 considered
+ichanm	fixmass	M	0 fixed mass scale
+cutlym	νcutlyman	M	reset the Lyman cutoff; 0 means none
+cutbal	νcutbalmer	M	reset the Balmer cutoff; 0 means none
+ihxenb	ihxenb	?	not in the guides
+ihgom	ihgom	?	not in the guides
+hglim	hglim	?	not in the guides
+iprcrs	iprcrs	?	not in the guides
+nprcrs	nprcrs	?	not in the guides
+frtlim	frtlim	?	not in the guides
+dift	δTderiv	M	relative temperature step for numerical derivatives
+difp	δP	M	relative pressure step for numerical derivatives
+grdad0	adiabatic0	?	adiabatic gradient override
+itgrad	itgrad	?	not in the guides
+iprybh	rybickihydro	M	Rybicki hydrostatic recalculation output
+ipelch	electroncheck	M	electron-density check output
+ipeldo	electrondonors	M	electron-donor output
+ipconf	convectiveflux	M	convective-flux output

@@ -100,70 +100,19 @@ function parselogical(s::AbstractString)
 end
 
 # ---------------------------------------------------------------------------------------------------
-# keyword file (subroutine NSTPAR)
-
-const KEYWORD_SEPARATORS = (' ', '(', ')', '=', '*', '/', ',', '\t')
-
-"Words of a keyword-file record, separated as in the Fortran routine `GETWRD`."
-keywordwords(line::AbstractString) = filter(!isempty, split(line, KEYWORD_SEPARATORS))
-
-"The option names of the keyword table matching `word`, which is compared with the leading characters of each name."
-function matchoption(word::AbstractString)
-    w = uppercase(word)
-    length(w) > 6 && return nothing
-    i = findfirst(n -> startswith(uppercase(string(n)), w), OPTION_NAMES)
-    i === nothing ? nothing : OPTION_NAMES[i]
-end
-
-function optionvalue(name::Symbol, text::AbstractString)
-    T = optiontype(name)
-    try
-        T === Int ? parse(Int, text) : parsereal(Float64, text)
-    catch
-        throw(ArgumentError("invalid value `$text` for option $(uppercase(string(name)))"))
-    end
-end
-
-"""
-    parse(Options, text) -> Options
-
-Parse the contents of a TLUSTY keyword file, e.g. `"IFRYB=1, IACC=40"`. Words alternate between keyword
-and value; separators are blanks, commas, `=`, `*`, `/` and parentheses. A word that is not a keyword is
-skipped together with the value that follows it, as in the Fortran code.
-"""
-function Base.parse(::Type{Options}, text::AbstractString)
-    words = String[]
-    for line in eachline(IOBuffer(text))
-        append!(words, keywordwords(line))
-    end
-    changes = Dict{Symbol,Any}()
-    i = 1
-    while i <= length(words)
-        name = matchoption(words[i])
-        if name === nothing
-            i += 2                  # unknown keyword: skip it and its value
-        else
-            i + 1 <= length(words) || break
-            changes[name] = optionvalue(name, words[i+1])
-            i += 2
-        end
-    end
-    with(Options(); changes...)
-end
-
-Base.read(path::AbstractString, ::Type{Options}) = parse(Options, read(path, String))
-
-# ---------------------------------------------------------------------------------------------------
 # the standard input deck
 
 """
-    read(path_or_io, Spec; dir = ...) -> Spec
+    read(path_or_io, Spec; dir = ..., nfreq = nothing) -> (spec, keywords)
 
-Read a TLUSTY standard input (`.5`) deck. The keyword file named in the deck is looked up relative to `dir`
-(by default the directory of the deck) and then relative to the current directory. A deck with four numbers
-on its first line describes an accretion disk, one with two numbers a stellar atmosphere.
+Read a TLUSTY standard input (`.5`) deck. The result is the [`Spec`](@ref) of the deck and a NamedTuple with the
+keywords that its keyword file sets, by their Julia names (see [`keywords`](@ref)), so that
+`spec, kw = read("model.5", Spec)` is followed by calls like `ltegrey(spec, atoms, chem, freq; kw...)`. The keyword
+file named in the deck is looked up relative to `dir` (by default the directory of the deck) and then relative to
+the current directory. A deck with four numbers on its first line describes an accretion disk, one with two numbers
+a stellar atmosphere.
 
-The optional records that follow the ion table are read when the options ask for them: the level mapping
+The optional records that follow the ion table are read when the keywords ask for them: the level mapping
 for an old model (`ICHANG < 0`), the albedo tables (`IWINBL`) and the depth grid of the LTE-grey model
 (`IDGREY`). The albedo table of `IWINBL = 1` or `2` has one value per frequency point, a number that the deck
 does not state; pass it as `nfreq`. The hydrogen-line limits of subroutine `OPAHST` are never read, because
@@ -182,12 +131,12 @@ function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd(), nfreq::Uni
     v = take!(deck, 2)
     lte, ltgrey = parselogical(v[1]), parselogical(v[2])
     kwfile = take!(deck, 1)[1]
-    options = Options()
+    kw = (;)
     if !isempty(strip(kwfile))
         candidates = (joinpath(dir, kwfile), kwfile)
         k = findfirst(isfile, candidates)
         k === nothing && throw(ArgumentError("keyword file `$kwfile` not found (looked in $dir and the current directory)"))
-        options = read(candidates[k], Options)
+        kw = keywords(read(candidates[k], String))
     end
     nfread = parseint(take!(deck, 1)[1])
 
@@ -203,7 +152,7 @@ function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd(), nfreq::Uni
         mode, abn, modpf = parseint(v[1]), parsereal(Float64, v[2]), parseint(v[3])
         profile = Float64[]
         if abn > 1e6
-            profile = parsereal.(Float64, take!(deck, options.nd))
+            profile = parsereal.(Float64, take!(deck, setting(kw, :nd)))
         end
         push!(abundances, AbundanceSpec(mode, abn, modpf, profile))
     end
@@ -234,8 +183,8 @@ function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd(), nfreq::Uni
         push!(ions, IonSpec(atom, charge, nlev, ilast, ilvlin, nonstd, label, file, extra, ltion))
     end
 
-    spec = Spec(object, lte, ltgrey, String(strip(kwfile)), options, nfread, iabset, pfmode, abundances, ions)
-    optional!(deck, spec; nfreq)
+    spec = Spec(object, lte, ltgrey, String(strip(kwfile)), nfread, iabset, pfmode, abundances, ions)
+    (spec = optional!(deck, spec, kw; nfreq), keywords = kw)
 end
 
 # The optional records that follow the ion table, in the order in which INITIA reads them:
@@ -243,12 +192,10 @@ end
 #   OPAHST   - never read: its switches IOPHL1/IOPHL2 are not keywords in this version of the code and stay 0;
 #   albedos  - if IWINBL = 1, 2 or 3;
 #   LTEGR(D) - depth grid, if LTGREY and IDGREY asks for one.
-function optional!(deck::Deck, spec::Spec; nfreq::Union{Nothing,Integer} = nothing)
-    o = spec.options
-    r = resolve(spec)
-    nd = o.nd
+function optional!(deck::Deck, spec::Spec, kw::NamedTuple; nfreq::Union{Nothing,Integer} = nothing)
+    nd = setting(kw, :nd)
     changes = LevelChange{Float64}[]
-    if !spec.ltgrey && o.ichang < 0
+    if !spec.ltgrey && setting(kw, :change) < 0
         for _ in 1:nlevel(spec)
             v = take!(deck, 7)
             push!(changes, LevelChange(parseint.(v[1:6])..., parsereal(Float64, v[7])))
@@ -256,7 +203,7 @@ function optional!(deck::Deck, spec::Spec; nfreq::Union{Nothing,Integer} = nothi
     end
 
     blanketing = nothing
-    mode = r.options.iwinbl
+    mode = setting(kw, :Trad) != 0 ? -1 : setting(kw, :windblanketing)     # irradiation turns the wind blanketing off
     if mode == 1 || mode == 2
         nfreq === nothing && throw(ArgumentError(
             "the deck has IWINBL = $mode: its albedo table has one value for every frequency point, so the number " *
@@ -276,7 +223,7 @@ function optional!(deck::Deck, spec::Spec; nfreq::Union{Nothing,Integer} = nothi
 
     grid = nothing
     if spec.ltgrey
-        idepth = o.idgrey
+        idepth = setting(kw, :depthmode)
         n = if spec.object isa Disk
             idepth == 2 || idepth == 3 || idepth == 4 || idepth == 5 ? 1 : idepth == 6 ? 2 : 0
         else
@@ -285,9 +232,12 @@ function optional!(deck::Deck, spec::Spec; nfreq::Union{Nothing,Integer} = nothi
         n > 0 && (grid = DepthGrid(idepth, parsereal.(Float64, take!(deck, n))))
     end
 
-    Spec(spec.object, spec.lte, spec.ltgrey, spec.keywordfile, spec.options, spec.nfread, spec.iabset, spec.pfmode,
+    Spec(spec.object, spec.lte, spec.ltgrey, spec.keywordfile, spec.nfread, spec.iabset, spec.pfmode,
          spec.abundances, spec.ions, changes, blanketing, grid)
 end
+
+"The value of the keyword `name` (a Julia name) in `kw`, or its default."
+setting(kw::NamedTuple, name::Symbol) = get(kw, name, KEYWORD_DEFAULTS[name])
 
 function Base.read(path::AbstractString, ::Type{Spec}; dir::AbstractString = dirname(abspath(path)), kw...)
     open(io -> read(io, Spec; dir, kw...), path)

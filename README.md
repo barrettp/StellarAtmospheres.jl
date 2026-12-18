@@ -28,29 +28,44 @@ Phase 1 of the port (input side) is complete: the specification of a run, the ex
 ```julia
 using StellarAtmospheres
 
-spec = read("hhe35nl.5", Spec)        # a TLUSTY standard-input deck (compatibility reader)
+spec, kw = read("hhe35nl.5", Spec)    # a TLUSTY standard-input deck (compatibility reader) and its keywords
 spec.object                           # Star(35000.0, 4.0)
 levels(spec)                          # level numbering of the explicit ions
-r = resolve(spec)                     # keyword defaults and consistency rules of TLUSTY's NSTPAR
-
-opts = Options(rybicki = 1, ngstart = 40, τ₁ = 1e-8)  # the 236 TLUSTY keywords in 16 typed groups
-opts.solver.rybicki, opts.rybicki, opts.ifryb   # the same value: group path, Julia name, Fortran keyword
+kw                                    # (τ₁ = 1.0e-8, nd = 50, …): the keywords that the keyword file sets
+keywords("IFRYB=1 TAUFIR=1e-8")       # the same from text: (rybicki = 1, τ₁ = 1.0e-8)
 data = read("data/h1.dat", AtomicData; nlevels = 9)   # levels and transitions of one ion, as in the file
-model_atoms = atoms(spec; dir = ".")  # all explicit levels and transitions, numbered and with TLUSTY's defaults applied
-chem = chemistry(spec)                # elements, abundances and highest ionization stages (STATE, MODE = 0)
+model_atoms = atoms(spec; dir = ".", kw...)  # all explicit levels and transitions, numbered and with TLUSTY's defaults applied
+chem = chemistry(spec; kw...)         # elements, abundances and highest ionization stages (STATE, MODE = 0)
 electrons(chem, 1, 30000.0, 1e15)     # electron density from the LTE Saha equations (ELDENS)
 populations(model_atoms, chem, 1, 1e12, 30000.0, 1e15)  # LTE level populations (WNSTOR, SABOLF, STEQEQ)
 model = read("hhe35nl.7", Model)      # a TLUSTY model file
 write("copy.7", model)                # byte-identical to the Fortran output
 ```
 
-`src/options_generated.jl` is generated with `julia --project=. scripts/genoptions.jl [path/to/tlusty208.f]` from the
-keyword table of the Fortran source (names, order, defaults) and from `scripts/options.tsv` (group, Julia name and
-meaning of each keyword; Greek letters and subscripts are used where the physics notation has them, e.g. `τ₁` for
-`TAUFIR`). Keyword files still use the Fortran names. Rows marked `?` in the table are keywords that the TLUSTY guides
-do not describe; they keep their Fortran names. The hydrogenic
-oscillator strengths in `src/hydrogenic_generated.jl` are generated with `scripts/genhydrogenic.jl`, and the
-element and partition-function tables in `src/elements_generated.jl` and `src/partf_generated.jl` with
+## Keywords
+
+The functions take the TLUSTY keywords as keyword arguments, by their Julia names, and each function declares only
+the keywords that it uses, with the defaults and the adjustments of subroutine `NSTPAR` applied inside. Keywords that a
+function does not use are ignored, so the keywords of a keyword file can be passed on to every call:
+
+```julia
+spec, kw = read("model.5", Spec)
+atoms(spec; kw...); chemistry(spec; kw...)
+ltegrey(spec, a, chem, freq; kw..., τₙ = 100.0)    # a keyword of the file can be overridden
+```
+
+`KEYWORDS` is the table of the 236 keywords of `NSTPAR`: Fortran keyword, Julia name, type, default and meaning. It is
+used by the reader of keyword files (`keywords(text)`), which recognizes a Fortran keyword by its leading characters,
+as the Fortran code does. `src/keywords.jl` is generated with
+`julia --project=. scripts/genkeywords.jl [path/to/tlusty208.f]` from the keyword table of the Fortran source (names,
+order, defaults) and from `scripts/keywords.tsv` (Julia name and meaning of each keyword; Greek letters and subscripts
+are used where the physics notation has them, e.g. `τ₁` for `TAUFIR`). Rows marked `?` in the table are keywords that the
+TLUSTY guides do not describe. The keywords of the routines that are not yet ported are in the table but no function
+uses them yet.
+
+The hydrogenic
+oscillator strengths in `src/hydrogenic.jl` are generated with `scripts/genhydrogenic.jl`, and the
+element and partition-function tables in `src/elements.jl` and `src/partitioncoeff.jl` with
 `scripts/gentables.jl`. Literals in Fortran `DATA` statements keep the precision of the literal (a literal without a
 `D` exponent is single precision), and the generators reproduce that, because the results agree with TLUSTY to
 machine precision only if the tables do.
