@@ -509,6 +509,19 @@ end
             @test res[2] ≈ r[6] rtol = 1e-12
         end
         @test_throws ArgumentError electrons(c, 1, 8000.0, 1e15)
+        # below 9000 K: H⁻, H₂ and H₂⁺ take part in the balance of hydrogen
+        cc = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec); dir = REF)
+        cool = [parse.(Float64, split(l)) for l in eachline(joinpath(REF, "hhe", "eldenscool.txt")) if !startswith(l, "#")]
+        @test length(cool) == 142
+        for r in cool
+            res = electrons(cc, Int(r[1]), r[2], r[3], r[4])
+            @test res[1] ≈ r[5] rtol = 1e-11
+            @test res[2] ≈ r[6] rtol = 1e-11
+        end
+        @test electrons(cc, 1, 5000.0, 1e15)[2] < 1e-3                   # the starting guess depends on T
+        @test electrons(cc, 1, 3500.0, 1e15)[1] > 0                      # the branch for T < 4000 K
+        @test irwinmol(cc.irwintable, 2, 5000.0)[1] ≈ 50.89236524864765 rtol = 1e-12
+        @test irwinmol(cc.irwintable, 2, 20000.0) == (1.0, 0.0)
         @test electrons(c, 1, 3e4, 1e15)[1] ≈ electrons(c, 1, 3e4, 1e15, 0.3)[1] rtol = 2e-3   # the iteration is only converged to 1e-3
     end
 end
@@ -739,6 +752,23 @@ end
         @test hm.dens ≈ col(5) rtol = 1e-9
         nohm = ltegrey(with_options(hs, with(hs.options; iophmi = 0)), ha, chemistry(hs; dir = REF), frequencies(hs, ha))
         @test maximum(abs.(nohm.dm ./ hm.dm .- 1)) > 1e-3                 # the H⁻ opacity matters, a little at 9300 K to 20000 K
+    end
+    @testset "cool atmosphere" begin
+        # TEFF = 7000 K: the surface is at 5700 K, with H⁻, H₂⁺ and the hydrogen molecule; both models against TLUSTY 208
+        @test h2plus(1e15, 5700.0, 1e17, 1e12) > 0 && h2plus(1e15, 10000.0, 1e17, 1e12) == 0 && h2plus(4e15, 5700.0, 1e17, 1e12) == 0
+        for (deck, reference) in (("hhe7lt", "ltegrey7"), ("hhe7conv", "ltegrey7conv"))
+            cs = read(joinpath(REF, "hhe", deck * ".5"), Spec)
+            ca = atoms(cs; dir = REF)
+            cm = ltegrey(cs, ca, chemistry(cs; dir = REF), frequencies(cs, ca))
+            ref = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "hhe", reference * ".txt")) if !startswith(l, "#")]
+            col(k) = [r[k] for r in ref]
+            @test ndepth(cm) == length(ref) == 70
+            @test cm.dm ≈ col(2) rtol = 1e-9
+            @test cm.temp ≈ col(3) rtol = 1e-9
+            @test cm.elec ≈ col(4) rtol = 1e-9
+            @test cm.dens ≈ col(5) rtol = 1e-9
+            @test minimum(cm.temp) < 6000
+        end
     end
     @testset "unsupported cases" begin
         with_options(o) = with_options(spec, o)

@@ -91,22 +91,38 @@ the starting guess of `ne / N`, as TLUSTY carries it from one call to the next; 
 Returns the electron density, the converged `ne / N` to pass to the next call, the total hydrogen density,
 the neutral hydrogen density and the proton density.
 
-Valid for `T > 9000 K` without molecules; the H⁻, H₂ and H₂⁺ terms of the cool-atmosphere branch need the
-Irwin partition functions and are not implemented yet.
+Below 9000 K the negative hydrogen ion, the hydrogen molecule and its ion take part in the balance of hydrogen
+(this needs the Irwin partition functions of H and H₂). The molecular equilibrium of the other molecules
+(`ifmol > 0`) is not implemented yet.
 """
 function electrons(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
     equilibrium(c, id, T, N, anerel)[1:5]
 end
 
-# `electrons` with the stage fractions `rr` of the last Saha iteration as sixth value
+# `electrons` with the stage fractions `rr` of the last Saha iteration as sixth value, and the number density,
+# partition function and logarithmic derivative of H₂ as seventh
 function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
-    T > 9000 || throw(ArgumentError("electron density below 9000 K needs H⁻ and H₂, which are not implemented yet"))
     c.molecules > 0 && T < c.tmolim && throw(ArgumentError("molecular equilibrium is not implemented yet"))
-    anerel <= 0 && (anerel = 0.5)
+    if anerel <= 0
+        anerel = T < 4000 ? 1e-6 : T < 5000 ? 1e-5 : T < 5500 ? 1e-4 : T < 6000 ? 1e-3 : T < 7000 ? 1e-2 :
+                 T < 8000 ? 0.1 : T < 9000 ? 0.4 : 0.5
+    end
     thet = 5.0404e3 / T
     ln10 = single(2.30258509299405)
     qh0 = exp((single(15.38287) + 1.5 * log10(T) - single(13.595) * thet) * ln10) * 2
     ytot = c.ytot[id]
+    cool = T <= 9000
+    qmi = qp = q2 = uh2 = duh2 = 0.0
+    if cool
+        table = c.irwintable
+        table === nothing && throw(ArgumentError("the electron density below 9000 K needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `chemistry`"))
+        qmi = 1.0353e-16 / T / sqrt(T) * exp(single(8762.9) / T)
+        qp = Constants.BOLTZMANN * T * exp((-single(11.206998) + thet * (single(2.7942767) + thet * (single(0.079196803) -
+             single(0.024790744) * thet))) * ln10)
+        uh = max(irwinpf(table, 1, 1, T)[1], 2.0)
+        uh2, duh2 = irwinmol(table, 2, T)
+        q2 = single(1.47e-20) / (T * sqrt(T)) * uh2 / uh / uh * exp(single(51951.8) / T)
+    end
     ne = N * anerel
     ah = anh = qh = 0.0
     rr = zeros(length(c), 2)
@@ -117,19 +133,46 @@ function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real =
         q, _, pfhyd, rr = ionization(c, id, T, ne)
         qh = qh0 / pfhyd
         g2 = qh / ne
-        a = 1 + g2
-        d = g2
+        g3 = qmi * ne
+        a = 1 + g2 + g3
+        d = g2 - g3
         if it == 1
-            f1 = 1 / a
-            fe = d / a + q
-            ah = ne / fe
-            anh = ah * f1
+            if T > 9000
+                f1 = 1 / a
+                fe = d / a + q
+                ah = ne / fe
+                anh = ah * f1
+            elseif T > 4000
+                e = g2 * qp / q2
+                b = 2 * (1 + e)
+                gg = ne * q2
+                c1 = b * (gg * b + a * d) - e * a * a
+                c2 = a * (2 * e + b * q) - d * b
+                c3 = -e - b * q
+                f1 = (sqrt(c2 * c2 - 4 * c1 * c3) - c2) * 0.5 / c1
+                fe = f1 * d + e * (1 - a * f1) / b + q
+                ah = ne / fe
+                anh = ah * f1
+            else
+                c1 = q2 * (2 * ytot - 1)
+                c2 = ytot
+                c3 = -N
+                anh = (sqrt(c2 * c2 - 4 * c1 * c3) - c2) * 0.5 / c1
+                ah = anh * (1 + 2 * anh * q2)
+                c1 = 1 + qmi * anh
+                c2 = -q * ah
+                c3 = -qh * anh
+                ne = (sqrt(c2 * c2 - 4 * c1 * c3) - c2) * 0.5 / c1
+            end
         end
         ae = anh / ne
+        gg = ae * qp
+        e = anh * q2
+        b = anh * qmi
         r = [ytot 0.0 1.0
-             -q -d 1+ae*g2
-             -1.0 a -ae*g2]
-        s = [N - ne - ytot * ah, anh * d + q * ah - ne, ah - anh * a]
+             -q -d-2*gg 1+b+ae*(g2+gg)
+             -1.0 a+4*(e+gg) b-ae*(g2+2*gg)]
+        s = [N - ne - ytot * ah, anh * (d + gg) + q * ah - ne, ah - anh * (a + 2 * (e + gg))]
         p = r \ s
         ah += p[1]
         anh += p[2]
@@ -138,5 +181,5 @@ function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real =
         ne <= 0 && (ne = 1e-6 * N)
         (abs(delne / ne) > 1e-3 && it <= 10) || break
     end
-    (ne, ne / N, ah, anh, anh / ne * qh, rr)
+    (ne, ne / N, ah, anh, anh / ne * qh, rr, (anh * anh * q2, uh2, duh2))
 end

@@ -40,7 +40,7 @@ export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerSh
 export Chemistry, chemistry, partition, saha, electrons
 export occupation, weights, sabolf, populations
 export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
-export ylintp, sbfhmi, sffhmi, hminus
+export ylintp, sbfhmi, sffhmi, hminus, h2plus, irwinmol
 export Frequencies, frequencies
 export expint, hopf, interpolate, ltegrey
 export ionization, thermodynamics, gradients, cubic, mixinglength, entene

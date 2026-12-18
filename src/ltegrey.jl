@@ -137,7 +137,8 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
         sbf, _, g = sabolf(atoms, ne, Tm, wn)
         pop = populations(atoms, chem, id, ne, Tm, rho / chem.wmm[id]; bergfc = o.bergfc, popzer = o.popzer)
         c = continuum(atoms, freq.ν, Tm, ne, pop, wop, wn, g, sbf; ffedge = o.ifmoff > 0, bergfc = o.bergfc,
-                      irsct = o.irsct, irsche = o.irsche, iophmi = o.iophmi, iophem = o.iophem)
+                      irsct = o.irsct, irsche = o.irsche, iophmi = o.iophmi, iophem = o.iophem,
+                      ioph2p = star.teff > 15000 ? 0 : o.ioph2p)
         ross, _ = means(freq.ν, freq.w, c, Tm)
         ross / rho
     end

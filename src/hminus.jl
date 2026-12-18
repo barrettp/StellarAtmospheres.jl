@@ -64,3 +64,19 @@ function hminus(ν::Real, T::Real, ne::Real, ah::Real)
     sb00 = 1.0353e-16 * (1 / T / sqrt(T)) * exp(8.7629e3 / T) * ah * ne
     sb00 * Float64(Float32(sbfhmi(ν))) + sffhmi(ah, ν, T) * ne
 end
+
+"""
+    h2plus(ν, T, ah, ahp) -> κ
+
+The H₂⁺ bound-free and free-free absorption coefficient (`ioph2p > 0` in OPADD) for `ah` hydrogen atoms and `ahp`
+protons per cm³, with the fits of Bates (1951) after Kurucz. It only acts below 9000 K and 3.28e15 Hz.
+"""
+function h2plus(ν::Real, T::Real, ah::Real, ahp::Real)
+    x = ν * 1e-15
+    cs1 = Float64(Float32((-7.342e-3 + (single(-2.409) + (single(1.028) + (-4.23e-1 + (1.224e-1 - 1.351e-2 * x) * x) * x) * x) * x) *
+                          1.602e-12 / Constants.BOLTZMANN))
+    lx = log(ν)
+    cs0 = Float64(Float32(-3.0233e3 + (3.7797e2 + (-1.82496e1 + (3.9207e-1 - 3.1672e-3 * lx) * lx) * lx) * lx))
+    x2 = -cs1 / T + cs0
+    x2 > -150 && ν < single(3.28e15) && T <= 9000 ? ah * exp(x2) * ahp : 0.0
+end
