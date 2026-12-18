@@ -19,6 +19,8 @@ include("atomic.jl")
 include("irwin.jl")
 include("atoms.jl")
 include("elements.jl")
+include("feni_generated.jl")
+include("feni.jl")
 include("partition.jl")
 include("saha.jl")
 include("populations.jl")
@@ -40,7 +42,7 @@ export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerSh
 export Chemistry, chemistry, partition, saha, electrons
 export occupation, weights, sabolf, populations
 export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
-export ylintp, sbfhmi, sffhmi, hminus, h2plus, irwinmol
+export pffe, pfni, ylintp, sbfhmi, sffhmi, hminus, h2plus, irwinmol
 export Frequencies, frequencies
 export expint, hopf, interpolate, ltegrey
 export ionization, thermodynamics, gradients, cubic, mixinglength, entene
