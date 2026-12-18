@@ -116,7 +116,7 @@ function matchoption(word::AbstractString)
 end
 
 function optionvalue(name::Symbol, text::AbstractString)
-    T = fieldtype(Options, name)
+    T = optiontype(name)
     try
         T === Int ? parse(Int, text) : parsereal(Float64, text)
     catch
