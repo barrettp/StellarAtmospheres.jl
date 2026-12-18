@@ -16,6 +16,7 @@ include("options.jl")
 include("spec.jl")
 include("input.jl")
 include("atomic.jl")
+include("irwin.jl")
 include("atoms.jl")
 include("elements.jl")
 include("partition.jl")
@@ -24,6 +25,8 @@ include("populations.jl")
 include("photo_generated.jl")
 include("opacity.jl")
 include("frequencies.jl")
+include("convection.jl")
+include("ltegrey.jl")
 include("model.jl")
 
 export OptionGroup, SolverOptions, TransferOptions, FrequencyOptions, GridOptions, StartOptions, GreyOptions, OpacityOptions
@@ -36,6 +39,8 @@ export Chemistry, chemistry, partition, saha, electrons
 export occupation, weights, sabolf, populations
 export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
 export Frequencies, frequencies
+export expint, hopf, interpolate, ltegrey
+export ionization, thermodynamics, gradients, cubic, mixinglength, entene
 export with, resolve, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
 export Level, Transition, Atoms, atoms, isline
 export levelenergy, levelweight, levelquantum

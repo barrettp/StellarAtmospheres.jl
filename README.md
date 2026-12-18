@@ -58,6 +58,21 @@ The continuum frequency grid (`frequencies`, a `Frequencies` with the frequencie
 the range of each continuum, as `INIFRC` sets up) reproduces TLUSTY's grid of the hhe case exactly. The grids of
 opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks are not implemented.
 
+`ltegrey(spec, atoms, chem, frequencies)` computes the LTE-grey starting model of a run (`LTEGR`) in memory and returns
+a `Model` with the LTE level populations: the grey temperature law with the Hopf function (`hopf`, `expint`), the
+hydrostatic equation integrated by predictor-corrector steps on the Rosseland-depth scale, and the interpolation
+(`interpolate`) to the depth scale of the run. On the hhe case it agrees with TLUSTY to 1e-10, the limit set by
+differences in `exp` and `log` between the two languages.
+
+With `hmix0 > 0` the temperature of the convectively unstable layers is corrected with the mixing-length theory, as
+`CONTMP` does: `thermodynamics` (energy, entropy and density of the LTE gas, with `entene`), `gradients` (the
+thermodynamic derivatives of `TRMDER`), `mixinglength` (`CONVEC`) and `cubic` (`CUBIC`). Below 16000 K this needs the
+Irwin partition functions, read from `data/irwin_bc.dat` (or `irwin_orig.dat` for `irwtab = 0`) in the `dir` given to
+`chemistry` and `atoms`. The convective model agrees with TLUSTY to about 3e-5 in the column mass and 1e-5 in the
+temperature: the cubic for the gradient is ill conditioned, and two gfortran builds of TLUSTY differ from each other by
+the same amount. Turbulent pressure, molecules (`ifmol`), the H⁻ opacity below 20000 K, the given mass scale
+(`idgrey = 3`), external irradiation and cool atmospheres are not implemented.
+
 The optional records of a deck (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
 `OPAHST` have no counterpart: their switches are not keywords in version 208.

@@ -12,6 +12,18 @@ Pressure ionization lowers the highest level that is counted in the partition fu
 quantum number is `2.154e4 (T / ne)^(1/4)`.
 """
 function saha(c::Chemistry, id::Integer, T::Real, ne::Real)
+    q, qref, pfhyd, _ = ionization(c, id, T, ne)
+    (q, qref, pfhyd)
+end
+
+"""
+    ionization(chemistry, id, T, ne) -> (q, qref, pfhyd, rr)
+
+[`saha`](@ref) that also returns `rr[i, j]`, the number of atoms of element `i` in the neutral (`j = 1`) and
+once ionized (`j = 2`) stage per atom of the reference element (`RR` of `STATE`). Stages that `STATE` does
+not set at this temperature, because they are more than four stages below the dominant one, are `NaN`.
+"""
+function ionization(c::Chemistry, id::Integer, T::Real, ne::Real)
     th0, xmx0, fi0, trha = 5.0404e3, 2.154e4, 3.6113e1, 1.5
     thl0 = single(2.3025851)
     tln = log(T) * trha
@@ -20,27 +32,30 @@ function saha(c::Chemistry, id::Integer, T::Real, ne::Real)
     xmx = xmx0 * sqrt(sqrt(T / ne))
     q = qref = 0.0
     pfhyd = 2.0
+    rr = zeros(length(c), 2)
     for i in 1:length(c)
         c.mode[i] == 0 && continue
         ion = c.stage[i]
-        um = partition(i, 1, T, ne, xmx; irwin = c.irwin)[1]
+        um = partition(i, 1, T, ne, xmx; irwin = c.irwin, table = c.irwintable)[1]
         i == 1 && (pfhyd = max(um, 2.0))
         ffi = zeros(ion)
         jmax = 1
         for j in 2:ion
             te = IONIZATION_ENERGY[i, j-1] * thl
             fi = fi0 + tln - te
-            u = partition(i, j, T, ne, xmx * sqrt(Float64(j)); irwin = c.irwin)[1]
+            u = partition(i, j, T, ne, xmx * sqrt(Float64(j)); irwin = c.irwin, table = c.irwintable)[1]
             fi > -20 && (ffi[j] = exp(fi) * u / um / ne)
             ffi[j] > 1 && (jmax = j)
             um = u
         end
+        rstage = fill(NaN, ion)
         rq = Float64(jmax - 1)
         rs = 1.0
         if jmax < ion
             r = 1.0
             for j in jmax+1:ion
                 r *= ffi[j]
+                rstage[j] = r
                 rs += r
                 rq += (j - 1) * r
             end
@@ -50,14 +65,21 @@ function saha(c::Chemistry, id::Integer, T::Real, ne::Real)
             for jj in 1:min(4, jmax - 1)
                 j = jmax - jj
                 r /= ffi[j+1]
+                rstage[j] = r
                 rs += r
                 rq += (j - 1) * r
             end
         end
+        x1 = c.abundance[i, id] / rs
+        rstage[jmax] = 1.0
+        rstage .*= x1
+        for j in 1:min(ion, 2)
+            rr[i, j] = rstage[j]
+        end
         charge = rq / rs * c.abundance[i, id]
         i == c.reference ? (qref = charge) : (q += charge)
     end
-    (q, qref, pfhyd)
+    (q, qref, pfhyd, rr)
 end
 
 """
@@ -73,6 +95,11 @@ Valid for `T > 9000 K` without molecules; the H⁻, H₂ and H₂⁺ terms of th
 Irwin partition functions and are not implemented yet.
 """
 function electrons(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+    equilibrium(c, id, T, N, anerel)[1:5]
+end
+
+# `electrons` with the stage fractions `rr` of the last Saha iteration as sixth value
+function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
     T > 9000 || throw(ArgumentError("electron density below 9000 K needs H⁻ and H₂, which are not implemented yet"))
     c.molecules > 0 && T < c.tmolim && throw(ArgumentError("molecular equilibrium is not implemented yet"))
     anerel <= 0 && (anerel = 0.5)
@@ -82,11 +109,12 @@ function electrons(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0
     ytot = c.ytot[id]
     ne = N * anerel
     ah = anh = qh = 0.0
+    rr = zeros(length(c), 2)
     it = 0
     delne = 0.0
     while true
         it += 1
-        q, _, pfhyd = saha(c, id, T, ne)
+        q, _, pfhyd, rr = ionization(c, id, T, ne)
         qh = qh0 / pfhyd
         g2 = qh / ne
         a = 1 + g2
@@ -110,5 +138,5 @@ function electrons(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0
         ne <= 0 && (ne = 1e-6 * N)
         (abs(delne / ne) > 1e-3 && it <= 10) || break
     end
-    (ne, ne / N, ah, anh, anh / ne * qh)
+    (ne, ne / N, ah, anh, anh / ne * qh, rr)
 end
