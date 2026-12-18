@@ -1,5 +1,44 @@
+"""
+    StellarAtmospheres
+
+Model stellar atmospheres: a Julia implementation of the non-LTE program TLUSTY (Hubeny and Lanz) and, later,
+of the spectrum synthesis program Synspec.
+
+So far the package contains the specification of a run ([`Spec`](@ref), [`Options`](@ref)), readers for the
+Fortran input files, and the model-atmosphere container [`Model`](@ref).
+"""
 module StellarAtmospheres
 
-# Write your package code here.
+using Printf: Printf
 
+include("constants.jl")
+include("options.jl")
+include("spec.jl")
+include("input.jl")
+include("atomic.jl")
+include("atoms.jl")
+include("model.jl")
+
+export Options, Resolved, Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
+export LevelChange, WindBlanketing, DepthGrid
+export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
+export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
+export with, resolve, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
+export Level, Transition, Atoms, atoms, isline
+export levelenergy, levelweight, levelquantum
+
+"""
+    resolve(spec) -> Resolved
+
+Apply the defaulting rules of `NSTPAR` to the options of `spec`. An explicit H⁻ ion switches off the
+additional H⁻ opacity (`iophmi = 0`), as `INITIA` does when it reads the ion table; the count `iopadd`, which
+`NSTPAR` has already fixed by then, is not changed.
+"""
+function resolve(s::Spec)
+    r = resolve(s.options; lte = s.lte, ltgrey = s.ltgrey,
+                teff = s.object isa Star ? s.object.teff : 0.0, disk = s.object isa Disk)
+    any(i -> i.ilast == 0 && i.atom == 1 && i.charge == -1, s.ions) || return r
+    Resolved(with(r.options; iophmi = 0), r.nitlam, r.iopadd, r.lchc, r.aconml, r.bconml, r.cconml)
 end
+
+end # module

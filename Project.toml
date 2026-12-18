@@ -1,9 +1,13 @@
 name = "StellarAtmospheres"
 uuid = "47bcca55-a00c-4959-85d8-5dc898c70d26"
-authors = ["Paul Barrett <pebarrett@gmail.com> and contributors"]
 version = "1.0.0-DEV"
+authors = ["Paul Barrett <pebarrett@gmail.com> and contributors"]
+
+[deps]
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 
 [compat]
+Printf = "1"
 julia = "1.10.10"
 
 [extras]
