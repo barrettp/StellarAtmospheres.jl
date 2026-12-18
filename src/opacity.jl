@@ -1,8 +1,34 @@
 # Continuum opacity and emissivity of the explicit levels at one depth, after SIGK, SBFHE1, HEPHOT, GAUNT, SGMER,
 # GFREE and OPACF0 of TLUSTY, and the Rosseland and Planck means (MEANOP).
 
-const PHOTO_SIH0 = 2.815e29          # hydrogenic photoionization cross-section constant
-const HEPHOT_FRH = 3.28805e15        # hydrogen threshold frequency used by HEPHOT
+# the free-free Gaunt factor (GFREE0): constants of the fit in θ = 5040 / T
+const GFREE_THETA_MIN = 4.0e-2
+const GFREE_XMAX = 0.2
+const GFREE_G0 = (1.0823, 2.98e-2)
+const GFREE_G1 = (1.070192, 3.9999187e-3, -7.8622889e-5)
+const GFREE_G2 = (2.6061249e-1, 6.4628601e-2, -6.1953813e-4)
+const GFREE_G3 = (5.7917786e-1, 3.7542343e-2, 1.3983474e-5)
+const GFREE_G4 = (3.4169006e-1, 1.1852264e-2)
+const GFREE_G5 = (6.70e-3, 1.12e-2)
+
+# He⁻ free-free absorption (OPADD): the coefficients of 1/ν⁰, 1/ν and 1/ν² in the three terms
+const HEMINUS_FF = ((3.397e-46, -5.216e-31, 7.039e-15), (-4.116e-42, 1.067e-26, 8.135e-11), (5.081e-37, -8.724e-23, -5.659e-8))
+
+# Rayleigh scattering by H I (OPADD) and by He I: the fits and the frequencies above which they stay constant
+const RAYLEIGH_H = (5.799e-13, 1.422e-6, 2.784)
+const RAYLEIGH_H_MAX = 2.463e15
+const RAYLEIGH_HE = (single(5.484e-14), single(2.44e5), single(5.94e10), single(2.90e5))
+const RAYLEIGH_HE_MAX = single(5.150e15)
+
+const MEGABARN = 1e-18               # cm² per 10⁻¹⁸ cm², the unit of the tabulated cross-sections
+const GAUNT_MAX_N = 10               # the hydrogenic levels above this one have a Gaunt factor of one
+const HEPHOT_EDGE = -0.001           # tolerance of the threshold in log10 frequency (HEPHOT)
+const HELIUM_WEIGHT_TOLERANCE = 0.01 # added to the statistical weight before it is truncated to an integer
+const PSEUDO_CONTINUUM_WIDTH = single(0.95)   # the Gaunt factor of the hydrogenic cross-section is interpolated between this fraction of the edge and the edge
+const PSEUDO_CONTINUUM_DECAY = 1.25  # the cross-section of the pseudo-continuum of H I above n = 2 decays to zero over this factor in frequency
+const FREQUENCY_UNIT = 1e-15         # frequencies are scaled to 10¹⁵ Hz in the Planck function
+const MAX_EXPONENT = 150.0           # largest argument of the exponential in the Planck mean
+const PEACH_WAVELENGTH_LIMIT = 1e6  # a Peach cut-off below this is a wavelength in Å, above it a frequency in Hz
 
 """
     gaunt(n, ν) -> g
@@ -11,8 +37,8 @@ Hydrogenic bound-free Gaunt factor of the level with principal quantum number `n
 `GAUNT`); 1 for `n > 10`.
 """
 function gaunt(n::Integer, ν::Real)
-    n > 10 && return 1.0
-    x = ν / 2.99793e14
+    n > GAUNT_MAX_N && return 1.0
+    x = ν / constants().LIGHT_UM
     xs = (1 / x^3, 1 / x^2, 1 / x, 1.0, x, x * x, x * x * x)
     # the Fortran code forms 1/x, its square and its cube from 1/x
     x3 = 1 / x
@@ -34,21 +60,22 @@ cross-sections, extended linearly in the logarithm beyond them; hydrogenic for `
 """
 function hephot(s::Integer, l::Integer, n::Integer, ν::Real)
     if l > 2
-        return PHOTO_SIH0 / ν / ν / ν / n^5 * (2l + 1) * s / (2.0 * n * n)
+        return constants().SIH0 / ν / ν / ν / n^5 * (2l + 1) * s / (2.0 * n * n)
     end
     ss = (s + 1) ÷ 2
     i = HEPHOT_FIRST[l+1, ss] + n - HEPHOT_NMIN[l+1, ss]
-    x = log10(ν / HEPHOT_FRH) - HEPHOT_X0[i]
-    x >= -0.001 || return 0.0
-    tenlg = single(2.302585093)
+    K = constants()
+    x = log10(ν / K.RYD) - HEPHOT_X0[i]
+    x >= HEPHOT_EDGE || return 0.0
+    tenlg = K.LN10
     if x < HEPHOT_XMAX[i]
         p = HEPHOT_COEF[i, 4]
         for k in 1:3
             p = x * p + HEPHOT_COEF[i, 4-k]
         end
-        1e-18 * exp(tenlg * p)
+        MEGABARN * exp(tenlg * p)
     else
-        1e-18 * exp(tenlg * (HEPHOT_A[i] + HEPHOT_B[i] * x))
+        MEGABARN * exp(tenlg * (HEPHOT_A[i] + HEPHOT_B[i] * x))
     end
 end
 
@@ -61,7 +88,7 @@ the states of the same `n` (and the same multiplicity or both). `ibf` = 21 or 23
 a single state; any other value gives zero, as in the Fortran code.
 """
 function heliumcross(g::Real, n::Integer, ibf::Integer, ν::Real)
-    gi = floor(Int, g + 0.01)
+    gi = floor(Int, g + HELIUM_WEIGHT_TOLERANCE)
     is = ibf > 20 ? ibf - 20 : ibf - 10
     if is == 1 || is == 3
         l = ((gi ÷ is) - 1) ÷ 2
@@ -111,12 +138,13 @@ function photoionization(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0
     if ion.atom == 2 && ion.iz == 1 && 10 <= ib <= 23
         return heliumcross(level.g, iq, ib, ν)
     end
+    K = constants()
     ch = Float64(ion.iz * ion.iz)
     cs = tr.data.cross
     if ib == 2
         frel = tr.frequency / ν
         if cs.gam > 0
-            fr00 = cs.gam < 1e6 ? single(2.997925e18) / cs.gam : cs.gam
+            fr00 = cs.gam < PEACH_WAVELENGTH_LIMIT ? K.LIGHT_SP / cs.gam : cs.gam
             ν < fr00 && return 0.0
             frel = fr00 / ν
         end
@@ -139,19 +167,19 @@ function photoionization(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0
         sl = sl + xl2 * xl2 * c[5] + xl3 * xl2 * c[6]
         return exp(sl)
     elseif ib == 7
-        return PHOTO_SIH0 / (ν * ν * ν) * ch * ch / iq^5 * werner(iq, ν / ch)
+        return K.SIH0 / (ν * ν * ν) * ch * ch / iq^5 * werner(iq, ν / ch)
     elseif ib > 100
         x = log10(ν / tr.frequency)
         x >= cs.x[1] || return 0.0
-        return 1e-18 * exp(Constants.LN10 * ylintp(x, cs.x, cs.c))
+        return MEGABARN * exp(K.LN10 * ylintp(x, cs.x, cs.c))
     elseif ib == 9
         throw(ArgumentError("the Opacity Project fits (ibf = 9) need the file RBF.DAT, which is not supported yet"))
     end
     ib in (0, 1) || throw(ArgumentError("cross-section switch ibf = $ib is not supported yet"))
-    σ = PHOTO_SIH0 / ν / ν / ν * ch * ch / iq^5
+    σ = K.SIH0 / ν / ν / ν * ch * ch / iq^5
     if ib == 1
         frd = tr.frequency
-        fr0l = single(0.95) * frd
+        fr0l = PSEUDO_CONTINUUM_WIDTH * frd
         if ν >= frd
             σ *= gaunt(iq, ν / ch)
         elseif ν >= fr0l
@@ -164,7 +192,7 @@ function photoionization(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0
         # yet set `N0HN` when it tabulates the cross-sections, and it takes the edge from the transition whose
         # number equals the level number.
         fr1 = atoms.transitions[tr.lower].threshold
-        frdec = min(fr1 * 1.25, tr.frequency)
+        frdec = min(fr1 * PSEUDO_CONTINUUM_DECAY, tr.frequency)
         fr1 < ν < frdec && (σ *= (ν - fr1) / (frdec - fr1))
     end
     σ
@@ -176,15 +204,14 @@ end
 The depth-dependent coefficients of the hydrogenic free-free Gaunt factor (subroutine `GFREE0`).
 """
 function gfree(T::Real)
-    thet0 = 5.0404e3
-    xmini = 1 / 0.2
-    thet = 1 / max(thet0 / T, 4.0e-2)
-    g0 = 1.0823 + 2.98e-2 * thet
-    g1 = (3.9999187e-3 + -7.8622889e-5 * thet) * thet + 1.070192
-    g2 = (6.4628601e-2 + -6.1953813e-4 * thet) * thet + 2.6061249e-1
-    g3 = (3.7542343e-2 + 1.3983474e-5 * thet) * thet + 5.7917786e-1
-    g4 = 3.4169006e-1 + 1.1852264e-2 * thet
-    g5 = 6.70e-3 + 1.12e-2 * thet
+    xmini = 1 / GFREE_XMAX
+    thet = 1 / max(constants().THETA / T, GFREE_THETA_MIN)
+    g0 = GFREE_G0[1] + GFREE_G0[2] * thet
+    g1 = (GFREE_G1[2] + GFREE_G1[3] * thet) * thet + GFREE_G1[1]
+    g2 = (GFREE_G2[2] + GFREE_G2[3] * thet) * thet + GFREE_G2[1]
+    g3 = (GFREE_G3[2] + GFREE_G3[3] * thet) * thet + GFREE_G3[1]
+    g4 = GFREE_G4[1] + GFREE_G4[2] * thet
+    g5 = GFREE_G5[1] + GFREE_G5[2] * thet
     g6 = g0 + g5 * xmini
     (g0, g1, g2, g3, g4, g5, g6)
 end
@@ -192,12 +219,12 @@ end
 """
     gfree(coefficients, x) -> g
 
-Hydrogenic free-free Gaunt factor for `x = 2.99793e14 Z² / ν` (function `GFREE1`), given the output of `gfree(T)`.
+Hydrogenic free-free Gaunt factor for `x = c Z² / ν` (c in μm/s) (function `GFREE1`), given the output of `gfree(T)`.
 """
 function gfree(gf::NTuple{7}, x::Real)
     if x < 1
         ((gf[5] * x - gf[4]) * x + gf[3]) * x + gf[2]
-    elseif x < 1 / 0.2
+    elseif x < 1 / GFREE_XMAX
         gf[1] + gf[6] * x
     else
         gf[7]
@@ -213,14 +240,14 @@ remains below the edge, `1 - w`, where `w` is the occupation probability of the 
 """
 function dissolved(ν::Real, ν0::Real, z::Integer, ne::Real, T::Real; bergfc::Real = 1.0)
     ν >= ν0 && return 1.0
-    p1, p2, p4, p5 = single(0.1402), single(0.1285), single(3.15), 4.0
-    tkn, ckn, cb0, f23 = single(3.01), single(5.33333333), 8.59e14, single(-2 / 3)
-    acor = single(0.09) * exp((1 / 6) * log(ne)) / sqrt(T)
+    p1, p2, p4, p5 = HM_P[1], HM_P[2], HM_P[4], HM_P[5]
+    tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
+    acor = HM_A * exp((1 / 6) * log(ne)) / sqrt(T)
     x = exp(p4 * log(1 + acor))
     dwc2 = p2 * x
     dwc1 = p1 * (x + p5 * (z - 1.0) * (acor * acor * acor))
     elec23 = exp(f23 * log(ne))
-    xn = 5.734152e7 * z / sqrt(ν0 - ν)
+    xn = constants().SQRT_RYD * z / sqrt(ν0 - ν)
     xkn = xn <= tkn ? 1.0 : (xn1 = 1 / (xn + 1); ckn * xn * xn1 * xn1)
     beta = cb0 * bergfc * Float64(z)^3 * xkn / (xn * xn * xn * xn) * elec23
     beta3 = beta * beta * beta
@@ -236,7 +263,8 @@ levels that a merged level (`ifwop < 0`) stands for, as `OPACF0` sets it up at e
 the merged level at frequency `ν` is `SGMSUM[ISU] / ν³` with `ISU = trunc(sqrt(Z² ν₁ / ν)) + 1`.
 """
 function mergedcross(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVector)
-    frh, ph2, ehb = single(3.28805e15), 2.815e29 * 2.0, single(157802.77355)
+    K = constants()
+    ph2, ehb = K.SIH0 * 2.0, K.EH_K_SP
     merged = [i for (i, l) in enumerate(atoms.levels) if l.ifwop < 0]
     sgm = zeros(NLMX, length(merged))
     for (m, ii) in enumerate(merged)
@@ -280,12 +308,15 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
                    wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
                    bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
                    iophem::Integer = 0, ioph2p::Integer = 0)
-    hk, c14, sgff0, thomson = Constants.HK, 2.99793e14, 3.694e8, Constants.THOMSON
+    K = constants()
+    hk, c14, sgff0, thomson = K.HK, K.LIGHT_UM, K.FF0, K.THOMSON
     n = length(ν)
     t1 = 1 / T
     hkt1 = hk * t1
-    tk1 = hkt1 / Constants.PLANCK
-    bn = Constants.BN
+    tk1 = hkt1 / K.PLANCK
+    bn = K.BN
+    ryd_over_z = K.RYD_SP
+    eh_over_h = K.EH / K.PLANCK
     gf = gfree(T)
     levels = atoms.levels
     abso, emis, scat = fill(ne * thomson, n), zeros(n), fill(ne * thomson, n)
@@ -296,7 +327,7 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     ahe = ihe === nothing ? 0.0 : pop[atoms.ions[ihe].nfirst]   # He I ground state
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
-    frch(ii) = single(3.28805e15) * Float64(atoms.ions[levels[ii].ion].iz)^2
+    frch(ii) = ryd_over_z * Float64(atoms.ions[levels[ii].ion].iz)^2
     # bound-free
     bf = [(k, tr) for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
     abtra = Dict{Int,Float64}()
@@ -336,7 +367,7 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
             it in (1, 2) || throw(ArgumentError("free-free mode $it is not supported yet"))
             ch2 = Float64(ion.iz * ion.iz)
             sff3 = pop[ion.nnext] * ch2 * (sgff0 / sqrt(T) * ne)
-            ff = ffedge ? EH_OVER_H * ch2 / (levels[ion.nlast].nquant + 1)^2 : 0.0
+            ff = ffedge ? eh_over_h * ch2 / (levels[ion.nlast].nquant + 1)^2 : 0.0
             sf2 = exp(ff * hkt1)
             fr < ff && (sf2 = 1 / xkf)
             if it == 2
@@ -351,30 +382,26 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
         ioph2p > 0 && (ab0 += h2plus(fr, T, ah, ahp))
         if iophem > 0 && ahe != 0
             # He⁻ free-free, added to both absorption and emission (OPADD)
-            fa = Float64(Float32(3.397e-46 + (-5.216e-31 + 7.039e-15 / fr) / fr))
-            fb = Float64(Float32(-4.116e-42 + (1.067e-26 + 8.135e-11 / fr) / fr))
-            fc = Float64(Float32(5.081e-37 + (-8.724e-23 - 5.659e-8 / fr) / fr))
+            fa, fb, fc = (Float64(Float32(c[1] + (c[2] + c[3] / fr) / fr)) for c in HEMINUS_FF)
             ab0 += (fa * T + fb + fc / T) * ne * ahe
         end
         a += ab0
         e += ab0
         if irsct != 0 && ah != 0
-            frm = min(fr, 2.463e15)
-            x = (single(2.997925e18) / frm)^2
-            scat[ij] = ah * Float64(Float32((5.799e-13 + (1.422e-6 + 2.784 / x) / x) / x / x)) + scat[ij]
+            frm = min(fr, RAYLEIGH_H_MAX)
+            x = (K.LIGHT_SP / frm)^2
+            scat[ij] = ah * Float64(Float32((RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x)) + scat[ij]
         end
         if irsche != 0 && ahe != 0
-            x = (single(2.997925e18) / min(fr, single(5.150e15)))^2
-            cs = single(5.484e-14) / x / x * (1.0 + (single(2.44e5) + single(5.94e10) / (x - single(2.90e5))) / x)^2
+            x = (K.LIGHT_SP / min(fr, RAYLEIGH_HE_MAX))^2
+            cs = RAYLEIGH_HE[1] / x / x * (1.0 + (RAYLEIGH_HE[2] + RAYLEIGH_HE[3] / (x - RAYLEIGH_HE[4])) / x)^2
             scat[ij] += ahe * Float64(Float32(cs))
         end
         abso[ij] = a - e * xkf
-        emis[ij] = e * (xkf * bn * (fr * 1e-15)^3)
+        emis[ij] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)
     end
     Continuum(abso, emis, scat)
 end
-
-const EH_OVER_H = Constants.EH / Constants.PLANCK
 
 """
     means(ν, w, c::Continuum, T) -> (rosseland, planck)
@@ -382,14 +409,15 @@ const EH_OVER_H = Constants.EH / Constants.PLANCK
 Rosseland and Planck mean opacities per cm³ from the frequency weights `w` (subroutine `MEANOP`).
 """
 function means(ν::AbstractVector, w::AbstractVector, c::Continuum, T::Real)
-    hkt = Constants.HK / T
+    K = constants()
+    hkt = K.HK / T
     abr = sumdb = abp = sumb = 0.0
     for ij in eachindex(ν)
         fr = ν[ij]
-        x = min(hkt * fr, 150.0)
+        x = min(hkt * fr, MAX_EXPONENT)
         ex = exp(x)
         e1 = 1 / (ex - 1)
-        plan = Constants.BN * (fr * 1e-15)^3 * e1 * w[ij]
+        plan = K.BN * (fr * FREQUENCY_UNIT)^3 * e1 * w[ij]
         dplan = plan * hkt * fr * ex * e1
         abr += dplan / c.abso[ij]
         abp += plan * (c.abso[ij] - c.scat[ij])

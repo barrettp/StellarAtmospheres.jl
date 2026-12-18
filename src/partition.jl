@@ -6,11 +6,10 @@
 # fractions, user-supplied functions and the functions
 # of elements heavier than zinc.
 
+const PARTITION_COULOMB = single(31.321)    # the coefficient of the lowering of the ionization potential in θ = 5040 / T
+const PF_TEMPERATURE_UNIT = single(0.001)   # the O VI table is in units of 1000 K
 const SERIES_START = let s = cumsum(PARTITION_NSERIES); s .- PARTITION_NSERIES .+ 1 end
 const TERM_START = let s = cumsum(PARTITION_NTERMS); s .- PARTITION_NTERMS .+ 1 end
-
-# literals of PARTF and PFCNO that Fortran evaluates in single precision
-const LN10_PF = single(2.30258029299405)
 
 """
     partition(atom, stage, T, ne, xmax; irwin = 0) -> (u, dudT, dudne)
@@ -38,8 +37,9 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
     i0 <= 0 && return (Float64(-i0), 0.0, 0.0)
 
     qz = Float64(stage)
-    thet = 5.0404e3 / T
-    a = single(31.321) * qz * qz * thet
+    K = constants()
+    thet = K.THETA / T
+    a = PARTITION_COULOMB * qz * qz * thet
     xmax2 = xmax * xmax
     qq = xmax / 4 * (xmax2 + xmax + 1 / 6 + a + a * a * 0.5 / xmax2)
     qas1 = xmax * (1 / 3) * (xmax2 + 1.5 * xmax + 0.5)
@@ -51,7 +51,7 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
         gpr = PARTITION_GPR[k]
         chi = Float64(PARTITION_CHI[k])
         x = chi * thet
-        ex = x < 30 ? exp(-x * LN10_PF) : 0.0
+        ex = x < 30 ? exp(-x * K.LN10_PF) : 0.0
         sqq += gpr * ex
         qas = (qas1 - xxl * (1 / 3) * (xxl * xxl + 1.5 * xxl + 0.5) + (xmax - xxl) * (1 + a * 0.5 / xxl / xmax) * a) * gpr * ex
         sqa += qas
@@ -64,7 +64,7 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
             gam = Float64(PARTITION_GAMMA[m])
             xg = gam * thet
             if xg <= 20
-                xm = exp(-xg * LN10_PF) * Float64(PARTITION_ALPHA[m])
+                xm = exp(-xg * K.LN10_PF) * Float64(PARTITION_ALPHA[m])
                 al1 += xm
                 al2 += gam * xm
             end
@@ -75,7 +75,7 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
     u = Float64(PARTITION_G0[i0])
     u = u + su1 + sqa
     u < 0 && (u = Float64(PARTITION_G0[i0]))
-    dut = (single(2.302580293) * thet * (su2 + sq2) + qq * sqq - a * sqt) / T
+    dut = (K.LN10_PF * thet * (su2 + sq2) + qq * sqq - a * sqt) / T
     dun = -qq * sqq / ne
     (u, dut, dun)
 end
@@ -90,26 +90,27 @@ Sparks and Fischel (1971).
 function pfcno(atom::Integer, stage::Integer, T::Real, ne::Real)
     (6 <= atom <= 8 && stage > 5) || throw(ArgumentError("PFCNO gives no partition function for atom $atom, stage $stage"))
     stage > atom && return 1.0
-    tk = Constants.BOLTZMANN * T
+    K = constants()
+    tk = K.BOLTZMANN * T
     izit = atom - stage
     pf = 0.0
     if izit == 0                                  # H-like
         anel = log(ne)
-        aa = single(0.09) * exp(anel / 6) / sqrt(T)
-        anel23 = exp(-single(2 / 3) * anel)
+        aa = HM_A * exp(anel / 6) / sqrt(T)
+        anel23 = exp(HM_F23 * anel)
         z = Float64(stage)
         z2 = z * z
-        cbz = 2 * 8.59e14 * z * z * z
-        e0kt = Constants.EH * z2 / tk
-        p1, p2, p3, p4, p5 = single(0.1402), single(0.1285), 1.0, single(3.15), 4.0
+        cbz = 2 * HM_CB0 * z * z * z
+        e0kt = K.EH * z2 / tk
+        p1, p2, p3, p4, p5 = HM_P
         for n in 1:NLMX
             xn = Float64(n)
             xn2 = xn * xn
-            if xn <= single(3.01)
+            if xn <= HM_TKN
                 xkn = 1.0
             else
                 xn1 = 1 / (xn + 1)
-                xkn = single(16 / 3) * xn * xn1 * xn1
+                xkn = HM_CKN * xn * xn1 * xn1
             end
             beta = cbz * xkn / xn2 / xn2 * anel23
             x = exp(p4 * log(1 + p3 * aa))
@@ -132,7 +133,7 @@ end
 function ovi(T, ne, tk)
     tt, pn = OVI_TEMPERATURE, OVI_PRESSURE
     pne = log10(ne * tk)
-    t0 = single(0.001) * T
+    t0 = PF_TEMPERATURE_UNIT * T
     if pne < pn[1]
         j1 = j2 = 1
     elseif pne > pn[10]
@@ -176,5 +177,5 @@ function ovi(T, ne, tk)
     py = py1 + (pne - pn[j1]) * (py2 - py1)
     delt = tt[i2] - tt[i1]
     pf = delt != 0 ? px + (t0 - tt[i1]) * ((py - px) / delt) : px
-    exp(single(2.302585093) * pf)
+    exp(constants().LN10 * pf)
 end

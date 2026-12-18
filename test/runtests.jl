@@ -1,8 +1,34 @@
 using StellarAtmospheres
-using StellarAtmospheres: Constants, Deck, listvalues, takerecord!, fortranE, fortranparse
+using StellarAtmospheres: Deck, listvalues, takerecord!, fortranE, fortranparse
 using Test
+using PhysicalConstants
 
 const REF = joinpath(@__DIR__, "reference")
+
+# the reference results come from TLUSTY, which has its own values of the physical constants
+constants!(tlusty())
+
+@testset "Constants" begin
+    K, T = Constants(), tlusty()
+    @test constants() == T && K != T
+    @test constants(() -> constants(), K) == K && constants() == T      # a scoped change is undone
+    @test_throws ErrorException constants(() -> error("fails"), K)
+    @test constants() == T
+    @test Constants(K; PLANCK = 1.0).PLANCK == 1.0 && Constants(K; PLANCK = 1.0).BOLTZMANN == K.BOLTZMANN
+    for f in fieldnames(Constants)       # the Fortran values are rounded: they agree with CODATA to 5e-4
+        @test getfield(T, f) ≈ getfield(K, f) rtol = 5e-4
+    end
+    # relations between the fields that hold for CODATA
+    @test K.HK ≈ K.PLANCK / K.BOLTZMANN rtol = 1e-14
+    @test K.THETA ≈ K.EV / (K.BOLTZMANN * log(10)) rtol = 1e-14
+    @test K.SIG4P ≈ K.SIGMA_SB / 4π rtol = 1e-14
+    @test K.SAHA ≈ 2.0707e-16 rtol = 1e-4
+    @test K.SIH0 ≈ 2.8154e29 rtol = 1e-4
+    @test K.FF0 ≈ 3.6923e8 rtol = 1e-4
+    @test Constants(PhysicalConstants.CODATA2018).PLANCK == K.PLANCK                 # the exact SI value since 2019
+    @test constants!(T) == T
+    @test sprint(show, K) == "Constants(CODATA 2022)" && sprint(show, T) == "Constants(tlusty)"
+end
 
 @testset "StellarAtmospheres.jl" begin
 
@@ -244,11 +270,11 @@ end
     @test length(read(IOBuffer(synthetic), AtomicData; nlevels = 3, ispodf = 1).lines) == 6
 
     # level conventions
-    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 2, 1) ≈ Constants.EH / 4
-    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 1, 2) ≈ 4Constants.EH
+    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 2, 1) ≈ constants().EH / 4
+    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 1, 2) ≈ 4constants().EH
     @test levelenergy(LevelData(13.6, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 13.6 * 1.6018e-12
     @test levelenergy(LevelData(109737.0, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 109737.0 * 1.9857e-16
-    @test levelenergy(LevelData(3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ Constants.PLANCK * 3.288e15
+    @test levelenergy(LevelData(3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ constants().PLANCK * 3.288e15
     @test levelenergy(LevelData(-3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) < 0
     @test levelenergy(LevelData(3.288e15, 2.0, 9, "", -1, 0.0, 0), 9, 1) == 0
     @test levelweight(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 3) == 18.0
@@ -270,7 +296,7 @@ end
         @test length(data.levels) == ion.nlevels
         for (j, level) in enumerate(data.levels)
             row = table[lv.nfirst+j-1]
-            @test levelenergy(level, j, lv.iz) / Constants.PLANCK ≈ row.freq rtol = 1e-7
+            @test levelenergy(level, j, lv.iz) / constants().PLANCK ≈ row.freq rtol = 1e-7
             @test levelweight(level, j) == row.g
             @test levelquantum(level, j)[1] == row.nq
             @test join(split(level.label), ' ') == row.label
@@ -372,7 +398,7 @@ end
     function checklevels(a, table)
         @test length(a.levels) == length(table)
         for (l, row) in zip(a.levels, table)
-            @test abs(l.energy) / Constants.PLANCK ≈ row.freq rtol = 1e-7 atol = 1e-3
+            @test abs(l.energy) / constants().PLANCK ≈ row.freq rtol = 1e-7 atol = 1e-3
             @test l.g == row.g && l.nquant == row.nq && l.ion == row.iel && l.lte == (row.ilt == 1)
         end
     end
@@ -457,7 +483,7 @@ if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
         @test length(a.levels) == 112
         for (l, line) in zip(a.levels, eachline(joinpath(REF, "optab", "levels.txt")))
             t = split(line)
-            @test abs(l.energy) / Constants.PLANCK ≈ fortranparse(t[end-9]) rtol = 1e-7 atol = 1e-3
+            @test abs(l.energy) / constants().PLANCK ≈ fortranparse(t[end-9]) rtol = 1e-7 atol = 1e-3
             @test (l.g, l.nquant, l.ion, l.lte) == (fortranparse(t[end-8]), parse(Int, t[end-7]), parse(Int, t[end-6]), t[end-2] == "1")
         end
     end
@@ -482,7 +508,7 @@ end
         @test S.ABUNDANCE_GS98[2] ≈ 10.93 rtol = 1e-6
         @test c.abundance[2, 1] ≈ 10.0^(S.ABUNDANCE_GS98[2] - 12)
         @test c.ytot[1] ≈ sum(c.abundance[i, 1] for i in 1:8 if c.mode[i] > 0)
-        @test c.wmm[1] ≈ c.wmy[1] * Constants.HMASS / c.ytot[1]
+        @test c.wmm[1] ≈ c.wmy[1] * constants().HMASS / c.ytot[1]
         @test chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)).abundance == c.abundance
     end
     @testset "partition functions" begin
@@ -696,7 +722,7 @@ end
         base = continuum(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf)
         withhm = continuum(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
         ah = pop[a.ions[findfirst(i -> i.atom == 1 && i.iz == 1, a.ions)].nfirst]
-        @test withhm.abso - base.abso ≈ [hminus(f, 15000.0, 1e12, ah) * (1 - exp(-StellarAtmospheres.Constants.HK * f / 15000.0)) for f in ν] rtol = 1e-9
+        @test withhm.abso - base.abso ≈ [hminus(f, 15000.0, 1e12, ah) * (1 - exp(-constants().HK * f / 15000.0)) for f in ν] rtol = 1e-9
         @test withhm.scat == base.scat
         # the H⁻ opacity is ignored above 20000 K
         @test continuum(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1).abso == continuum(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
@@ -770,6 +796,14 @@ end
         @test size(m.popul) == (length(a.levels), 70)
         @test all(>(0), m.popul)
         @test issorted(m.dm) && issorted(m.temp)
+    end
+    @testset "CODATA constants" begin
+        # the model with CODATA constants differs from the one with TLUSTY's constants by the differences of the constants
+        m2 = constants(() -> ltegrey(spec, a, chem, f), Constants())
+        @test m2.dm ≈ m.dm rtol = 2e-3
+        @test m2.temp ≈ m.temp rtol = 2e-3
+        @test m2.elec ≈ m.elec rtol = 2e-2
+        @test constants() == tlusty()                        # the global set was not changed
     end
     @testset "convection" begin
         # thermodynamics and mixing length, against values from the equations

@@ -16,6 +16,14 @@ function expint(x::Real)
     end
 end
 
+const GREY_ANEREL_MIN = 1e-3              # smallest starting guess of ne / N
+const EDDINGTON_FACTOR = 1.732             # √3: the radiation pressure at the surface is the radiation-pressure term over this
+const GREY_PRESSURE_TOLERANCE = 1e-4       # relative change of the pressure that ends the iteration of one depth
+const GREY_PRESSURE_ITERATIONS = 10        # and the largest number of iterations
+const CONVECTION_TOLERANCE = 1e-3          # relative change of the pressure and of the temperature gradient that ends the convective iterations
+const CONVECTION_PASSES = 5                # largest number of passes of the convective integration of one depth
+const CONVECTION_TEMPERATURE_MARGIN = 1.0001   # a convective layer is hotter than its upper neighbour by at least this factor
+const ALBEDO_TEMPERATURE = single(0.433)   # T₀⁴ = 0.433 × albedo × Teff⁴ for a surface temperature from the albedo
 const HOPF_COEFFICIENTS = (0.71044609, -0.2830385, 0.57975839, -0.75751038, 0.45026781)
 
 """
@@ -47,7 +55,7 @@ With `logy` the interpolation is done on the decimal logarithm of `y`.
 function interpolate(x::AbstractVector, y::AbstractVector, xx::AbstractVector, npol::Integer; logy::Bool = false)
     nx = length(x)
     yv = logy ? log10.(y) : y
-    ln10 = Float64(Float32(2.30258509299405))      # a single-precision literal in INTERP
+    ln10 = constants().LN10
     nm = (npol + 1) ÷ 2
     nm1 = nm + 1
     nup = nx + nm1 - npol
@@ -105,13 +113,14 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
     nd <= length(chem.wmm) || throw(ArgumentError("the grey model has more depth points than the abundance tables"))
     grav = gravity(star)
     teff = star.teff
-    bolk = Constants.BOLTZMANN
+    K = constants()
+    bolk = K.BOLTZMANN
     tsurf = o.tsurf
-    o.albave > 0 && tsurf == 0 && (tsurf = (Float64(Float32(0.433)) * o.albave)^0.25)
+    o.albave > 0 && tsurf == 0 && (tsurf = (ALBEDO_TEMPERATURE * o.albave)^0.25)
     hopf0 = tsurf != 0 ? 4 * tsurf^4 / 3 : 0.0
     t4 = teff^4
     anerel = (o.dion0 - 0.5) / o.dion0
-    anerel < 1e-3 && (anerel = 1e-3)
+    anerel < GREY_ANEREL_MIN && (anerel = GREY_ANEREL_MIN)
 
     # Rosseland-depth scale of the integration: logarithmically equidistant between taufir and taulas
     dml0 = log(o.taufir)
@@ -119,8 +128,8 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
     tau0 = [dml0 + (i - 1) * dlgm for i in 1:nd]
     tau = exp.(tau0)
 
-    dprad = o.ifprad == 0 ? 0.0 : 1.891204931e-15 * t4
-    prad0 = dprad / 1.732
+    dprad = o.ifprad == 0 ? 0.0 : K.RADCON * t4
+    prad0 = dprad / EDDINGTON_FACTOR
     abros = o.abros0
 
     temp0 = zeros(nd)
@@ -178,7 +187,7 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
             s = rossop(i, p, taur)
             abros = s.abross
             dplog = grav / abros * taur / ptot * dlgm
-            (err > 1e-4 && j < 10) || break
+            (err > GREY_PRESSURE_TOLERANCE && j < GREY_PRESSURE_ITERATIONS) || break
             if i == 1
                 pnew = log(grav / abros * taur + prad0)
             elseif i <= 4
@@ -208,7 +217,7 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
         elec = copy(elec0)
         dens = copy(dens0)
         dm = copy(depth)
-        flxto0 = Constants.SIG4P * t4
+        flxto0 = K.SIG4P * t4
         deltr = zeros(nd)
         for id in 2:nd
             deltr[id] = o.ilgder == 0 ?
@@ -218,7 +227,7 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
         tempr = copy(temp)
         pradt = zeros(nd)
         icon0 = zeros(Int, nd)
-        errt = 1e-3
+        errt = CONVECTION_TOLERANCE
         deltc = delt0 = chant0 = pgm = pradm = 0.0
         mixing(id, t0, pt0, pg0, pr0, ab0, delr) = mixinglength(chem, id, t0, pt0, pg0, pr0, ab0, delr;
             hmix = o.hmix0, grav, flux = flxto0, aconml = r.aconml, bconml = r.bconml, cconml = r.cconml,
@@ -272,7 +281,7 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
                             Tk < tm && (Tk = tm)
                         else
                             Tk = tm * (ptot / ptotm)^delta0
-                            Tk < tm && (Tk = tm * 1.0001)
+                            Tk < tm && (Tk = tm * CONVECTION_TEMPERATURE_MARGIN)
                         end
                         (abs(1 - Tk / told) > errt && j < 10) || break
                     end
@@ -305,7 +314,7 @@ function ltegrey(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies
                         pgs[id] = ptotal[id] - pradt[id]
                     end
                     abrosd[id] = abros
-                    ((ptotal[id] - ptold) / ptold < 1e-3 || itint > 5) && break
+                    ((ptotal[id] - ptold) / ptold < CONVECTION_TOLERANCE || itint > CONVECTION_PASSES) && break
                 end
             end
         end

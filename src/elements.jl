@@ -10,6 +10,19 @@ single precision in Fortran, and is widened to double precision only where it me
 single(x::Real) = Float64(Float32(x))
 
 """
+    horner(c, x) -> c[1] + x (c[2] + x (c[3] + …))
+
+The polynomial with coefficients `c` in increasing order, by Horner's rule, without fused multiply-adds, in the order of operations of the Fortran fits.
+"""
+function horner(c::NTuple{N,<:Real}, x::Real) where {N}
+    r = c[N]
+    for i in N-1:-1:1
+        r = c[i] + r * x
+    end
+    r
+end
+
+"""
     Chemistry
 
 The chemical elements of a model, as set up by `STATE` with `MODE = 0`: which elements are considered
@@ -108,7 +121,7 @@ function chemistry(spec::Spec{T}; dir::AbstractString = pwd()) where {T}
         ytot .+= abund[i, :]
         wmy .+= abund[i, :] .* weight[i]
     end
-    wmm = wmy .* Constants.HMASS ./ ytot
+    wmm = wmy .* constants().HMASS ./ ytot
     Chemistry{T}(mode, stage, weight, abund, ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
                  spec.options.iirwin, spec.options.ifmol, T(spec.options.tmolim),
                  spec.options.iirwin > 0 ? loadirwin(dir, spec.options.irwtab) : nothing)

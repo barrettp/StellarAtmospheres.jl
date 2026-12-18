@@ -89,7 +89,7 @@ function frequencies(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real =
     dnx = 1 - 1 / njc
 
     ens = indexx([l.energy for l in levels])
-    frlev = [levels[ens[nlevel-il+1]].energy / Constants.PLANCK for il in 1:nlevel]
+    frlev = [levels[ens[nlevel-il+1]].energy / constants().PLANCK for il in 1:nlevel]
     ijfl = zeros(Int, nlevel)
 
     nmax = max(nfread, abs(nend) + 1) + 2nlevel + abs(nend) + 8

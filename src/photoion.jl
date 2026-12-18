@@ -5,19 +5,23 @@
 include("verner_generated.jl")
 include("koester_generated.jl")
 
+# Werner's Gaunt factors of the levels n = 1 to 3: the sign of the correction, then the coefficients
+const WERNER = ((1.0, single(0.9916), 2.71852e13, 2.26846e30), (-1.0, single(1.1050), 2.37490e14, 4.07677e28),
+                (-1.0, single(1.1010), 0.98632e14, 1.03540e28))
+
 """
     peach(x, s, a, b) -> σ
 
 Peach's cross-section `a x^s (b + (1 - b) x) 10⁻¹⁸ cm²` at `x = ν₀ / ν` (`ibf = 2`).
 """
-peach(x::Real, s::Real, a::Real, b::Real) = a * x^s * (b + x * (1.0 - b)) * 1e-18
+peach(x::Real, s::Real, a::Real, b::Real) = a * x^s * (b + x * (1.0 - b)) * MEGABARN
 
 """
     henry(x, s, a, b, c) -> σ
 
 Henry's cross-section `a x^s (c + (b - 2c) x + (1 + c - b) x²) 10⁻¹⁸ cm²` at `x = ν₀ / ν` (`ibf = 3`).
 """
-henry(x::Real, s::Real, a::Real, b::Real, c::Real) = a * x^s * (c + x * (b - 2.0 * c + x * (1.0 + c - b))) * 1e-18
+henry(x::Real, s::Real, a::Real, b::Real, c::Real) = a * x^s * (c + x * (b - 2.0 * c + x * (1.0 + c - b))) * MEGABARN
 
 # a Verner fit for the ion `i` of the table `f`, at the photon energy `e` in eV; `xl` is 1 if the fit of the inner shells
 # has one more power of the energy
@@ -28,14 +32,14 @@ function vernerfit(f, i::Integer, e::Real, xl::Real)
         aa = (xx - 1.0) * (xx - 1.0) + f.yw[i] * f.yw[i]
         bb = yy^(0.5 * f.pv[i] - 5.5)
         cc = (1.0 + sqrt(yy / f.ya[i]))^f.pv[i]
-        f.s0[i] * 1e-18 * (aa * bb / cc)
+        f.s0[i] * MEGABARN * (aa * bb / cc)
     else
         yy = e / f.e95[i]
         q = 0.5 * f.p95[i] - 5.5 - xl
         aa = (yy - 1.0) * (yy - 1.0) + f.yw95[i] * f.yw95[i]
         bb = yy^q
         cc = (1.0 + sqrt(yy / f.y95[i]))^f.p95[i]
-        f.s95[i] * 1e-18 * (aa * bb / cc)
+        f.s95[i] * MEGABARN * (aa * bb / cc)
     end
 end
 
@@ -47,7 +51,8 @@ Photoionization cross-section in cm² of the ground state of the ion with ionic 
 Verner and Yakovlev (1995) for hydrogen to silicon, sulfur, argon, calcium and iron.
 """
 function verner(atom::Integer, charge::Integer, ν::Real)
-    e = Constants.PLANCK / 1.6022e-12 * ν
+    K = constants()
+    e = K.PLANCK / K.EV * ν
     if atom <= 14
         vernerfit(VERNER_LIGHT, VERNER_OFFSET[atom] + charge, e, atom - charge >= 10 ? 1.0 : 0.0)
     elseif atom == 26
@@ -71,9 +76,9 @@ square of the charge (function `GNTK`); 1 for `n > 3`.
 """
 function werner(n::Integer, ν::Real)
     y = 1 / ν
-    n == 1 ? single(0.9916) + y * (2.71852e13 - y * 2.26846e30) :
-    n == 2 ? single(1.1050) - y * (2.37490e14 - y * 4.07677e28) :
-    n == 3 ? single(1.1010) - y * (0.98632e14 - y * 1.03540e28) : 1.0
+    n <= length(WERNER) || return 1.0
+    sign, c0, c1, c2 = WERNER[n]
+    c0 + sign * y * (c1 - y * c2)
 end
 
 """
@@ -85,10 +90,10 @@ hydrogenic for `l > 2`.
 """
 function koester(s::Integer, l::Integer, n::Integer, ν::Real, g::Real)
     if l > 2
-        return PHOTO_SIH0 / ν / ν / ν / n^5 * (2l + 1) * s / (2.0 * n * n)
+        return constants().SIH0 / ν / ν / ν / n^5 * (2l + 1) * s / (2.0 * n * n)
     end
     n <= 3 || throw(ArgumentError("the Koester fits only cover n ≤ 3, not n = $n"))
     i = KOESTER_FIRST[n] + 2l + (s - 1) ÷ 2
-    x = log(Constants.LIGHT / ν)
+    x = log(constants().LIGHT / ν)
     exp(KOESTER_COEF[i, 1] + x * (KOESTER_COEF[i, 2] + x * KOESTER_COEF[i, 3])) / g
 end

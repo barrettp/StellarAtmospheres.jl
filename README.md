@@ -5,6 +5,22 @@
 A Julia implementation of the non-LTE model-atmosphere program TLUSTY (Hubeny and Lanz), to be extended with the
 spectrum-synthesis program Synspec.
 
+## Physical constants
+
+The code uses one set of physical constants, `constants()`, a `Constants` with uppercase fields (`K.PLANCK`, `K.BOLTZMANN`,
+`K.EH`, ...). The default is CODATA 2022 from PhysicalConstants.jl. `tlusty()` has the rounded values that TLUSTY 208
+hard-wires, in the single precision that its literals have, and the tests use it to reproduce the Fortran program:
+
+```julia
+constants()                                   # Constants(CODATA 2022)
+constants(tlusty()) do                        # a scoped change; `constants!(tlusty())` changes it for good
+    ltegrey(spec, atoms, chem, freq)
+end
+Constants(PhysicalConstants.CODATA2018)       # another CODATA set
+```
+
+All other numbers of the code (fit coefficients, tolerances, iteration limits) are uppercase constants named in the file that uses them.
+
 ## Status
 
 Phase 1 of the port (input side) is complete: the specification of a run, the explicit atomic model, and the model container.

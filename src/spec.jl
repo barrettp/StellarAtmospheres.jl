@@ -25,7 +25,7 @@ struct Disk{T<:Real} <: Object
 end
 
 "Surface gravity in cgs units, using the value of ln(10) that TLUSTY uses."
-gravity(s::Star) = exp(Constants.LN10 * s.logg)
+gravity(s::Star) = exp(constants().LN10 * s.logg)
 
 """
     AbundanceSpec(mode, abundance, modpf)
