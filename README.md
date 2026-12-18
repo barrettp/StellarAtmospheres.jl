@@ -39,9 +39,10 @@ element and partition-function tables in `src/elements_generated.jl` and `src/pa
 `D` exponent is single precision), and the generators reproduce that, because the results agree with TLUSTY to
 machine precision only if the tables do.
 
-The equation of state (`chemistry`, `partition`, `saha`, `electrons`) covers T > 9000 K with the standard
-partition functions of hydrogen through zinc, and the Irwin ones below 16000 K. Not implemented yet: H⁻ and H₂ in the
-electron balance and molecules (cooler atmospheres), Fe and Ni stages 4-9, elements above zinc, and the Opacity Project fractions.
+The equation of state (`chemistry`, `partition`, `saha`, `electrons`) covers atmospheres without molecules: above
+9000 K only the ionization of the atoms, below it also H⁻, H₂ and H₂⁺ in the balance of hydrogen (needs the Irwin tables
+of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen through zinc and the Irwin ones below
+16000 K. Not implemented yet: the molecular equilibrium of `ifmol > 0`, Fe and Ni stages 4-9, elements above zinc, and the Opacity Project fractions.
 
 The level populations (`occupation`, `weights`, `sabolf`, `populations`) give the Hummer-Mihalas occupation
 probabilities, the Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels;
@@ -52,7 +53,8 @@ emission and scattering coefficients at a set of frequencies and the Rosseland a
 `MEANOP` do for the LTE-grey model. On the hhe case they agree with TLUSTY to 2e-12: hydrogenic and He I
 bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh scattering and He⁻.
 The H⁻ bound-free and free-free opacity below 20000 K (`hminus`, `iophmi`) agrees with TLUSTY to 2e-13 in the model of
-an 11500 K atmosphere. Not yet covered: H₂⁺ and molecules, the other cross-section formulas (Peach, Henry, Verner, Opacity
+an 11500 K atmosphere, and the H₂⁺ opacity (`h2plus`) below 9000 K, with the cool equation of state, agrees to 1e-12 in
+models of a 7000 K atmosphere, radiative and convective. Not yet covered: CH, OH and collision-induced opacities, the other cross-section formulas (Peach, Henry, Verner, Opacity
 Project).
 
 The continuum frequency grid (`frequencies`, a `Frequencies` with the frequencies, Simpson weights, edge points and

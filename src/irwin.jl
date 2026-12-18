@@ -7,12 +7,19 @@ neutral, once and twice ionized species of the first 92 elements, in the data fi
 """
 struct IrwinTable
     coef::Array{Float64,3}
+    molecule::Dict{Int,Vector{Float64}}
 end
+
+"Tsuji index of the molecule of each row of the molecular part of the Irwin data file (`INDTSU` of `MPARTF`); zero rows are not used."
+const IRWIN_TSUJI = [2, 5, 12, 4, 8, 7, 6, 9, 11, 10, 29, 50, 59, 46, 133, 52, 19, 13, 42, 38, 39, 37, 44, 36, 14, 118, 33, 3, 16,
+    57, 32, 49, 60, 54, 41, 107, 304, 148, 152, 153, 155, 303, 17, 24, 25, 28, 51, 112, 119, 102, 0, 21, 15, 43, 22, 478, 64, 47,
+    65, 414, 61, 191, 62, 109, 40, 66, 214, (0 for _ in 68:187)..., 30, (0 for _ in 189:324)...]
 
 """
     irwintable(path) -> IrwinTable
 
-Read the atomic part of an Irwin data file (as `MPARTF` does).
+Read an Irwin data file (as `MPARTF` does): the atomic part, and the molecular part in which each row is identified by
+the Tsuji index of [`IRWIN_TSUJI`](@ref).
 """
 function irwintable(path::AbstractString)
     coef = zeros(6, 3, 92)
@@ -24,7 +31,30 @@ function irwintable(path::AbstractString)
         k += 1
         coef[:, i, j] = parse.(Float64, replace.(f[2:7], r"[dD]" => "e"))
     end
-    IrwinTable(coef)
+    k += 3                                   # three rows that are skipped
+    molecule = Dict{Int,Vector{Float64}}()
+    for (row, i) in enumerate(k:min(length(lines), k + length(IRWIN_TSUJI) - 1))
+        isempty(strip(lines[i])) && break
+        tsuji = IRWIN_TSUJI[row]
+        tsuji > 0 && (molecule[tsuji] = parse.(Float64, replace.(split(lines[i])[2:7], r"[dD]" => "e")))
+    end
+    IrwinTable(coef, molecule)
+end
+
+"""
+    irwinmol(table, tsuji, T) -> (u, dulog)
+
+Partition function and `d ln u / d ln T` of the molecule with the Tsuji index `tsuji` (2 is H₂) from the molecular
+part of the Irwin table (`MPARTF` with `indmol > 0`); 1 and 0 above 16000 K.
+"""
+function irwinmol(t::IrwinTable, tsuji::Integer, T::Real)
+    T < 1000 && throw(ArgumentError("Irwin partition functions need T ≥ 1000 K"))
+    (T > 16000 || !haskey(t.molecule, tsuji)) && return (T > 16000 ? 1.0 : 0.0, 0.0)
+    a = t.molecule[tsuji]
+    tl = log(T)
+    ulog = a[1] + tl * (a[2] + tl * (a[3] + tl * (a[4] + tl * (a[5] + tl * a[6]))))
+    dulog = a[2] + tl * (a[3] * 2 + tl * (a[4] * 3 + tl * (a[5] * 4 + tl * (a[6] * 5))))
+    (exp(ulog), dulog)
 end
 
 const IRWIN_GROUND = (2, 1, 2, 1, 6, 9, 4, 9, 6, 1, 2, 1, 6, 9, 4, 9, 6, 1, 10, 21, 28, 25, 6, 25, 28, 21, 10, 21)

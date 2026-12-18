@@ -234,12 +234,13 @@ populations `pop` and the outputs `wop`, `wnhint`, `g` and `sbf` of [`weights`](
 bound-free (with the dissolved fraction of the pseudo-continua and the merged levels), free-free and Thomson parts
 of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
 H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) and `iophmi` (H⁻ bound-free and
-free-free, [`hminus`](@ref), below 20000 K only). `ffedge = true` is `ifmoff > 0`. Not included: H₂⁺ and molecules, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
+free-free, [`hminus`](@ref), below 20000 K only), `ioph2p` (H₂⁺, [`h2plus`](@ref), below 9000 K). `ffedge = true` is
+`ifmoff > 0`. Not included: molecules, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
 """
 function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
                    wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
                    bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
-                   iophem::Integer = 0)
+                   iophem::Integer = 0, ioph2p::Integer = 0)
     hk, c14, sgff0, thomson = Constants.HK, 2.99793e14, 3.694e8, Constants.THOMSON
     n = length(ν)
     t1 = 1 / T
@@ -255,6 +256,7 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
     ah = ih === nothing ? 0.0 : pop[atoms.ions[ih].nfirst]      # H I ground state, for Rayleigh scattering
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     ahe = ihe === nothing ? 0.0 : pop[atoms.ions[ihe].nfirst]   # He I ground state
+    ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
     frch(ii) = single(3.28805e15) * Float64(atoms.ions[levels[ii].ion].iz)^2
     # bound-free
     bf = [(k, tr) for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
@@ -307,6 +309,7 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
         end
         ab0 = 0.0                                  # additional opacity that is also emitted (AB0 of OPADD)
         iophmi > 0 && T < 20000 && (ab0 = hminus(fr, T, ne, ah))
+        ioph2p > 0 && (ab0 += h2plus(fr, T, ah, ahp))
         if iophem > 0 && ahe != 0
             # He⁻ free-free, added to both absorption and emission (OPADD)
             fa = Float64(Float32(3.397e-46 + (-5.216e-31 + 7.039e-15 / fr) / fr))

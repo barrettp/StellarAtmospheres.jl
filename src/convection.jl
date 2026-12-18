@@ -57,8 +57,14 @@ total particle density `N` and temperature `T`: [`electrons`](@ref) with the out
 internal energy and the entropy. `anerel` is the starting guess of `ne / N`, and the converged value is returned.
 """
 function thermodynamics(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
-    ne, anerel, ah, anh, anp, rr = equilibrium(c, id, T, N, anerel)
+    ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrium(c, id, T, N, anerel)
     energy, entropy = entene(c, T, ah, anh, anp, ne, rr)
+    if T < 9000 && ahmol > 0 && uh2 > 0                         # hydrogen molecules
+        tk = Constants.BOLTZMANN * T
+        energy += (duh2 - single(51951.8) / T) * tk * ahmol
+        entropy += ahmol * (log(tk) * 1.5 - log(ahmol) + log(uh2) + single(1.0487) + single(103.973)) * Constants.BOLTZMANN
+    end
+
     (; ne, anerel, rho = c.wmy[id] * ah * Constants.HMASS, energy, entropy)
 end
 
