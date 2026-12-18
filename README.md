@@ -42,7 +42,8 @@ machine precision only if the tables do.
 The equation of state (`chemistry`, `partition`, `saha`, `electrons`) covers atmospheres without molecules: above
 9000 K only the ionization of the atoms, below it also H⁻, H₂ and H₂⁺ in the balance of hydrogen (needs the Irwin tables
 of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen through zinc and the Irwin ones below
-16000 K. Not implemented yet: the molecular equilibrium of `ifmol > 0`, Fe and Ni stages 4-9, elements above zinc, and the Opacity Project fractions.
+16000 K; Fe IV to IX and Ni IV to IX have their own tables (`pffe`, `pfni`). Not implemented yet: the molecular
+equilibrium of `ifmol > 0`, elements above zinc, and the Opacity Project fractions.
 
 The level populations (`occupation`, `weights`, `sabolf`, `populations`) give the Hummer-Mihalas occupation
 probabilities, the Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels;

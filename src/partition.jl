@@ -3,7 +3,7 @@
 # The standard evaluation is for hydrogen through zinc, for the neutral and the first four ionization stages,
 # basically after Traving, Baschek and Holweger (Abhandlungen Hamburger Sternwarte, Band VIII, Nr. 1, 1966).
 # Not implemented yet: the Irwin partition functions (`iirwin > 0` below 16000 K), the Opacity Project
-# fractions, user-supplied functions, the special treatment of Fe and Ni stages 4 to 9 and the functions
+# fractions, user-supplied functions and the functions
 # of elements heavier than zinc.
 
 const SERIES_START = let s = cumsum(PARTITION_NSERIES); s .- PARTITION_NSERIES .+ 1 end
@@ -22,9 +22,8 @@ quantum number of the last bound level that is counted.
 function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Integer = 0,
                    table::Union{Nothing,IrwinTable} = nothing)
     (atom <= 0 || stage <= 0) && throw(ArgumentError("user-supplied partition functions are not supported yet"))
-    if atom == 26 && 4 <= stage <= 9 || atom == 28 && 4 <= stage <= 9
-        throw(ArgumentError("partition functions of Fe and Ni stages 4-9 are not supported yet"))
-    end
+    atom == 26 && 4 <= stage <= 9 && return pffe(stage, T, ne)
+    atom == 28 && 4 <= stage <= 9 && return pfni(stage, T)
     if stage > 5
         atom < stage && return (1.0, 0.0, 0.0)
         atom > 8 && return (Float64(PARTITION_GROUND[atom-stage+1]), 0.0, 0.0)

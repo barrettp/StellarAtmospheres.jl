@@ -494,7 +494,7 @@ end
         @test partition(30, 7, 3e4, 1e14, 50.0) == (Float64(S.PARTITION_GROUND[30-7+1]), 0.0, 0.0)
         @test partition(6, 8, 3e4, 1e14, 50.0) == (1.0, 0.0, 0.0)                # stage above the atomic number
         @test partition(8, 6, 15000.0, 1e14, 50.0)[1] == 2.0                     # O VI below 18000 K
-        @test_throws ArgumentError partition(26, 5, 3e4, 1e14, 50.0)
+        @test partition(26, 5, 3e4, 1e14, 50.0)[1] ≈ pffe(5, 3e4, 1e14)[1]          # Fe V from the tables of Fischel and Sparks
         @test_throws ArgumentError partition(1, 1, 12000.0, 1e14, 50.0; irwin = 1)
         @test_throws ArgumentError partition(40, 1, 3e4, 1e14, 50.0)
     end
@@ -509,6 +509,31 @@ end
             @test res[2] ≈ r[6] rtol = 1e-12
         end
         @test_throws ArgumentError electrons(c, 1, 8000.0, 1e15)
+        # Fe IV to IX (Fischel and Sparks) and Ni IV to IX (Kurucz levels), against TLUSTY 208
+        els = (1e8, 1e13, 1e17)
+        feni = [split(l) for l in eachline(joinpath(REF, "data", "pffeni.txt")) if !startswith(l, "#")]
+        @test length(feni) == 210
+        for f in feni
+            ion, k, T = parse(Int, f[2]), parse(Int, f[3]), parse(Float64, f[4])
+            ref = parse.(Float64, f[5:7])
+            res = f[1] == "F" ? pffe(ion, T, els[k]) : pfni(ion, T)
+            @test all(isapprox.(collect(res), ref; rtol = 1e-11, atol = 1e-14 * abs(ref[1])))
+            @test partition(f[1] == "F" ? 26 : 28, ion, T, els[max(k, 1)], 5.0)[1] == res[1]
+        end
+        @test pfni(6, 8000.0) == (6.0, 0.0, 0.0) && pfni(9, 11999.0)[1] == 21.0       # ground-state weights below 12000 K
+        @test_throws ArgumentError pffe(4, 2500.0, 1e13)
+        @test_throws ArgumentError pffe(3, 20000.0, 1e13)
+
+        # with Fe and Ni among the elements: the stages IV to IX use the special partition functions
+        cf = chemistry(read(joinpath(REF, "hhe", "hhe35fe.5"), Spec); dir = REF)
+        fe = [parse.(Float64, split(l)) for l in eachline(joinpath(REF, "hhe", "eldensfe.txt")) if !startswith(l, "#")]
+        @test length(fe) == 158
+        for r in fe
+            res = electrons(cf, Int(r[1]), r[2], r[3], r[4])
+            @test res[1] ≈ r[5] rtol = 1e-12
+            @test res[2] ≈ r[6] rtol = 1e-12
+        end
+
         # below 9000 K: H⁻, H₂ and H₂⁺ take part in the balance of hydrogen
         cc = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec); dir = REF)
         cool = [parse.(Float64, split(l)) for l in eachline(joinpath(REF, "hhe", "eldenscool.txt")) if !startswith(l, "#")]
