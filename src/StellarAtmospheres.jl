@@ -17,6 +17,9 @@ include("spec.jl")
 include("input.jl")
 include("atomic.jl")
 include("atoms.jl")
+include("elements.jl")
+include("partition.jl")
+include("saha.jl")
 include("model.jl")
 
 export OptionGroup, SolverOptions, TransferOptions, FrequencyOptions, GridOptions, StartOptions, GreyOptions, OpacityOptions
@@ -25,6 +28,7 @@ export Options, Resolved, Spec, Star, Disk, Object, AbundanceSpec, IonSpec, Uppe
 export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
 export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
+export Chemistry, chemistry, partition, saha, electrons
 export with, resolve, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
 export Level, Transition, Atoms, atoms, isline
 export levelenergy, levelweight, levelquantum
