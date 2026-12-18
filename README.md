@@ -40,8 +40,8 @@ element and partition-function tables in `src/elements_generated.jl` and `src/pa
 machine precision only if the tables do.
 
 The equation of state (`chemistry`, `partition`, `saha`, `electrons`) covers T > 9000 K with the standard
-partition functions of hydrogen through zinc. Not implemented yet: the Irwin partition functions, H⁻, H₂ and
-molecules (cooler atmospheres), Fe and Ni stages 4-9, elements above zinc, and the Opacity Project fractions.
+partition functions of hydrogen through zinc, and the Irwin ones below 16000 K. Not implemented yet: H⁻ and H₂ in the
+electron balance and molecules (cooler atmospheres), Fe and Ni stages 4-9, elements above zinc, and the Opacity Project fractions.
 
 The level populations (`occupation`, `weights`, `sabolf`, `populations`) give the Hummer-Mihalas occupation
 probabilities, the Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels;
@@ -51,7 +51,8 @@ The continuum opacity (`photoionization`, `gaunt`, `hephot`, `gfree`, `continuum
 emission and scattering coefficients at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and
 `MEANOP` do for the LTE-grey model. On the hhe case they agree with TLUSTY to 2e-12: hydrogenic and He I
 bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh scattering and He⁻.
-Not yet covered: H⁻ and molecules (cooler than 20000 K), the other cross-section formulas (Peach, Henry, Verner, Opacity
+The H⁻ bound-free and free-free opacity below 20000 K (`hminus`, `iophmi`) agrees with TLUSTY to 2e-13 in the model of
+an 11500 K atmosphere. Not yet covered: H₂⁺ and molecules, the other cross-section formulas (Peach, Henry, Verner, Opacity
 Project).
 
 The continuum frequency grid (`frequencies`, a `Frequencies` with the frequencies, Simpson weights, edge points and
@@ -70,7 +71,7 @@ thermodynamic derivatives of `TRMDER`), `mixinglength` (`CONVEC`) and `cubic` (`
 Irwin partition functions, read from `data/irwin_bc.dat` (or `irwin_orig.dat` for `irwtab = 0`) in the `dir` given to
 `chemistry` and `atoms`. The convective model agrees with TLUSTY to about 3e-5 in the column mass and 1e-5 in the
 temperature: the cubic for the gradient is ill conditioned, and two gfortran builds of TLUSTY differ from each other by
-the same amount. Turbulent pressure, molecules (`ifmol`), the H⁻ opacity below 20000 K, the given mass scale
+the same amount. Turbulent pressure, molecules (`ifmol`), the given mass scale
 (`idgrey = 3`), external irradiation and cool atmospheres are not implemented.
 
 The optional records of a deck (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
