@@ -512,3 +512,138 @@ end
         @test electrons(c, 1, 3e4, 1e15)[1] ≈ electrons(c, 1, 3e4, 1e15, 0.3)[1] rtol = 2e-3   # the iteration is only converged to 1e-3
     end
 end
+
+@testset "Level populations" begin
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = atoms(spec; dir = REF)
+    chem = chemistry(spec)
+    @testset "occupation probability" begin
+        wn, corr = occupation(1e10, 3e4)
+        @test length(wn) == StellarAtmospheres.NLMX
+        @test all(0 .<= wn .<= 1)
+        @test issorted(wn; rev = true)                       # higher levels are dissolved first
+        @test occupation(1e14, 3e4)[1][10] < wn[10]          # more dissolved at higher density
+        @test occupation(1.0, corr, 1e10, 1.0) ≈ occupation(1e10, 3e4)[1][1] rtol = 1e-12
+    end
+    @testset "against TLUSTY" begin
+        # blocks of the hhe LTE-grey run: H depth T ne heavy, then the arrays N W S P (and U)
+        lines = readlines(joinpath(REF, "hhe", "populations.txt"))
+        filter!(l -> !startswith(l, "#"), lines)
+        @test length(lines) == 6 * 8
+        for k in 1:6:length(lines)
+            h = split(lines[k])
+            id = parse(Int, h[2]); T, ne, heavy = parse.(Float64, h[3:5])
+            arr = Dict(l[1] => parse.(Float64, split(l)[2:end]) for l in lines[k+1:k+5])
+            wop, wn = weights(a, ne, T)
+            sbf, usum, g = sabolf(a, ne, T, wn)
+            pop = populations(a, chem, id, ne, T, heavy)
+            @test wn ≈ arr['N'] rtol = 1e-12
+            @test wop ≈ arr['W'] rtol = 1e-12
+            @test sbf ≈ arr['S'] rtol = 1e-12
+            @test usum ≈ arr['U'] rtol = 1e-10
+            @test pop ≈ arr['P'] rtol = 1e-9
+        end
+    end
+    @testset "conservation" begin
+        # the populations of each atom, plus the upper sums, add up to its abundance
+        T, ne, heavy = 3.0e4, 1.0e12, 1.0e15
+        pop = populations(a, chem, 5, ne, T, heavy)
+        wop, wn = weights(a, ne, T)
+        sbf, usum, _ = sabolf(a, ne, T, wn)
+        for atom in (1, 2)
+            ions = filter(i -> a.ions[i].atom == atom, eachindex(a.ions))
+            top = a.ions[last(ions)].nnext
+            lowest = a.ions[first(ions)].nfirst
+            upper = sum(ne * usum[k] * pop[a.ions[k].nnext] for k in ions)
+            @test sum(pop[lowest:top]) + upper ≈ heavy / chem.ytot[5] * chem.abundance[atom, 5] rtol = 1e-10
+        end
+    end
+end
+
+@testset "Continuum opacity" begin
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = atoms(spec; dir = REF)
+    chem = chemistry(spec)
+    @testset "cross-sections" begin
+        @test gaunt(1, 3.3e15) ≈ 0.8 rtol = 0.2
+        @test gaunt(11, 1e15) == 1.0
+        @test hephot(1, 0, 1, 6e15) ≈ 7.2e-18 rtol = 0.01          # He I ground state near its threshold
+        @test hephot(1, 0, 1, 1e15) == 0.0                         # below the edge
+        @test hephot(1, 3, 4, 1e15) > 0                            # hydrogenic for l > 2
+        k = findfirst(t -> !isline(t) && t.data.ifancy == 1 && t.lower == 1, a.transitions)
+        @test photoionization(a, k, 3.0e15) == 0.0                 # no extrapolation below the edge
+        @test photoionization(a, k, 4.0e15) ≈ 2.815e29 / 4.0e15^3 * gaunt(1, 4.0e15) rtol = 1e-12
+        @test_throws ArgumentError photoionization(a, findfirst(isline, a.transitions), 1e15)
+        gf = gfree(3e4)
+        @test gfree(gf, 0.5) ≈ gfree(gf, 0.5001) rtol = 1e-3
+        @test gfree(gf, 10.0) == gf[7]
+    end
+    @testset "against TLUSTY" begin
+        lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "opacity.txt")))
+        ν = parse.(Float64, split(lines[1])[2:end])
+        w = parse.(Float64, split(lines[2])[2:end])
+        @test length(ν) == length(w) == 128
+        @test length(lines) == 2 + 4 * 6
+        for k in 3:4:length(lines)
+            h = split(lines[k])
+            id = parse(Int, h[2])
+            T, ne, rho, opros, oppla = parse.(Float64, h[3:7])
+            ref = Dict(l[1] => parse.(Float64, split(l)[2:end]) for l in lines[k+1:k+3])
+            wop, wn = weights(a, ne, T)
+            sbf, _, g = sabolf(a, ne, T, wn)
+            pop = populations(a, chem, id, ne, T, rho / chem.wmm[id])
+            c = continuum(a, ν, T, ne, pop, wop, wn, g, sbf; irsct = 1, irsche = 1, iophem = 1)
+            @test c.abso ≈ ref['A'] rtol = 1e-9
+            @test c.emis ≈ ref['E'] rtol = 1e-9
+            @test c.scat ≈ ref['C'] rtol = 1e-9
+            ross, planck = means(ν, w, c, T)
+            @test ross ≈ opros rtol = 1e-9
+            @test planck ≈ oppla rtol = 1e-9
+        end
+    end
+    @testset "unsupported cases" begin
+        wop, wn = weights(a, 1e12, 15000.0)
+        sbf, _, g = sabolf(a, 1e12, 15000.0, wn)
+        pop = populations(a, chem, 1, 1e12, 15000.0, 1e13)
+        @test_throws ArgumentError continuum(a, [1e15], 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
+    end
+end
+
+@testset "Frequency grid" begin
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = atoms(spec; dir = REF)
+    f = frequencies(spec, a)
+    ops = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "opacity.txt")))
+    ν = parse.(Float64, split(ops[1])[2:end])
+    w = parse.(Float64, split(ops[2])[2:end])
+    ref = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "frequencies.txt")))
+    g = [split(l) for l in ref if startswith(l, "G")]
+    @testset "against TLUSTY" begin
+        @test length(f) == 128
+        @test f.ν == ν
+        @test f.w ≈ w rtol = 1e-13
+        @test f.ijx == [parse(Int, x[3]) for x in g]
+        @test f.wch ≈ [parse(Float64, replace(x[4], "D" => "e")) for x in g] rtol = 1e-13
+        @test f.ijfl == parse.(Int, split(only(filter(l -> startswith(l, "L"), ref))[2:end]))
+        for l in ref
+            startswith(l, "R") || continue
+            k, i0, i1 = parse.(Int, split(l[2:end]))
+            @test (f.ifr0[k], f.ifr1[k]) == (i0, i1)
+        end
+    end
+    @testset "properties" begin
+        @test issorted(f.ν; rev = true)
+        @test f.ν[1] == 8e11 * 35000
+        @test sum(f.w) ≈ f.ν[1] - f.ν[end] rtol = 1e-6          # the weights integrate a constant
+        @test all(isline(t) ? f.ifr1[k] == 0 : f.ifr1[k] > 0 for (k, t) in enumerate(a.transitions))
+        @test frequencies(a, 35000.0; nfread = 50).ν == f.ν
+        @test_throws ArgumentError frequencies(a, 35000.0; nfread = 0)
+        # the logarithmic variants follow the Fortran source, which uses the first interval for every weight; they
+        # were not compared with a TLUSTY run, so only the layout is checked
+        for kw in ((ntail = -1,), (ntail = -41, Δνtail = 0.25), (icompt = 1,))
+            h = frequencies(a, 35000.0; nfread = 50, kw...)
+            @test issorted(h.ν; rev = true)
+            @test h.ν[1] == 8e11 * 35000 && length(h) > 40
+        end
+    end
+end

@@ -1,0 +1,358 @@
+# Continuum opacity and emissivity of the explicit levels at one depth, after SIGK, SBFHE1, HEPHOT, GAUNT, SGMER,
+# GFREE and OPACF0 of TLUSTY, and the Rosseland and Planck means (MEANOP).
+
+const PHOTO_SIH0 = 2.815e29          # hydrogenic photoionization cross-section constant
+const HEPHOT_FRH = 3.28805e15        # hydrogen threshold frequency used by HEPHOT
+
+"""
+    gaunt(n, ν) -> g
+
+Hydrogenic bound-free Gaunt factor of the level with principal quantum number `n` at frequency `ν` (function
+`GAUNT`); 1 for `n > 10`.
+"""
+function gaunt(n::Integer, ν::Real)
+    n > 10 && return 1.0
+    x = ν / 2.99793e14
+    xs = (1 / x^3, 1 / x^2, 1 / x, 1.0, x, x * x, x * x * x)
+    # the Fortran code forms 1/x, its square and its cube from 1/x
+    x3 = 1 / x
+    x2 = x3 * x3
+    xs = (x2 * x3, x2, x3, 1.0, x, x * x, x * x * x)
+    s = 0.0
+    for k in 1:7
+        s += GAUNT_BF[n, k] * xs[k]
+    end
+    s
+end
+
+"""
+    hephot(s, l, n, ν) -> σ
+
+Photoionization cross-section in cm² of the He I state with multiplicity `s` (1 or 3), angular momentum `l`
+and principal quantum number `n` (function `HEPHOT`): Seaton and Fernley's cubic fits to the Opacity Project
+cross-sections, extended linearly in the logarithm beyond them; hydrogenic for `l > 2`.
+"""
+function hephot(s::Integer, l::Integer, n::Integer, ν::Real)
+    if l > 2
+        return PHOTO_SIH0 / ν / ν / ν / n^5 * (2l + 1) * s / (2.0 * n * n)
+    end
+    ss = (s + 1) ÷ 2
+    i = HEPHOT_FIRST[l+1, ss] + n - HEPHOT_NMIN[l+1, ss]
+    x = log10(ν / HEPHOT_FRH) - HEPHOT_X0[i]
+    x >= -0.001 || return 0.0
+    tenlg = single(2.302585093)
+    if x < HEPHOT_XMAX[i]
+        p = HEPHOT_COEF[i, 4]
+        for k in 1:3
+            p = x * p + HEPHOT_COEF[i, 4-k]
+        end
+        1e-18 * exp(tenlg * p)
+    else
+        1e-18 * exp(tenlg * (HEPHOT_A[i] + HEPHOT_B[i] * x))
+    end
+end
+
+"""
+    heliumcross(g, n, ibf, ν) -> σ
+
+Photoionization cross-section of a neutral-helium level with statistical weight `g` and principal quantum number
+`n` (function `SBFHE1`). `ibf` is 11 or 13 for a single singlet or triplet state, or 10 for a level that averages
+the states of the same `n` (and the same multiplicity or both).
+"""
+function heliumcross(g::Real, n::Integer, ibf::Integer, ν::Real)
+    gi = floor(Int, g + 0.01)
+    is = ibf - 10
+    if is == 1 || is == 3
+        ibf < 20 || throw(ArgumentError("the Koester fits (ibf = $ibf) are not supported yet"))
+        return hephot(is, ((gi ÷ is) - 1) ÷ 2, n, ν)
+    end
+    is == 0 || throw(ArgumentError("unsupported He I cross-section switch ibf = $ibf"))
+    h(s, l) = hephot(s, l, n, ν)
+    if n == 2
+        gi == 4 && return (h(1, 0) + 3.0 * h(1, 1)) / 9.0
+        gi == 12 && return (h(3, 0) + 3.0 * h(3, 1)) / 9.0
+        gi == 16 && return (h(1, 0) + 3.0 * (h(1, 1) + h(3, 0)) + 9.0 * h(3, 1)) / 16.0
+    elseif n == 3
+        gi == 9 && return (h(1, 0) + 3.0 * h(1, 1) + 5.0 * h(1, 2)) / 9.0
+        gi == 27 && return (h(3, 0) + 3.0 * h(3, 1) + 5.0 * h(3, 2)) / 9.0
+        gi == 36 && return (h(1, 0) + 3.0 * h(1, 1) + 5.0 * h(1, 2) + 3.0 * h(3, 0) + 9.0 * h(3, 1) + 15.0 * h(3, 2)) / 3.6
+    elseif n == 4
+        gi == 16 && return (h(1, 0) + 3.0 * h(1, 1) + 5.0 * h(1, 2) + 7.0 * h(1, 3)) / 16.0
+        gi == 48 && return (h(3, 0) + 3.0 * h(3, 1) + 5.0 * h(3, 2) + 7.0 * h(3, 3)) / 16.0
+        gi == 64 && return (h(1, 0) + 3.0 * h(1, 1) + 5.0 * h(1, 2) + 7.0 * h(1, 3) +
+                            3.0 * h(3, 0) + 9.0 * h(3, 1) + 15.0 * h(3, 2) + 21.0 * h(3, 3)) / 64.0
+    end
+    throw(ArgumentError("inconsistent He I level: n = $n, statistical weight $gi"))
+end
+
+"""
+    photoionization(atoms, itr, ν, mode = 0) -> σ
+
+Photoionization cross-section in cm² of the bound-free transition number `itr` at frequency `ν` (function
+`SIGK`). With `mode = 0` it is zero longward of the edge, otherwise it is extrapolated, as for the
+pseudo-continuum levels (`|mode| = 5` or 15 in the transition). Covers the hydrogenic expressions
+(`ibf` = 0 and 1) and the He I cross-sections (`ibf` = 10, 11 and 13).
+"""
+function photoionization(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0)
+    tr = atoms.transitions[itr]
+    isline(tr) && throw(ArgumentError("transition $itr is a line"))
+    tr.mode == 0 && return 0.0
+    mode == 0 && ν < tr.frequency && return 0.0
+    ib = tr.data.ifancy
+    level = atoms.levels[tr.lower]
+    ion = atoms.ions[level.ion]
+    iq = level.nquant
+    ib < 0 && throw(ArgumentError("user-supplied cross-sections are not supported"))
+    ion.iz == 0 && throw(ArgumentError("the H⁻ cross-section is not supported yet"))
+    if ion.atom == 2 && ion.iz == 1 && 10 <= ib <= 23
+        return heliumcross(level.g, iq, ib, ν)
+    end
+    ch = Float64(ion.iz * ion.iz)
+    ib in (0, 1) || throw(ArgumentError("cross-section switch ibf = $ib is not supported yet"))
+    σ = PHOTO_SIH0 / ν / ν / ν * ch * ch / iq^5
+    if ib == 1
+        frd = tr.frequency
+        fr0l = single(0.95) * frd
+        if ν >= frd
+            σ *= gaunt(iq, ν / ch)
+        elseif ν >= fr0l
+            gau0 = gaunt(iq, frd / ch)
+            σ *= (ν - fr0l) / (frd - fr0l) * (gau0 - 1.0) + 1.0
+        end
+    end
+    if level.atom == 1 && tr.lower > 2 && ib <= 1 && ν < tr.frequency
+        # the pseudo-continuum of the hydrogen levels above n = 2 decays to zero at its lower edge. TLUSTY has not
+        # yet set `N0HN` when it tabulates the cross-sections, and it takes the edge from the transition whose
+        # number equals the level number.
+        fr1 = atoms.transitions[tr.lower].threshold
+        frdec = min(fr1 * 1.25, tr.frequency)
+        fr1 < ν < frdec && (σ *= (ν - fr1) / (frdec - fr1))
+    end
+    σ
+end
+
+"""
+    gfree(T) -> NTuple{7}
+
+The depth-dependent coefficients of the hydrogenic free-free Gaunt factor (subroutine `GFREE0`).
+"""
+function gfree(T::Real)
+    thet0 = 5.0404e3
+    xmini = 1 / 0.2
+    thet = 1 / max(thet0 / T, 4.0e-2)
+    g0 = 1.0823 + 2.98e-2 * thet
+    g1 = (3.9999187e-3 + -7.8622889e-5 * thet) * thet + 1.070192
+    g2 = (6.4628601e-2 + -6.1953813e-4 * thet) * thet + 2.6061249e-1
+    g3 = (3.7542343e-2 + 1.3983474e-5 * thet) * thet + 5.7917786e-1
+    g4 = 3.4169006e-1 + 1.1852264e-2 * thet
+    g5 = 6.70e-3 + 1.12e-2 * thet
+    g6 = g0 + g5 * xmini
+    (g0, g1, g2, g3, g4, g5, g6)
+end
+
+"""
+    gfree(coefficients, x) -> g
+
+Hydrogenic free-free Gaunt factor for `x = 2.99793e14 Z² / ν` (function `GFREE1`), given the output of `gfree(T)`.
+"""
+function gfree(gf::NTuple{7}, x::Real)
+    if x < 1
+        ((gf[5] * x - gf[4]) * x + gf[3]) * x + gf[2]
+    elseif x < 1 / 0.2
+        gf[1] + gf[6] * x
+    else
+        gf[7]
+    end
+end
+
+"""
+    dissolved(ν, ν0, z, ne, T; bergfc = 1.0) -> Float64
+
+Fraction of the photoionization cross-section of a hydrogenic level of an ion of charge `z` (edge frequency `ν0`) that
+remains below the edge, `1 - w`, where `w` is the occupation probability of the level that the photon energy corresponds to
+(subroutines `DWNFR0` and `DWNFR1`). Used for the pseudo-continuum, `|mode| = 5` or 15 in the transition.
+"""
+function dissolved(ν::Real, ν0::Real, z::Integer, ne::Real, T::Real; bergfc::Real = 1.0)
+    ν >= ν0 && return 1.0
+    p1, p2, p4, p5 = single(0.1402), single(0.1285), single(3.15), 4.0
+    tkn, ckn, cb0, f23 = single(3.01), single(5.33333333), 8.59e14, single(-2 / 3)
+    acor = single(0.09) * exp((1 / 6) * log(ne)) / sqrt(T)
+    x = exp(p4 * log(1 + acor))
+    dwc2 = p2 * x
+    dwc1 = p1 * (x + p5 * (z - 1.0) * (acor * acor * acor))
+    elec23 = exp(f23 * log(ne))
+    xn = 5.734152e7 * z / sqrt(ν0 - ν)
+    xkn = xn <= tkn ? 1.0 : (xn1 = 1 / (xn + 1); ckn * xn * xn1 * xn1)
+    beta = cb0 * bergfc * Float64(z)^3 * xkn / (xn * xn * xn * xn) * elec23
+    beta3 = beta * beta * beta
+    f = (dwc1 * beta3) / (1 + dwc2 * sqrt(beta3))
+    1 - f / (1 + f)
+end
+
+"""
+    mergedcross(atoms, T, wnhint, g) -> (levels, table)
+
+The table `SGMSUM[n, merged level]` of the sums of the photoionization cross-sections of the dissolved hydrogenic
+levels that a merged level (`ifwop < 0`) stands for, as `OPACF0` sets it up at each depth. The cross-section of
+the merged level at frequency `ν` is `SGMSUM[ISU] / ν³` with `ISU = trunc(sqrt(Z² ν₁ / ν)) + 1`.
+"""
+function mergedcross(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVector)
+    frh, ph2, ehb = single(3.28805e15), 2.815e29 * 2.0, single(157802.77355)
+    merged = [i for (i, l) in enumerate(atoms.levels) if l.ifwop < 0]
+    sgm = zeros(NLMX, length(merged))
+    for (m, ii) in enumerate(merged)
+        ch = Float64(atoms.ions[atoms.levels[ii].ion].iz)^2
+        ii0 = atoms.levels[ii-1].nquant + 1
+        ex = ehb * ch * (1 / T)
+        s = [exp(ex / (i * i)) * wnhint[i] / Float64(i)^3 for i in ii0:NLMX]
+        sums = reverse(cumsum(reverse(s)))
+        sgem = ph2 * ch * ch / g[ii]
+        for i in 1:NLMX
+            sgm[i, m] = (i < ii0 ? sums[1] : sums[i-ii0+1]) * sgem
+        end
+    end
+    merged, sgm
+end
+
+"""
+    Continuum{T}
+
+Absorption `abso`, emission `emis` and scattering `scat` coefficients, per cm³, at the frequencies of one
+depth point (the arrays `ABSO`, `EMIS` and `SCAT` of `OPACF0`); `abso` has the stimulated emission subtracted.
+"""
+struct Continuum{T<:Real}
+    abso::Vector{T}
+    emis::Vector{T}
+    scat::Vector{T}
+end
+
+"""
+    continuum(atoms, ν, T, ne, pop, wop, wnhint, g, sbf) -> Continuum
+
+Continuum opacity and emissivity at frequencies `ν` for temperature `T`, electron density `ne`, level
+populations `pop` and the outputs `wop`, `wnhint`, `g` and `sbf` of [`weights`](@ref) and [`sabolf`](@ref): the
+bound-free (with the dissolved fraction of the pseudo-continua and the merged levels), free-free and Thomson parts
+of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
+H I and He I, into the scattering coefficient only) and `iophem` (He⁻ free-free). `iophmi > 0` (H⁻) is only accepted
+above 20000 K, where TLUSTY ignores it. `ffedge = true` is `ifmoff > 0`. Not included: H⁻ and molecules below
+20000 K, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
+"""
+function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+                   wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
+                   bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
+                   iophem::Integer = 0)
+    hk, c14, sgff0, thomson = Constants.HK, 2.99793e14, 3.694e8, Constants.THOMSON
+    n = length(ν)
+    iophmi > 0 && T < 20000 && throw(ArgumentError("the H⁻ opacity (iophmi) below 20000 K is not supported yet"))
+    t1 = 1 / T
+    hkt1 = hk * t1
+    tk1 = hkt1 / Constants.PLANCK
+    bn = Constants.BN
+    gf = gfree(T)
+    levels = atoms.levels
+    abso, emis, scat = fill(ne * thomson, n), zeros(n), fill(ne * thomson, n)
+    merged, sgm = mergedcross(atoms, T, wnhint, g)
+    imrg = Dict(ii => m for (m, ii) in enumerate(merged))
+    ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+    ah = ih === nothing ? 0.0 : pop[atoms.ions[ih].nfirst]      # H I ground state, for Rayleigh scattering
+    ihe = findfirst(i -> i.atom == 2, atoms.ions)
+    ahe = ihe === nothing ? 0.0 : pop[atoms.ions[ihe].nfirst]   # He I ground state
+    frch(ii) = single(3.28805e15) * Float64(atoms.ions[levels[ii].ion].iz)^2
+    # bound-free
+    bf = [(k, tr) for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
+    abtra = Dict{Int,Float64}()
+    emtra = Dict{Int,Float64}()
+    for (k, tr) in bf
+        ii, jj = tr.lower, tr.upper
+        ion = atoms.ions[levels[ii].ion]
+        corr = 1.0
+        ion.nnext != jj && (corr = g[ion.nnext] / g[jj] * exp((levels[ion.nnext].energy - levels[jj].energy) * tk1))
+        abtra[k] = pop[ii]
+        emtra[k] = pop[jj] * ne * sbf[ii] * wop[ii] * corr
+    end
+    for ij in 1:n
+        fr = ν[ij]
+        frinv = 1 / fr
+        fr3inv = frinv * frinv * frinv
+        xkf = exp(-hkt1 * fr)
+        a, e = abso[ij], 0.0
+        for (k, tr) in bf
+            ii = tr.lower
+            isik = abs(tr.mode) in (5, 15) ? 1 : 0
+            σ = Float64(Float32(photoionization(atoms, k, fr, isik)))
+            fr < tr.threshold && (σ = 0.0)
+            if levels[ii].ifwop < 0
+                isu = trunc(Int, sqrt(frch(ii) * frinv)) + 1
+                isu <= NLMX || throw(ArgumentError("frequency $fr is too low for the merged level $ii"))
+                σ = sgm[isu, imrg[ii]] * fr3inv
+            end
+            σ <= 0 && continue
+            abs(tr.mode) in (5, 15) && (σ *= dissolved(fr, tr.frequency, atoms.ions[levels[ii].ion].iz, ne, T; bergfc))
+            a += σ * abtra[k]
+            e += σ * emtra[k]
+        end
+        # free-free
+        for (kion, ion) in enumerate(atoms.ions)
+            it = ion.modeff
+            it in (1, 2) || throw(ArgumentError("free-free mode $it is not supported yet"))
+            ch2 = Float64(ion.iz * ion.iz)
+            sff3 = pop[ion.nnext] * ch2 * (sgff0 / sqrt(T) * ne)
+            ff = ffedge ? EH_OVER_H * ch2 / (levels[ion.nlast].nquant + 1)^2 : 0.0
+            sf2 = exp(ff * hkt1)
+            fr < ff && (sf2 = 1 / xkf)
+            if it == 2
+                sf2 = sf2 - 1 + gfree(gf, c14 * ch2 / fr)
+            end
+            off = sff3 * fr3inv * sf2
+            a += off
+            e += off
+        end
+        if iophem > 0 && ahe != 0
+            # He⁻ free-free, added to both absorption and emission (OPADD)
+            fa = Float64(Float32(3.397e-46 + (-5.216e-31 + 7.039e-15 / fr) / fr))
+            fb = Float64(Float32(-4.116e-42 + (1.067e-26 + 8.135e-11 / fr) / fr))
+            fc = Float64(Float32(5.081e-37 + (-8.724e-23 - 5.659e-8 / fr) / fr))
+            ab0 = (fa * T + fb + fc / T) * ne * ahe
+            a += ab0
+            e += ab0
+        end
+        if irsct != 0 && ah != 0
+            frm = min(fr, 2.463e15)
+            x = (single(2.997925e18) / frm)^2
+            scat[ij] = ah * Float64(Float32((5.799e-13 + (1.422e-6 + 2.784 / x) / x) / x / x)) + scat[ij]
+        end
+        if irsche != 0 && ahe != 0
+            x = (single(2.997925e18) / min(fr, single(5.150e15)))^2
+            cs = single(5.484e-14) / x / x * (1.0 + (single(2.44e5) + single(5.94e10) / (x - single(2.90e5))) / x)^2
+            scat[ij] += ahe * Float64(Float32(cs))
+        end
+        abso[ij] = a - e * xkf
+        emis[ij] = e * (xkf * bn * (fr * 1e-15)^3)
+    end
+    Continuum(abso, emis, scat)
+end
+
+const EH_OVER_H = Constants.EH / Constants.PLANCK
+
+"""
+    means(ν, w, c::Continuum, T) -> (rosseland, planck)
+
+Rosseland and Planck mean opacities per cm³ from the frequency weights `w` (subroutine `MEANOP`).
+"""
+function means(ν::AbstractVector, w::AbstractVector, c::Continuum, T::Real)
+    hkt = Constants.HK / T
+    abr = sumdb = abp = sumb = 0.0
+    for ij in eachindex(ν)
+        fr = ν[ij]
+        x = min(hkt * fr, 150.0)
+        ex = exp(x)
+        e1 = 1 / (ex - 1)
+        plan = Constants.BN * (fr * 1e-15)^3 * e1 * w[ij]
+        dplan = plan * hkt * fr * ex * e1
+        abr += dplan / c.abso[ij]
+        abp += plan * (c.abso[ij] - c.scat[ij])
+        sumdb += dplan
+        sumb += plan
+    end
+    sumdb / abr, abp / sumb
+end
