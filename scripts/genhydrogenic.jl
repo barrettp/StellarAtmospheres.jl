@@ -3,6 +3,13 @@
 #
 #   julia --project=. scripts/genhydrogenic.jl ~/Development/tlusty208/tlusty/tlusty208.f
 
+# A literal in a DATA statement keeps the precision of the literal: a `D` exponent means double precision, any
+# other real literal is single precision and is widened when stored in a double-precision variable.
+function number(tok)
+    occursin(r"[dD]", tok) && return parse(Float64, replace(tok, r"[dD]" => "e"))
+    Float64(parse(Float32, tok))
+end
+
 function datavalues(block::AbstractString)
     body = block[last(findfirst('/', block))+1:last(findlast('/', block))-1]
     out = Float64[]
@@ -10,9 +17,9 @@ function datavalues(block::AbstractString)
         isempty(tok) && continue
         if occursin('*', tok)
             n, v = split(tok, '*')
-            append!(out, fill(parse(Float64, replace(v, r"[dD]" => "e")), parse(Int, n)))
+            append!(out, fill(number(v), parse(Int, n)))
         else
-            push!(out, parse(Float64, replace(tok, r"[dD]" => "e")))
+            push!(out, number(tok))
         end
     end
     out

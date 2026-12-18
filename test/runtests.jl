@@ -462,3 +462,53 @@ if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
         end
     end
 end
+
+@testset "Equation of state" begin
+    S = StellarAtmospheres
+    @testset "tables" begin
+        # DATA literals without a D exponent are single precision in Fortran
+        @test S.ATOMIC_WEIGHT[1] == Float64(1.008f0) && S.ATOMIC_WEIGHT[1] != 1.008
+        @test S.ELEMENT_SYMBOL[[1, 2, 26, 99]] == ["H", "He", "Fe", "Es"]
+        @test size(S.IONIZATION_ENERGY) == (99, 26)
+        @test S.IONIZATION_ENERGY[1, 1] ≈ 13.595 rtol = 1e-6
+        @test size(S.PARTITION_INDEX) == (5, 30) && sum(S.PARTITION_NSERIES) == length(S.PARTITION_XL) == 222
+        @test sum(S.PARTITION_NTERMS) == length(S.PARTITION_ALPHA) == 678
+    end
+    @testset "chemistry" begin
+        c = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec))
+        @test (c.mode, c.stage) == ([2, 2, 0, 0, 0, 1, 1, 1], [2, 3, 0, 0, 0, 5, 5, 5])
+        @test c.reference == 1 && ndepth(c) == 70
+        @test c.abundance[1, 1] == 1.0
+        @test S.ABUNDANCE_GS98[2] ≈ 10.93 rtol = 1e-6
+        @test c.abundance[2, 1] ≈ 10.0^(S.ABUNDANCE_GS98[2] - 12)
+        @test c.ytot[1] ≈ sum(c.abundance[i, 1] for i in 1:8 if c.mode[i] > 0)
+        @test c.wmm[1] ≈ c.wmy[1] * Constants.HMASS / c.ytot[1]
+        @test chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)).abundance == c.abundance
+    end
+    @testset "partition functions" begin
+        @test partition(1, 2, 30000.0, 1e14, 100.0) == (1.0, 0.0, 0.0)           # bare proton
+        @test partition(1, 3, 30000.0, 1e14, 100.0) == (0.0, 0.0, 0.0)           # no such ion
+        @test 1 < partition(2, 1, 20000.0, 1e14, 80.0)[1] < partition(2, 1, 30000.0, 1e14, 80.0)[1]   # He I grows with T
+        @test partition(7, 6, 4e4, 1e14, 50.0)[1] == 1.0                         # He-like N VI
+        @test partition(8, 8, 4e4, 1e14, 50.0)[1] > partition(8, 8, 4e4, 1e20, 50.0)[1] > 2   # H-like O VIII: pressure ionization with ne
+        @test partition(30, 7, 3e4, 1e14, 50.0) == (Float64(S.PARTITION_GROUND[30-7+1]), 0.0, 0.0)
+        @test partition(6, 8, 3e4, 1e14, 50.0) == (1.0, 0.0, 0.0)                # stage above the atomic number
+        @test partition(8, 6, 15000.0, 1e14, 50.0)[1] == 2.0                     # O VI below 18000 K
+        @test_throws ArgumentError partition(26, 5, 3e4, 1e14, 50.0)
+        @test_throws ArgumentError partition(1, 1, 12000.0, 1e14, 50.0; irwin = 1)
+        @test_throws ArgumentError partition(40, 1, 3e4, 1e14, 50.0)
+    end
+    @testset "electron density against TLUSTY" begin
+        c = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec))
+        rows = [parse.(Float64, split(replace(l, "D" => "e"))) for l in eachline(joinpath(REF, "hhe", "eldens.txt"))]
+        @test length(rows) == 158
+        # columns: depth, T, N, ne/N guess, ne, ne/N: every call of ELDENS made while building the LTE-grey model
+        for r in rows
+            res = electrons(c, Int(r[1]), r[2], r[3], r[4])
+            @test res[1] ≈ r[5] rtol = 1e-12
+            @test res[2] ≈ r[6] rtol = 1e-12
+        end
+        @test_throws ArgumentError electrons(c, 1, 8000.0, 1e15)
+        @test electrons(c, 1, 3e4, 1e15)[1] ≈ electrons(c, 1, 3e4, 1e15, 0.3)[1] rtol = 2e-3   # the iteration is only converged to 1e-3
+    end
+end
