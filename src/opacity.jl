@@ -233,9 +233,8 @@ Continuum opacity and emissivity at frequencies `ν` for temperature `T`, electr
 populations `pop` and the outputs `wop`, `wnhint`, `g` and `sbf` of [`weights`](@ref) and [`sabolf`](@ref): the
 bound-free (with the dissolved fraction of the pseudo-continua and the merged levels), free-free and Thomson parts
 of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
-H I and He I, into the scattering coefficient only) and `iophem` (He⁻ free-free). `iophmi > 0` (H⁻) is only accepted
-above 20000 K, where TLUSTY ignores it. `ffedge = true` is `ifmoff > 0`. Not included: H⁻ and molecules below
-20000 K, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
+H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) and `iophmi` (H⁻ bound-free and
+free-free, [`hminus`](@ref), below 20000 K only). `ffedge = true` is `ifmoff > 0`. Not included: H₂⁺ and molecules, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
 """
 function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
                    wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
@@ -243,7 +242,6 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
                    iophem::Integer = 0)
     hk, c14, sgff0, thomson = Constants.HK, 2.99793e14, 3.694e8, Constants.THOMSON
     n = length(ν)
-    iophmi > 0 && T < 20000 && throw(ArgumentError("the H⁻ opacity (iophmi) below 20000 K is not supported yet"))
     t1 = 1 / T
     hkt1 = hk * t1
     tk1 = hkt1 / Constants.PLANCK
@@ -307,15 +305,17 @@ function continuum(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abs
             a += off
             e += off
         end
+        ab0 = 0.0                                  # additional opacity that is also emitted (AB0 of OPADD)
+        iophmi > 0 && T < 20000 && (ab0 = hminus(fr, T, ne, ah))
         if iophem > 0 && ahe != 0
             # He⁻ free-free, added to both absorption and emission (OPADD)
             fa = Float64(Float32(3.397e-46 + (-5.216e-31 + 7.039e-15 / fr) / fr))
             fb = Float64(Float32(-4.116e-42 + (1.067e-26 + 8.135e-11 / fr) / fr))
             fc = Float64(Float32(5.081e-37 + (-8.724e-23 - 5.659e-8 / fr) / fr))
-            ab0 = (fa * T + fb + fc / T) * ne * ahe
-            a += ab0
-            e += ab0
+            ab0 += (fa * T + fb + fc / T) * ne * ahe
         end
+        a += ab0
+        e += ab0
         if irsct != 0 && ah != 0
             frm = min(fr, 2.463e15)
             x = (single(2.997925e18) / frm)^2

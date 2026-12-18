@@ -601,11 +601,26 @@ end
             @test planck ≈ oppla rtol = 1e-9
         end
     end
-    @testset "unsupported cases" begin
+    @testset "H⁻" begin
+        c = 2.99792458e17
+        @test ylintp(2.5, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == 6.5 == ylintp(2.5, [3.0, 2.0, 1.0], [9.0, 4.0, 1.0])
+        @test ylintp(4.0, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == 14.0 && ylintp(0.0, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == -2.0   # extrapolation
+        @test sbfhmi(c / 900.0) ≈ 39.77e-18 rtol = 1e-6          # a point of the table
+        @test sbfhmi(c / 1700.0) == 0.0 == sbfhmi(1e14)         # beyond the threshold at 1643.91 nm
+        @test 1e-17 < sbfhmi(c / 850.0) < 5e-17                  # the maximum near 850 nm
+        @test sffhmi(1e17, c / 5000.0, 5040.0) > sffhmi(1e17, c / 1000.0, 8000.0) > 0
+        @test hminus(c / 500.0, 10000.0, 1e14, 1e17) > 0
         wop, wn = weights(a, 1e12, 15000.0)
         sbf, _, g = sabolf(a, 1e12, 15000.0, wn)
         pop = populations(a, chem, 1, 1e12, 15000.0, 1e13)
-        @test_throws ArgumentError continuum(a, [1e15], 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
+        ν = [3e14, 1e15, 3e15]
+        base = continuum(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf)
+        withhm = continuum(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
+        ah = pop[a.ions[findfirst(i -> i.atom == 1 && i.iz == 1, a.ions)].nfirst]
+        @test withhm.abso - base.abso ≈ [hminus(f, 15000.0, 1e12, ah) * (1 - exp(-StellarAtmospheres.Constants.HK * f / 15000.0)) for f in ν] rtol = 1e-9
+        @test withhm.scat == base.scat
+        # the H⁻ opacity is ignored above 20000 K
+        @test continuum(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1).abso == continuum(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
     end
 end
 
@@ -708,9 +723,25 @@ end
         @test maximum(shift) > 5e-5 && all(>(-1e-9), shift) && all(abs.(shift[1:44]) .< 1e-9)
         @test all(>(0), cm.popul) && issorted(cm.temp)
     end
+    with_options(s, o) = Spec{Float64,typeof(s.object)}(s.object, s.lte, s.ltgrey, s.keywordfile, o, s.nfread,
+                          s.iabset, s.pfmode, s.abundances, s.ions, s.changes, s.blanketing, s.grid)
+    @testset "H⁻ opacity below 20000 K" begin
+        # TLUSTY 208 with the default IOPHMI = 1: the surface layers are at 9300 K
+        hs = read(joinpath(REF, "hhe", "hhe115hm.5"), Spec)
+        ha = atoms(hs; dir = REF)
+        hm = ltegrey(hs, ha, chemistry(hs; dir = REF), frequencies(hs, ha))
+        ref = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "hhe", "ltegreyhm.txt")) if !startswith(l, "#")]
+        col(k) = [r[k] for r in ref]
+        @test ndepth(hm) == length(ref) == 70
+        @test hm.dm ≈ col(2) rtol = 1e-9
+        @test hm.temp ≈ col(3) rtol = 1e-12
+        @test hm.elec ≈ col(4) rtol = 1e-9
+        @test hm.dens ≈ col(5) rtol = 1e-9
+        nohm = ltegrey(with_options(hs, with(hs.options; iophmi = 0)), ha, chemistry(hs; dir = REF), frequencies(hs, ha))
+        @test maximum(abs.(nohm.dm ./ hm.dm .- 1)) > 1e-3                 # the H⁻ opacity matters, a little at 9300 K to 20000 K
+    end
     @testset "unsupported cases" begin
-        with_options(o) = Spec{Float64,typeof(spec.object)}(spec.object, spec.lte, spec.ltgrey, spec.keywordfile, o, spec.nfread,
-                              spec.iabset, spec.pfmode, spec.abundances, spec.ions, spec.changes, spec.blanketing, spec.grid)
+        with_options(o) = with_options(spec, o)
         @test_throws ArgumentError ltegrey(with_options(with(spec.options; hmix0 = 1.0, ipturb = 1, vtb = 5.0)), a, chem, f)
         @test_throws ArgumentError ltegrey(with_options(with(spec.options; idgrey = 3)), a, chem, f)
         @test_throws ArgumentError ltegrey(with_options(with(spec.options; idgrey = 1)), a, chem, f)   # needs the depth record

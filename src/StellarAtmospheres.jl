@@ -23,6 +23,8 @@ include("partition.jl")
 include("saha.jl")
 include("populations.jl")
 include("photo_generated.jl")
+include("hminus_generated.jl")
+include("hminus.jl")
 include("opacity.jl")
 include("frequencies.jl")
 include("convection.jl")
@@ -38,6 +40,7 @@ export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerSh
 export Chemistry, chemistry, partition, saha, electrons
 export occupation, weights, sabolf, populations
 export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
+export ylintp, sbfhmi, sffhmi, hminus
 export Frequencies, frequencies
 export expint, hopf, interpolate, ltegrey
 export ionization, thermodynamics, gradients, cubic, mixinglength, entene
