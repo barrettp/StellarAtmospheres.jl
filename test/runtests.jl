@@ -30,7 +30,37 @@ const REF = joinpath(@__DIR__, "reference")
         @test with(o2, iacc = 7).iacc == 7 && o2.iacc == 40       # `with` copies
         @test_throws ArgumentError with(o, nonsense = 1)
         @test_throws ArgumentError parse(Options, "IFRYB=1.5")
-        @test sprint(show, o2) == "Options(ifmol = 1, ifryb = 1, ihydpr = 2, chmax = 1.0e-5, taudiv = 0.01, iacc = 40, itek = 40)"
+        @test sprint(show, o2) == "Options(solver = SolverOptions(rybicki = 1, Δmax = 1.0e-5, τdiv = 0.01, ngstart = 40, kantorovich = 40), " *
+                                  "state = StateOptions(molecules = 1), lines = LinesOptions(hydrogenprofile = 2))"
+    end
+
+    @testset "Options groups and names" begin
+        o = Options()
+        @test fieldnames(Options) == StellarAtmospheres.OPTION_GROUPS && length(StellarAtmospheres.OPTION_GROUPS) == 16
+        @test sum(g -> fieldcount(fieldtype(Options, g)), fieldnames(Options)) == 236
+        # a Julia name, its Fortran keyword and the group path give the same value
+        p = Options(ifryb = 1, ngstart = 40, τ₁ = 1e-8, nμ = 5)
+        @test p.rybicki == p.ifryb == p.solver.rybicki == 1
+        @test p.ngstart == p.iacc == 40 && p.τ₁ == p.taufir == 1e-8 && p.nμ == p.nmu == 5
+        @test p.τₙ == o.taulas == 316.0 && o.grey.τₙ == 316.0
+        @test p.grey isa GreyOptions && p.transfer isa TransferOptions && p.legacy isa LegacyOptions
+        # replacing a group, and then single options on top of it
+        q = Options(solver = SolverOptions(rybicki = 2, ngstart = 9), iacd = 3)
+        @test (q.rybicki, q.ngstart, q.ngstep) == (2, 9, 3)
+        @test with(q.solver, rybicki = 0).rybicki == 0 && q.rybicki == 2
+        @test with(q, solver = SolverOptions()).rybicki == 0
+        @test_throws ArgumentError Options(solver = 1)
+        @test_throws ArgumentError Options(nonsense = 1)
+        @test_throws ArgumentError p.nonsense
+        @test (hash(Options()) == hash(Options())) && Options(tfloor = 0.0) == Options(tfloor = -0.0)
+        # types
+        @test StellarAtmospheres.optiontype(:τ₁) === Float64 && StellarAtmospheres.optiontype(:ifryb) === Int
+        @test propertynames(o) ⊇ (:solver, :rybicki, :ifryb, :τ₁)
+        # every keyword and every Julia name is registered, and the defaults do not depend on the name used
+        idx = StellarAtmospheres.OPTION_INDEX
+        @test all(n -> haskey(idx, n), StellarAtmospheres.OPTION_NAMES)
+        @test all(n -> getproperty(o, n) == getfield(getfield(o, idx[n][1]), idx[n][2]), keys(idx))
+        @test all(n -> Base.isidentifier(string(n)), keys(idx))
     end
 
     @testset "resolve" begin

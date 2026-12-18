@@ -19,6 +19,8 @@ include("atomic.jl")
 include("atoms.jl")
 include("model.jl")
 
+export OptionGroup, SolverOptions, TransferOptions, FrequencyOptions, GridOptions, StartOptions, GreyOptions, OpacityOptions
+export StateOptions, LinesOptions, ConvectionOptions, ComptonOptions, StarOptions, DiskOptions, IrradiationOptions, PrintOptions, LegacyOptions
 export Options, Resolved, Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
 export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable

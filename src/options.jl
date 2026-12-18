@@ -1,25 +1,77 @@
 include("options_generated.jl")
 
+"The group types of an [`Options`](@ref), in the order of `OPTION_GROUPS`."
+const OPTION_GROUP_TYPES = Tuple(fieldtype(Options, g) for g in OPTION_GROUPS)
+
+"The Julia type (`Int` or `Float64`) of an option, given by its Fortran keyword or its Julia name."
+function optiontype(name::Symbol)
+    g, f = get(OPTION_INDEX, name) do
+        throw(ArgumentError("unknown TLUSTY option `$name`"))
+    end
+    fieldtype(fieldtype(Options, g), f)
+end
+
+function Base.getproperty(o::Options, s::Symbol)
+    s in OPTION_GROUPS && return getfield(o, s)
+    g, f = get(OPTION_INDEX, s) do
+        throw(ArgumentError("`Options` has no group or option named `$s`"))
+    end
+    getfield(getfield(o, g), f)
+end
+
+Base.propertynames(::Options, private::Bool = false) = (OPTION_GROUPS..., keys(OPTION_INDEX)...)
+
+"""
+    with(group; name = value, ...) -> group
+
+A copy of an option group with the given fields replaced.
+"""
+function with(g::T; kw...) where {T<:OptionGroup}
+    T(; (f => getfield(g, f) for f in fieldnames(T))..., kw...)
+end
+
 """
     with(options; name = value, ...) -> Options
 
-A copy of `options` with the given fields replaced.
+A copy of `options` with the given options replaced. A name is a Julia name (`rybicki`) or a Fortran keyword
+(`ifryb`); a group name (`solver`) replaces a whole group, before the single options are applied.
 """
 function with(o::Options; kw...)
-    for k in keys(kw)
-        k in OPTION_NAMES || throw(ArgumentError("unknown TLUSTY option `$k`"))
+    groups = Dict{Symbol,OptionGroup}(g => getfield(o, g) for g in OPTION_GROUPS)
+    single = Dict{Symbol,Dict{Symbol,Any}}()
+    for (k, v) in kw
+        if k in OPTION_GROUPS
+            v isa fieldtype(Options, k) || throw(ArgumentError("`$k` must be a $(fieldtype(Options, k))"))
+            groups[k] = v
+        else
+            g, f = get(OPTION_INDEX, k) do
+                throw(ArgumentError("unknown TLUSTY option `$k`"))
+            end
+            get!(single, g, Dict{Symbol,Any}())[f] = v
+        end
     end
-    Options(; (n => getfield(o, n) for n in OPTION_NAMES)..., kw...)
+    Options((haskey(single, g) ? with(groups[g]; pairs(single[g])...) : groups[g] for g in OPTION_GROUPS)...)
+end
+
+Options(; kw...) = with(Options(map(T -> T(), OPTION_GROUP_TYPES)...); kw...)
+
+function Base.show(io::IO, g::OptionGroup)
+    T = typeof(g)
+    d = T()
+    changed = [f => getfield(g, f) for f in fieldnames(T) if getfield(g, f) != getfield(d, f)]
+    print(io, nameof(T), "(", join(("$f = $v" for (f, v) in changed), ", "), ")")
 end
 
 function Base.show(io::IO, o::Options)
     d = Options()
-    changed = [n => getfield(o, n) for n in OPTION_NAMES if getfield(o, n) != getfield(d, n)]
-    print(io, "Options(", join(("$n = $v" for (n, v) in changed), ", "), ")")
+    changed = [g for g in OPTION_GROUPS if getfield(o, g) != getfield(d, g)]
+    print(io, "Options(", join(("$g = $(getfield(o, g))" for g in changed), ", "), ")")
 end
 
-Base.:(==)(a::Options, b::Options) = all(getfield(a, n) == getfield(b, n) for n in OPTION_NAMES)
-Base.hash(o::Options, h::UInt) = foldl((h, n) -> hash(getfield(o, n), h), OPTION_NAMES; init = h)
+Base.:(==)(a::T, b::T) where {T<:OptionGroup} = all(getfield(a, f) == getfield(b, f) for f in fieldnames(T))
+Base.:(==)(a::Options, b::Options) = all(getfield(a, g) == getfield(b, g) for g in OPTION_GROUPS)
+Base.hash(g::OptionGroup, h::UInt) = foldl((h, f) -> hash(getfield(g, f), h), fieldnames(typeof(g)); init = hash(typeof(g), h))
+Base.hash(o::Options, h::UInt) = foldl((h, g) -> hash(getfield(o, g), h), OPTION_GROUPS; init = h)
 
 """
     Resolved
