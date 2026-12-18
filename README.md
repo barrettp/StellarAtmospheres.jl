@@ -55,8 +55,12 @@ emission and scattering coefficients at a set of frequencies and the Rosseland a
 bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh scattering and He⁻.
 The H⁻ bound-free and free-free opacity below 20000 K (`hminus`, `iophmi`) agrees with TLUSTY to 2e-13 in the model of
 an 11500 K atmosphere, and the H₂⁺ opacity (`h2plus`) below 9000 K, with the cool equation of state, agrees to 1e-12 in
-models of a 7000 K atmosphere, radiative and convective. Not yet covered: CH, OH and collision-induced opacities, the other cross-section formulas (Peach, Henry, Verner, Opacity
-Project).
+models of a 7000 K atmosphere, radiative and convective. The photoionization cross-sections cover every standard
+switch of the data files: hydrogenic (`ibf` 0, 1 and 7, with `werner`), Peach (2, `peach`), Henry (3, `henry`), Butler
+(4), Verner et al. (5, `verner`), DETAIL (6), tabulated Opacity Project points (`ibf` > 100), H⁻ and He I, with Koester's
+fits (`koester`) as well as the Opacity Project fits; they agree with `SIGK` to 3e-14 on 300000 calls. Not yet covered: CH, OH and
+collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell
+cross-sections (`ibf` 15) and the iron superlevels (`ibf` 50 to 99).
 
 The continuum frequency grid (`frequencies`, a `Frequencies` with the frequencies, Simpson weights, edge points and
 the range of each continuum, as `INIFRC` sets up) reproduces TLUSTY's grid of the hhe case exactly. The grids of

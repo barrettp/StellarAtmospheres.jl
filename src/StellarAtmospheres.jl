@@ -27,6 +27,7 @@ include("populations.jl")
 include("photo_generated.jl")
 include("hminus_generated.jl")
 include("hminus.jl")
+include("photoion.jl")
 include("opacity.jl")
 include("frequencies.jl")
 include("convection.jl")
@@ -43,6 +44,7 @@ export Chemistry, chemistry, partition, saha, electrons
 export occupation, weights, sabolf, populations
 export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
 export pffe, pfni, ylintp, sbfhmi, sffhmi, hminus, h2plus, irwinmol
+export peach, henry, verner, werner, koester
 export Frequencies, frequencies
 export expint, hopf, interpolate, ltegrey
 export ionization, thermodynamics, gradients, cubic, mixinglength, entene

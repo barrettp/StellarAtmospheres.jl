@@ -57,16 +57,17 @@ end
 
 Photoionization cross-section of a neutral-helium level with statistical weight `g` and principal quantum number
 `n` (function `SBFHE1`). `ibf` is 11 or 13 for a single singlet or triplet state, or 10 for a level that averages
-the states of the same `n` (and the same multiplicity or both).
+the states of the same `n` (and the same multiplicity or both). `ibf` = 21 or 23 selects the fits of Koester for
+a single state; any other value gives zero, as in the Fortran code.
 """
 function heliumcross(g::Real, n::Integer, ibf::Integer, ν::Real)
     gi = floor(Int, g + 0.01)
-    is = ibf - 10
+    is = ibf > 20 ? ibf - 20 : ibf - 10
     if is == 1 || is == 3
-        ibf < 20 || throw(ArgumentError("the Koester fits (ibf = $ibf) are not supported yet"))
-        return hephot(is, ((gi ÷ is) - 1) ÷ 2, n, ν)
+        l = ((gi ÷ is) - 1) ÷ 2
+        return ibf < 20 ? hephot(is, l, n, ν) : koester(is, l, n, ν, g)
     end
-    is == 0 || throw(ArgumentError("unsupported He I cross-section switch ibf = $ibf"))
+    is == 0 || return 0.0
     h(s, l) = hephot(s, l, n, ν)
     if n == 2
         gi == 4 && return (h(1, 0) + 3.0 * h(1, 1)) / 9.0
@@ -91,7 +92,10 @@ end
 Photoionization cross-section in cm² of the bound-free transition number `itr` at frequency `ν` (function
 `SIGK`). With `mode = 0` it is zero longward of the edge, otherwise it is extrapolated, as for the
 pseudo-continuum levels (`|mode| = 5` or 15 in the transition). Covers the hydrogenic expressions
-(`ibf` = 0 and 1) and the He I cross-sections (`ibf` = 10, 11 and 13).
+(`ibf` = 0, 1 and 7), the fits of Peach (2), Henry (3), Butler (4), Verner (5) and DETAIL (6), the tabulated
+cross-sections (`ibf` > 100), the H⁻ cross-section and the He I cross-sections (`ibf` = 10 to 23). The Opacity
+Project fits of `ibf` = 9, which need the file `RBF.DAT`, the inner-shell cross-sections (`ibf` = 15) and the
+iron superlevels (`ibf` = 50 to 99) are not supported yet.
 """
 function photoionization(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0)
     tr = atoms.transitions[itr]
@@ -103,11 +107,46 @@ function photoionization(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0
     ion = atoms.ions[level.ion]
     iq = level.nquant
     ib < 0 && throw(ArgumentError("user-supplied cross-sections are not supported"))
-    ion.iz == 0 && throw(ArgumentError("the H⁻ cross-section is not supported yet"))
+    ion.iz == 0 && return sbfhmi(ν)
     if ion.atom == 2 && ion.iz == 1 && 10 <= ib <= 23
         return heliumcross(level.g, iq, ib, ν)
     end
     ch = Float64(ion.iz * ion.iz)
+    cs = tr.data.cross
+    if ib == 2
+        frel = tr.frequency / ν
+        if cs.gam > 0
+            fr00 = cs.gam < 1e6 ? single(2.997925e18) / cs.gam : cs.gam
+            ν < fr00 && return 0.0
+            frel = fr00 / ν
+        end
+        return frel > 0 ? peach(frel, cs.s0, cs.alf, cs.bet) : 0.0
+    elseif ib == 3
+        frel = tr.frequency / ν
+        return frel > 0 ? henry(frel, cs.s0, cs.alf, cs.bet, cs.gam) : 0.0
+    elseif ib == 4
+        xl = log(tr.frequency / ν)
+        return exp(cs.s0 + xl * (cs.alf + xl * cs.bet))
+    elseif ib == 5
+        tr.lower == ion.nfirst || throw(ArgumentError("the Verner fits only cover ground states"))
+        return verner(ion.atom, ion.iz, ν)
+    elseif ib == 6
+        xl = log(tr.frequency / ν)
+        xl2 = xl * xl
+        xl3 = xl2 * xl
+        c = cs.c
+        sl = c[1] + xl * c[2] + xl2 * c[3] + xl3 * c[4]
+        sl = sl + xl2 * xl2 * c[5] + xl3 * xl2 * c[6]
+        return exp(sl)
+    elseif ib == 7
+        return PHOTO_SIH0 / (ν * ν * ν) * ch * ch / iq^5 * werner(iq, ν / ch)
+    elseif ib > 100
+        x = log10(ν / tr.frequency)
+        x >= cs.x[1] || return 0.0
+        return 1e-18 * exp(Constants.LN10 * ylintp(x, cs.x, cs.c))
+    elseif ib == 9
+        throw(ArgumentError("the Opacity Project fits (ibf = 9) need the file RBF.DAT, which is not supported yet"))
+    end
     ib in (0, 1) || throw(ArgumentError("cross-section switch ibf = $ib is not supported yet"))
     σ = PHOTO_SIH0 / ν / ν / ν * ch * ch / iq^5
     if ib == 1

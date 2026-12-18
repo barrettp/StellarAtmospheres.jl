@@ -612,6 +612,17 @@ end
         @test photoionization(a, k, 3.0e15) == 0.0                 # no extrapolation below the edge
         @test photoionization(a, k, 4.0e15) ≈ 2.815e29 / 4.0e15^3 * gaunt(1, 4.0e15) rtol = 1e-12
         @test_throws ArgumentError photoionization(a, findfirst(isline, a.transitions), 1e15)
+        # the fits and their limits
+        @test peach(0.5, 2.0, 3.0, 0.4) ≈ 3.0 * 0.25 * (0.4 + 0.5 * 0.6) * 1e-18 rtol = 1e-14
+        @test henry(1.0, 2.0, 3.0, 0.7, 0.2) ≈ 3.0 * (0.2 + 0.7 - 0.4 + 1.0 + 0.2 - 0.7) * 1e-18 rtol = 1e-14
+        @test verner(1, 1, 3.3e15) ≈ 6.3e-18 rtol = 0.01          # hydrogen ground state
+        @test verner(2, 2, 1.4e16) ≈ 1.6e-18 rtol = 0.2           # He II ground state, 4 times the threshold
+        @test_throws ArgumentError verner(15, 1, 1e16)
+        @test werner(1, 3.3e15) ≈ 0.8 rtol = 0.2
+        @test werner(4, 1e15) == 1.0
+        @test koester(1, 3, 2, 3e15, 4.0) == hephot(1, 3, 2, 3e15)   # hydrogenic for l > 2
+        @test_throws ArgumentError koester(1, 0, 4, 3e15, 1.0)
+        @test heliumcross(8.0, 2, 12, 3e15) == 0.0                   # a switch that SBFHE1 does not know gives zero
         gf = gfree(3e4)
         @test gfree(gf, 0.5) ≈ gfree(gf, 0.5001) rtol = 1e-3
         @test gfree(gf, 10.0) == gf[7]
@@ -638,6 +649,36 @@ end
             @test ross ≈ opros rtol = 1e-9
             @test planck ≈ oppla rtol = 1e-9
         end
+    end
+    @testset "cross-sections against TLUSTY" begin
+        # SIGK of TLUSTY for the transitions of this model, as it is, and with the switch and parameters replaced
+        fit(s0, alf, bet, gam) = FitCrossSection(s0, alf, bet, gam)
+        variants = Dict(
+            2 => (2, fit(1.5, 6.0, 0.4, 0.0)), 3 => (2, fit(1.5, 6.0, 0.4, 1500.0)), 4 => (2, fit(1.5, 6.0, 0.4, 1.2e15)),
+            5 => (3, fit(2.0, 6.0, 1.1, 0.3)), 6 => (4, fit(-39.5, 2.4, -0.3, 0.0)), 7 => (5, nothing),
+            8 => (6, SixParameterCrossSection((-1.0, -2.5, 0.4, -0.05, 0.003, -0.0002))), 9 => (7, nothing))
+        function replaced(itr, v)
+            tr = a.transitions[itr]
+            d = tr.data
+            ifancy, cross = v == 10 ? (d.ifancy + 10, d.cross) : variants[v]
+            nd = ContinuumData(d.lower, d.upper, d.mode, ifancy, d.icolis, d.ifrq0, d.ifrq1, d.osc, d.cpar,
+                               d.frequency, d.threshold, cross, d.collisions)
+            trs = copy(a.transitions)
+            trs[itr] = StellarAtmospheres.Transition(tr.ion, tr.lower, tr.upper, tr.mode, tr.osc, tr.cpar, tr.icol, tr.frequency,
+                                                     tr.threshold, tr.ifreq0, tr.ifreq1, tr.iprof, tr.profile, nd)
+            StellarAtmospheres.Atoms(a.ions, a.levels, trs, a.ihydpr, a.irwin, a.irwintable)
+        end
+        lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "crosssection.txt")))
+        @test length(lines) > 400
+        bad = 0
+        for l in lines
+            itr, v, mode = parse.(Int, split(l)[1:3])
+            ν, σ = parse.(Float64, split(l)[4:5])
+            σj = photoionization(v == 1 ? a : replaced(itr, v), itr, ν, mode)
+            bad += !isapprox(σj, σ; rtol = 1e-12, atol = 0)
+        end
+        @test bad == 0
+        @test Set(parse(Int, split(l)[2]) for l in lines) == Set(1:10)
     end
     @testset "H⁻" begin
         c = 2.99792458e17
