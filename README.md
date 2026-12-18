@@ -7,7 +7,7 @@ spectrum-synthesis program Synspec.
 
 ## Status
 
-Phase 1 of the port: the specification of a run and the model container.
+Phase 1 of the port: the specification of a run, the atomic data of the ions, and the model container.
 
 ```julia
 using StellarAtmospheres
@@ -18,6 +18,7 @@ levels(spec)                          # level numbering of the explicit ions
 r = resolve(spec)                     # keyword defaults and consistency rules of TLUSTY's NSTPAR
 
 opts = Options(ifryb = 1, iacc = 40)  # all 236 TLUSTY keyword parameters, as typed fields
+data = read("data/h1.dat", AtomicData; nlevels = 9)   # levels and transitions of one ion
 model = read("hhe35nl.7", Model)      # a TLUSTY model file
 write("copy.7", model)                # byte-identical to the Fortran output
 ```

@@ -143,11 +143,5 @@ end
 
 Base.read(path::AbstractString, ::Type{Model}; kw...) = open(io -> read(io, Model; kw...), path)
 
-"Parse a Fortran-written real, including the form without `E` for three-digit exponents (`1.5-100`)."
-function fortranparse(s::AbstractString)
-    x = tryparse(Float64, s)
-    x !== nothing && return x
-    m = match(r"^([+-]?[0-9.]+)([+-][0-9]{3})$", s)
-    m === nothing && throw(ArgumentError("cannot parse `$s` as a number"))
-    parse(Float64, m.captures[1] * "e" * m.captures[2])
-end
+"Parse a Fortran-written real, including `D` exponents and the form without `E` for three-digit exponents (`1.5-100`)."
+fortranparse(s::AbstractString) = parsereal(Float64, s)

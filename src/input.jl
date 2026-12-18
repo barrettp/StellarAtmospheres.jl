@@ -4,18 +4,18 @@
 """
     Deck
 
-The records of a `.5` input deck, with comment records (those starting with `*` or `!`) removed, as the
-Fortran `READBF` does. Values are read with [`take!`](@ref), which behaves like a list-directed `READ`.
+The records of an input deck. By default comment records (those starting with `*` or `!`) are removed, as
+the Fortran `READBF` does for the `.5` file; atomic data files are read with `comments = false`. Values are read with [`take!`](@ref), which behaves like a list-directed `READ`.
 """
 mutable struct Deck
     records::Vector{String}
     pos::Int
 end
 
-function Deck(io::IO)
+function Deck(io::IO; comments::Bool = true)
     recs = String[]
     for line in eachline(io)
-        isempty(line) || line[1] ∉ ('!', '*') || continue
+        comments && !isempty(line) && line[1] in ('!', '*') && continue
         push!(recs, line)
     end
     Deck(recs, 1)
@@ -75,7 +75,23 @@ function takerecord!(d::Deck)
 end
 
 parseint(s::AbstractString) = parse(Int, s)
-parsereal(::Type{T}, s::AbstractString) where {T<:Real} = parse(T, replace(s, r"[dD]" => "e"))
+"""
+    tryparsereal(T, s)
+
+Parse a Fortran real: `D` exponents and exponents without a letter (`9.825-20`) are accepted. Returns `nothing` on failure.
+"""
+function tryparsereal(::Type{T}, s::AbstractString) where {T<:Real}
+    t = replace(s, r"[dD]" => "e")
+    m = match(r"^([+-]?[0-9]*\.?[0-9]*)([+-][0-9]+)$", t)
+    m !== nothing && (t = m.captures[1] * "e" * m.captures[2])
+    tryparse(T, t)
+end
+
+function parsereal(::Type{T}, s::AbstractString) where {T<:Real}
+    x = tryparsereal(T, s)
+    x === nothing && throw(ArgumentError("cannot parse \`$s\` as a real number"))
+    x
+end
 function parselogical(s::AbstractString)
     u = uppercase(strip(s, '.'))
     u in ("T", "TRUE") && return true

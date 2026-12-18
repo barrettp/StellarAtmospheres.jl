@@ -15,10 +15,14 @@ include("constants.jl")
 include("options.jl")
 include("spec.jl")
 include("input.jl")
+include("atomic.jl")
 include("model.jl")
 
 export Options, Resolved, Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
+export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
+export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
 export with, resolve, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
+export levelenergy, levelweight, levelquantum
 
 """
     resolve(spec) -> Resolved

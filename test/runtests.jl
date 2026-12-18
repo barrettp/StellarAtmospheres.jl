@@ -1,5 +1,5 @@
 using StellarAtmospheres
-using StellarAtmospheres: Deck, listvalues, takerecord!, fortranE, fortranparse
+using StellarAtmospheres: Constants, Deck, listvalues, takerecord!, fortranE, fortranparse
 using Test
 
 const REF = joinpath(@__DIR__, "reference")
@@ -136,6 +136,136 @@ const REF = joinpath(@__DIR__, "reference")
         mktempdir() do dir
             write(joinpath(dir, "x.7"), h)
             @test read(joinpath(dir, "x.7"), Model) == h
+        end
+    end
+end
+
+@testset "Atomic data" begin
+    # A small synthetic ion file that exercises every kind of record.
+    synthetic = """
+    ****** Levels
+     0.   0.  0 ' lev1 ' 0 0. 0
+     1.5  3.  2 ' lev2 ' 0 0. 0
+     9.9  2.  -3 ' lev3 ' 0 0. 0
+     9.9  2.  3 ' unused ' 0 0. 0
+    ****** Continuum transitions
+      1 4  5  2  0  1  3  0. 0.
+      2.6D15
+      1.0 2.0 3.0 4.0
+      2 4  1  103  0  0  0  0. 0.  1
+      0.1 0.2 0.3
+      1. 2. 3.
+      1 2
+       1000. 2000.
+       1.D-9 2.D-9
+      3 4  1  1  0  0  0  9.825-20 0.
+      4 4  1  1  0  0  0  0. 0.
+    ****** Line transitions
+     1 2 -1 1 0 0 0 0.5 0.
+      T 1 3 4.55 0.
+      -9. -1.5 0.3 0. 1.
+     1 3 1 2 0 0 0 0.1 0.
+      T 4 2 -3. 0.
+      0. 3. 1. 1.
+     2 3 -2 0 0 0 0 0. 0.
+      3 3 5 1.5 15. 15. 3
+     1 5 1 2 0 0 0 0. 0.
+      T 3 5 2. 0.
+     1 6 -2 0 0 0 0 0. 0.
+      3 3 5 1.5 15. 15. 3
+     2 3 103 2 0 0 0 0. 0.
+      1215.67
+     1 2 3 0 0 0 0 0. 0.
+     1 2 3 0 0 0 0 0. 0.
+     1 3 0 0 0 0 0 0. 0. 1 ! a line with one collision table
+      1 2
+      100. 200.
+      1.D-5 2.D-5
+    ****** Energy bands
+    2
+     1000.
+     2000.
+    1
+     500.
+    """
+    synthetic = join(strip.(split(synthetic, '\n')), '\n')
+    a = read(IOBuffer(synthetic), AtomicData; nlevels = 3)
+    @test length(a.levels) == 3 && a.levels[2] == LevelData(1.5, 3.0, 2, " lev2 ", 0, 0.0, 0)
+    @test length(a.continuum) == 3
+    c1, c2, c3 = a.continuum
+    @test (c1.lower, c1.upper, c1.mode, c1.ifancy, c1.ifrq0, c1.ifrq1) == (1, 4, 5, 2, 1, 3)
+    @test c1.threshold == 2.6e15 && c1.cross == FitCrossSection(1.0, 2.0, 3.0, 4.0)
+    @test c2.cross == TabulatedCrossSection([0.1, 0.2, 0.3], [1.0, 2.0, 3.0])
+    @test c2.collisions == [CollisionTable(1, [1000.0, 2000.0], [1e-9, 2e-9])]
+    @test c3.osc == 9.825e-20 && c3.cross === nothing         # an exponent without letter, as Fortran accepts
+    @test length(a.lines) == 7
+    l1, l2, l3, l4, l5, l6, l7 = a.lines
+    @test l1.profile == LineProfile(true, 1, 3, 4.55, 0.0, Damping(-9.0, -1.5, 0.3, 0.0, 1.0), nothing)
+    @test l2.profile.grid == ([0.0, 3.0], [1.0, 1.0]) && l2.profile.damping === nothing
+    @test l3.superline == Superline((3, 3, 5), (1.5, 15.0, 15.0), 3) && l3.profile === nothing
+    @test (l4.mode, l4.frequency) == (3, 2.997925e18 / 1215.67)
+    @test l5.profile === nothing && l5.superline === nothing
+    @test l7.mode == 0 && length(l7.collisions) == 1 && l7.collisions[1].rate == [1e-5, 2e-5]
+    @test a.bands == ([1000.0, 2000.0], [500.0]) && isempty(a.trailer)
+    # without a limit on the levels nothing is skipped
+    all_ = read(IOBuffer(synthetic), AtomicData)
+    @test (length(all_.levels), length(all_.continuum), length(all_.lines)) == (4, 4, 9)
+    # repeated ODF line records are dropped when ODFs are used
+    @test length(read(IOBuffer(synthetic), AtomicData; nlevels = 3, ispodf = 1).lines) == 6
+
+    # level conventions
+    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 2, 1) ≈ Constants.EH / 4
+    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 1, 2) ≈ 4Constants.EH
+    @test levelenergy(LevelData(13.6, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 13.6 * 1.6018e-12
+    @test levelenergy(LevelData(109737.0, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 109737.0 * 1.9857e-16
+    @test levelenergy(LevelData(3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ Constants.PLANCK * 3.288e15
+    @test levelenergy(LevelData(-3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) < 0
+    @test levelenergy(LevelData(3.288e15, 2.0, 9, "", -1, 0.0, 0), 9, 1) == 0
+    @test levelweight(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 3) == 18.0
+    @test levelquantum(LevelData(0.0, 2.0, 0, "", 0, 0.0, 0), 3) == (3, false)
+    @test levelquantum(LevelData(0.0, 2.0, -2, "", 0, 0.0, 0), 3) == (2, true)
+
+    # the hydrogen and helium files, against the level table that TLUSTY prints (hhe35nl.6)
+    table = Dict{Int,NamedTuple}()
+    for line in eachline(joinpath(REF, "hhe", "levels.txt"))
+        t = split(line)
+        table[parse(Int, t[1])] = (label = join(t[2:end-12], ' '), freq = fortranparse(t[end-9]), g = fortranparse(t[end-8]),
+                                   nq = parse(Int, t[end-7]), imodl = parse(Int, t[end-3]))
+    end
+    spec = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    ions = [i for i in spec.ions if i.ilast == 0]
+    @test length(table) == 39
+    for (ion, lv) in zip(ions, levels(spec))
+        data = read(joinpath(REF, "data", basename(ion.file)), AtomicData; nlevels = ion.nlevels)
+        @test length(data.levels) == ion.nlevels
+        for (j, level) in enumerate(data.levels)
+            row = table[lv.nfirst+j-1]
+            @test levelenergy(level, j, lv.iz) / Constants.PLANCK ≈ row.freq rtol = 1e-7
+            @test levelweight(level, j) == row.g
+            @test levelquantum(level, j)[1] == row.nq
+            @test join(split(level.label), ' ') == row.label
+        end
+    end
+    h = read(joinpath(REF, "data", "h1.dat"), AtomicData; nlevels = 9)
+    @test (length(h.continuum), length(h.lines)) == (9, 36)
+    @test h.continuum[1].threshold == 2.6e15 && h.continuum[1].upper == 10
+    @test h.lines[1].profile == LineProfile(true, 3, 27, 1022.0, 0.0, nothing, nothing)
+    @test h.lines[end].mode == 0 && h.lines[end].lower == 8
+    he1 = read(joinpath(REF, "data", "he1.dat"), AtomicData)
+    @test length(he1.levels) >= 14
+    @test length(read(joinpath(REF, "data", "he1.dat"), AtomicData; nlevels = 14).levels) == 14
+end
+
+# Every ion data file of the TLUSTY distribution parses, if the data directory is available:
+#   TLUSTY_DATA=~/Development/tlusty208/data julia --project=. -e 'using Pkg; Pkg.test()'
+if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
+    @testset "All ion data files in TLUSTY_DATA" begin
+        dir = expanduser(ENV["TLUSTY_DATA"])
+        files = [f for f in sort(readdir(dir; join = true)) if isfile(f) && !islink(f) && occursin("Levels", open(readline, f))]
+        @test length(files) > 50
+        for f in files
+            a = read(f, AtomicData)
+            @test !isempty(a.levels) && !isempty(a.continuum)
         end
     end
 end
