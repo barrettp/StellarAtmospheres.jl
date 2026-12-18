@@ -23,6 +23,7 @@ data = read("data/h1.dat", AtomicData; nlevels = 9)   # levels and transitions o
 model_atoms = atoms(spec; dir = ".")  # all explicit levels and transitions, numbered and with TLUSTY's defaults applied
 chem = chemistry(spec)                # elements, abundances and highest ionization stages (STATE, MODE = 0)
 electrons(chem, 1, 30000.0, 1e15)     # electron density from the LTE Saha equations (ELDENS)
+populations(model_atoms, chem, 1, 1e12, 30000.0, 1e15)  # LTE level populations (WNSTOR, SABOLF, STEQEQ)
 model = read("hhe35nl.7", Model)      # a TLUSTY model file
 write("copy.7", model)                # byte-identical to the Fortran output
 ```
@@ -41,6 +42,21 @@ machine precision only if the tables do.
 The equation of state (`chemistry`, `partition`, `saha`, `electrons`) covers T > 9000 K with the standard
 partition functions of hydrogen through zinc. Not implemented yet: the Irwin partition functions, H⁻, H₂ and
 molecules (cooler atmospheres), Fe and Ni stages 4-9, elements above zinc, and the Opacity Project fractions.
+
+The level populations (`occupation`, `weights`, `sabolf`, `populations`) give the Hummer-Mihalas occupation
+probabilities, the Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels;
+they agree with TLUSTY to 1e-12 on the hhe test case. Levels of iron-peak superlevels (`ifwop > 1`) are not handled yet.
+
+The continuum opacity (`photoionization`, `gaunt`, `hephot`, `gfree`, `continuum`, `means`) gives the absorption,
+emission and scattering coefficients at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and
+`MEANOP` do for the LTE-grey model. On the hhe case they agree with TLUSTY to 2e-12: hydrogenic and He I
+bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh scattering and He⁻.
+Not yet covered: H⁻ and molecules (cooler than 20000 K), the other cross-section formulas (Peach, Henry, Verner, Opacity
+Project).
+
+The continuum frequency grid (`frequencies`, a `Frequencies` with the frequencies, Simpson weights, edge points and
+the range of each continuum, as `INIFRC` sets up) reproduces TLUSTY's grid of the hhe case exactly. The grids of
+opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks are not implemented.
 
 The optional records of a deck (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine

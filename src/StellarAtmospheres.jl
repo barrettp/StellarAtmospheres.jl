@@ -20,6 +20,10 @@ include("atoms.jl")
 include("elements.jl")
 include("partition.jl")
 include("saha.jl")
+include("populations.jl")
+include("photo_generated.jl")
+include("opacity.jl")
+include("frequencies.jl")
 include("model.jl")
 
 export OptionGroup, SolverOptions, TransferOptions, FrequencyOptions, GridOptions, StartOptions, GreyOptions, OpacityOptions
@@ -29,6 +33,9 @@ export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
 export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
 export Chemistry, chemistry, partition, saha, electrons
+export occupation, weights, sabolf, populations
+export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
+export Frequencies, frequencies
 export with, resolve, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
 export Level, Transition, Atoms, atoms, isline
 export levelenergy, levelweight, levelquantum
