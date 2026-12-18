@@ -93,6 +93,8 @@ struct Atoms{T<:Real}
     levels::Vector{Level{T}}
     transitions::Vector{Transition{T}}
     ihydpr::Int
+    irwin::Int                                 # IIRWIN
+    irwintable::Union{Nothing,IrwinTable}      # the Irwin table, if its data file was found
 end
 
 Base.show(io::IO, a::Atoms) = print(io, "Atoms(", length(a.ions), " ions, ", length(a.levels), " levels, ",
@@ -374,5 +376,6 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
     end
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr
-    Atoms{Float64}(ions, [l === nothing ? error("level of an ion is missing") : l for l in levs], transitions, ihydpr)
+    Atoms{Float64}(ions, [l === nothing ? error("level of an ion is missing") : l for l in levs], transitions, ihydpr,
+                   o.iirwin, o.iirwin > 0 ? loadirwin(dir, o.irwtab) : nothing)
 end

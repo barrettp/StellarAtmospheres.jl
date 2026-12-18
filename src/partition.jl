@@ -19,7 +19,8 @@ The partition function `u` of an ion, with its derivatives with respect to tempe
 `atom` is the atomic number, `stage` the ionization stage (1 for the neutral), and `xmax` the principal
 quantum number of the last bound level that is counted.
 """
-function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Integer = 0)
+function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Integer = 0,
+                   table::Union{Nothing,IrwinTable} = nothing)
     (atom <= 0 || stage <= 0) && throw(ArgumentError("user-supplied partition functions are not supported yet"))
     if atom == 26 && 4 <= stage <= 9 || atom == 28 && 4 <= stage <= 9
         throw(ArgumentError("partition functions of Fe and Ni stages 4-9 are not supported yet"))
@@ -30,7 +31,8 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
         return (pfcno(atom, stage, T, ne), 0.0, 0.0)
     end
     if irwin > 0 && T < 16000 && stage <= 2
-        throw(ArgumentError("Irwin partition functions (T < 16000 K) are not supported yet"))
+        table === nothing && throw(ArgumentError("Irwin partition functions (iirwin > 0, T < 16000 K) need the data file irwin_orig.dat; give its directory with `dir`"))
+        return (irwinpf(table, atom, stage, T)[1], 0.0, 0.0)
     end
     atom <= 30 || throw(ArgumentError("partition functions of elements above zinc are not supported yet"))
     i0 = PARTITION_INDEX[stage, atom]

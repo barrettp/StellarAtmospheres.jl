@@ -1,0 +1,187 @@
+# Thermodynamics of the LTE gas and the mixing-length convective flux of TLUSTY (ELDENS with ENTENE, TRMDER, CONVEC, CUBIC).
+
+const EV2ERG = 1.6018e-12
+const ENTCON = single(103.973)
+
+"""
+    entene(chemistry, T, ah, anh, anp, ne, rr) -> (energy, entropy)
+
+The part of the internal energy (excitation and ionization) and the entropy of the atoms, ions and electrons of
+a gas of temperature `T`, with hydrogen densities `ah` (total), `anh` (neutral) and `anp` (protons), electron
+density `ne`, and `rr` the stage fractions of [`ionization`](@ref) (`ENTENE`). Needs the Irwin partition
+functions below 16000 K.
+"""
+function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
+    table = c.irwintable
+    table === nothing && throw(ArgumentError("the internal energy needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `chemistry`"))
+    tk = Constants.BOLTZMANN * T
+    tkk = tk * T
+    tkln15 = 1.5 * log(tk)
+    u, dulog = irwinpf(table, 1, 1, T)
+    u < 2 && (u = 2.0)
+    dulog < 0 && (dulog = 0.0)
+    alm = 1.5 * log(c.weight[1])
+    energ = tk * dulog * anh
+    entrop = (tkln15 - log(anh) + log(u) + alm + tkk * dulog + ENTCON) * anh
+    energ += IONIZATION_ENERGY[1, 1] * EV2ERG * anp
+    entrop += (tkln15 - log(anp) + alm + ENTCON) * anp
+    small, tiny = single(1e-15), single(1e-20)
+    for i in 2:length(c)
+        chip = 0.0
+        for j in 1:2
+            if rr[i, j] > small
+                aden = rr[i, j] * ah
+                aden < tiny && (aden = tiny)
+                if isnan(aden)
+                    throw(ArgumentError("the ionization stages of element $i are not available at T = $T"))
+                end
+                u, dulog = irwinpf(table, i, j, T)
+                u < 1 && (u = 1.0)
+                dulog < 0 && (dulog = 0.0)
+                energ += (chip * EV2ERG + tk * dulog) * aden
+                entrop += (tkln15 - log(aden) + log(u) + 1.5 * log(c.weight[i]) + tkk * dulog + ENTCON) * aden
+            end
+            chip += IONIZATION_ENERGY[i, j]
+        end
+    end
+    entel = tkln15 - log(ne) - single(11.2622) + ENTCON
+    entrop += entel * ne
+    (energ, entrop * Constants.BOLTZMANN)
+end
+
+"""
+    thermodynamics(chemistry, id, T, N, anerel = 0) -> (; ne, anerel, rho, energy, entropy)
+
+Electron density, mass density, and the energy and entropy per cm³ of the LTE gas at depth `id` for the
+total particle density `N` and temperature `T`: [`electrons`](@ref) with the output of `ELDENS` for the
+internal energy and the entropy. `anerel` is the starting guess of `ne / N`, and the converged value is returned.
+"""
+function thermodynamics(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+    ne, anerel, ah, anh, anp, rr = equilibrium(c, id, T, N, anerel)
+    energy, entropy = entene(c, T, ah, anh, anp, ne, rr)
+    (; ne, anerel, rho = c.wmy[id] * ah * Constants.HMASS, energy, entropy)
+end
+
+"""
+    gradients(chemistry, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
+
+The thermodynamic derivatives that the convective flux needs, by finite differences of [`thermodynamics`](@ref)
+(`TRMDER`): returns `(; heatcp, dlrdlt, grdadb, rho, anerel)`, the specific heat at constant pressure,
+`∂ln ρ/∂ln T` at constant total pressure, the adiabatic gradient and the density. `ifentr > 0` takes the
+adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy. Note that, as in TLUSTY, the lower
+pressure point of the difference quotient is displaced by `dift`, not by `difp`.
+"""
+function gradients(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
+                   difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0)
+    P = pg
+    tt = (T * (1 + dift), T * (1 - dift), T, T, T)
+    pp = (P, P, P * (1 + difp), P * (1 - dift), P)
+    rhon = zeros(5)
+    ener = zeros(5)
+    entr = zeros(5)
+    for i in 1:5
+        te = tt[i]
+        ant = pp[i] / (te * 1.38054e-16)
+        th = thermodynamics(c, id, te, ant, anerel)
+        anerel = th.anerel
+        rhon[i] = th.rho
+        r4 = (te / T) * (te / T)
+        ener[i] = (1.5 * pp[i] + th.energy + 3.0 * prad * (r4 * r4)) / th.rho
+        entr[i] = th.entropy / th.rho
+    end
+    drdt = (rhon[1] - rhon[2]) / (2 * T * dift)
+    drdpg = (rhon[3] - rhon[4]) / (2 * P * difp)
+    rho = rhon[5]
+    dpdt = tau < 50 ? 4 * prad / T * (1 - exp(-tau)) : 0.0
+    dlrdlt = T / rho * (drdt - drdpg * dpdt)
+    ptot = pg + prad
+    if ifentr <= 0
+        dedt = (ener[1] - ener[2]) / (2 * T * dift)
+        dedpg = (ener[3] - ener[4]) / (2 * P * difp)
+        heatcp = dedt - dedpg * dpdt - ptot / rho / rho * (drdt - drdpg * dpdt)
+        grdadb = -ptot / rho / T * dlrdlt / heatcp
+    else
+        dsdt = (entr[1] - entr[2]) / (2 * T * dift)
+        dsdp = (entr[3] - entr[4]) / (2 * P * difp)
+        grdadb = -dsdp / dsdt * pg / T
+        heatcp = T * dsdt
+    end
+    (; heatcp, dlrdlt, grdadb, rho, anerel)
+end
+
+"""
+    cubic(a, b, del) -> x
+
+The solution `x = √(Δ − Δ_ad)` of the cubic `a x³ + x² + b x = del` for the convective gradient in the
+mixing-length theory (`CUBIC`, without the final step to the gradient itself): the closed form of the cubic,
+and a Newton iteration if that gives an unphysical root.
+"""
+function cubic(a::Real, b::Real, del::Real)
+    third = 0.333333333333333
+    aa = third / a
+    bb = b / a
+    cc = -del / a
+    p = bb * third - aa * aa
+    q = aa * aa * aa - (bb * aa - cc) / 2
+    d = q * q + p * p * p
+    if d > 0
+        d = sqrt(d)
+        if d - abs(q) < single(1e-14) * d
+            sol = (2 * d)^third - aa
+        else
+            d1 = abs(d - q)
+            d2 = abs(d + q)
+            sol = d1 / (d - q) * d1^third - d2 / (d + q) * d2^third - aa
+        end
+    else
+        cosf = -q / sqrt(abs(p * p * p))
+        tanf = sqrt(1 - cosf * cosf) / cosf
+        fi = atan(tanf) * third
+        sol = 2 * sqrt(abs(p)) * cos(fi) - aa
+    end
+    delda = sol * (b + sol)
+    if delda > del || delda < 0
+        x0 = sol
+        j = 0
+        while true
+            delx = (del - x0 * (b + x0 + a * x0 * x0)) / (3 * a * x0 * x0 + 2 * x0 + b)
+            x0 += delx
+            j += 1
+            (abs(delx / x0) > 1e-6 && j < 50) || break
+        end
+        sol = x0
+    end
+    sol
+end
+
+"""
+    mixinglength(chemistry, id, T, ptot, pgas, prad, abros, delta; hmix, grav, flux, aconml, bconml, cconml, kw...) -> NamedTuple
+
+The convective flux of the mixing-length theory (`CONVEC`) for temperature `T`, pressures `ptot`, `pgas`, `prad`,
+Rosseland opacity per gram `abros` and the actual logarithmic temperature gradient `delta`, in a layer where the
+total flux is `flux` (`σT⁴/4π`). The result has the flux `flxcnv` (as `H`) and velocity `vconv`, the coefficients
+`a` and `b` of the cubic, the excess `ddel` of the gradient over the adiabatic one `grdadb`, and the new
+`anerel`. The keywords `kw` are those of [`gradients`](@ref).
+"""
+function mixinglength(c::Chemistry, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
+                      hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real, kw...)
+    none = (; flxcnv = 0.0, vconv = 0.0, a = 0.0, b = 0.0, ddel = 0.0, grdadb = 0.0, anerel = get(kw, :anerel, 0.0))
+    hmix < 0 && return none
+    g = gradients(c, id, T, pg, prad; kw...)
+    ddel = delta - g.grdadb
+    ddel < 0 && return (; none..., ddel, grdadb = g.grdadb, anerel = g.anerel)
+    hm = hmix == 0 ? 1.0 : hmix
+    rho = g.rho
+    hscale = ptot / rho / grav
+    vco = hm * sqrt(abs(aconml * ptot / rho * g.dlrdlt))
+    flco = bconml * rho * g.heatcp * T * hm / single(12.5664)
+    taue = hm * abros * rho * hscale
+    fac = taue / (1 + 0.5 * taue * taue)
+    b = 5.67e-5 * (T * T * T) / (rho * g.heatcp * vco) * fac * cconml * 0.5
+    a = flux > 0 ? flco * vco / flux * delta : 0.0
+    d = b * b / 2
+    dlt = d + ddel - b * sqrt(d / 2 + ddel)
+    dlt < 0 && (dlt = 0.0)
+    vconv = vco * sqrt(dlt)
+    (; flxcnv = flco * vconv * dlt, vconv, a, b, ddel, grdadb = g.grdadb, anerel = g.anerel)
+end

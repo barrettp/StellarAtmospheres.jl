@@ -18,6 +18,6 @@ const SIG4P     = 4.5114062e-6     # Stefan-Boltzmann constant / 4pi
 const PI4H      = 1.8966e27        # 4pi/h
 const PCK       = 4.19168946e-10   # 4pi/c
 const HMASS     = 1.67333e-24      # mass of the hydrogen atom
-const LN10      = 2.3025851        # the value of ln(10) used by TLUSTY for log g -> g
+const LN10      = Float64(Float32(2.3025851))   # ln(10) as TLUSTY writes it, a single-precision literal widened to double
 
 end # module

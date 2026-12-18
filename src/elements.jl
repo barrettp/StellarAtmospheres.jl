@@ -32,6 +32,7 @@ struct Chemistry{T<:Real}
     irwin::Int                     # IIRWIN: Irwin partition functions below 16000 K
     molecules::Int                 # IFMOL
     tmolim::T                      # TMOLIM
+    irwintable::Union{Nothing,IrwinTable}   # Irwin partition functions, if their data file was found
 end
 
 Base.length(c::Chemistry) = length(c.mode)
@@ -49,7 +50,7 @@ Set up the chemical elements of `spec` as `STATE` does for `MODE = 0`: abundance
 `abn` of the deck: positive absolute, negative relative to solar, above `1e6` depth dependent), the highest
 ionization stages, and the sums over elements.
 """
-function chemistry(spec::Spec{T}) where {T}
+function chemistry(spec::Spec{T}; dir::AbstractString = pwd()) where {T}
     ab = spec.abundances
     natoms = length(ab)
     natoms <= 30 || throw(ArgumentError("more than 30 elements are not supported yet"))
@@ -109,5 +110,6 @@ function chemistry(spec::Spec{T}) where {T}
     end
     wmm = wmy .* Constants.HMASS ./ ytot
     Chemistry{T}(mode, stage, weight, abund, ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
-                 spec.options.iirwin, spec.options.ifmol, T(spec.options.tmolim))
+                 spec.options.iirwin, spec.options.ifmol, T(spec.options.tmolim),
+                 spec.options.iirwin > 0 ? loadirwin(dir, spec.options.irwtab) : nothing)
 end

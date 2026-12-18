@@ -647,3 +647,72 @@ end
         end
     end
 end
+
+@testset "LTE-grey model" begin
+    @testset "functions" begin
+        @test expint(0.5) ≈ 0.5597736 rtol = 1e-6
+        @test expint(2.0) ≈ 0.04890051 rtol = 1e-6
+        @test hopf(1000.0) == 0.71044609
+        q = hopf.([0.01, 0.1, 1.0, 10.0])
+        @test issorted(q) && 0.57 < q[1] && q[end] < 0.7105
+        x = collect(0.0:0.5:4.0)
+        @test interpolate(x, x .^ 2, [0.25, 1.3, 3.9], 3) ≈ [0.0625, 1.69, 15.21]
+        @test interpolate(x, 10.0 .^ x, [1.25, 2.2], 3; logy = true) ≈ [10.0^1.25, 10.0^2.2] rtol = 1e-5
+    end
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = atoms(spec; dir = REF)
+    chem = chemistry(spec)
+    f = frequencies(spec, a)
+    m = ltegrey(spec, a, chem, f)
+    @testset "against TLUSTY" begin
+        ref = [parse.(Float64, split(l)[2:end]) for l in readlines(joinpath(REF, "hhe", "ltegrey.txt")) if !startswith(l, "#")]
+        col(k) = [r[k] for r in ref]
+        @test ndepth(m) == length(ref) == 70
+        @test m.dm ≈ col(1) rtol = 1e-9
+        @test m.temp ≈ col(2) rtol = 1e-12
+        @test m.elec ≈ col(3) rtol = 1e-9
+        @test m.dens ≈ col(4) rtol = 1e-9
+        @test m.totn ≈ col(5) rtol = 1e-9
+        @test size(m.popul) == (length(a.levels), 70)
+        @test all(>(0), m.popul)
+        @test issorted(m.dm) && issorted(m.temp)
+    end
+    @testset "convection" begin
+        # thermodynamics and mixing length, against values from the equations
+        @test cubic(0.0 + 1e-3, 2.0, 0.5) * (2.0 + cubic(1e-3, 2.0, 0.5) + 1e-3 * cubic(1e-3, 2.0, 0.5)^2) ≈ 0.5 rtol = 1e-9
+        @test cubic(5.0, 0.3, 0.02) * (0.3 + cubic(5.0, 0.3, 0.02) + 5.0 * cubic(5.0, 0.3, 0.02)^2) ≈ 0.02 rtol = 1e-9
+        cc = chemistry(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec); dir = REF)
+        g = gradients(cc, 52, 12000.0, 5e3, 1e-3)
+        @test 0.0 < g.grdadb < 0.4 && g.heatcp > 0 && g.dlrdlt < 0 && g.rho > 0
+        @test gradients(cc, 52, 12000.0, 5e3, 1e-3; ifentr = 0).grdadb ≈ g.grdadb rtol = 5e-2      # the energy and entropy routes agree
+        mixl(delta; hmix = 1.0) = mixinglength(cc, 52, 12000.0, 5e3, 5e3, 1e-3, 100.0, delta; hmix, grav = 1e4, flux = 1e10, aconml = 1 / 8, bconml = 1 / 2, cconml = 16.0)
+        @test mixl(0.1).flxcnv == 0 == mixl(0.1; hmix = -1.0).flxcnv                                   # stable layers carry no convective flux
+        @test mixl(0.9).flxcnv > 0 && mixl(0.9).vconv > 0
+        @test mixl(0.9; hmix = 2.0).flxcnv > mixl(0.9; hmix = 1.0).flxcnv                              # a longer mixing length carries more
+        @test_throws ArgumentError entene(chemistry(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec)), 12000.0, 1e15, 1e14, 1e14, 1e14, fill(0.5, 30, 2))
+
+        # a model with a weakly convective layer
+        cs = read(joinpath(REF, "hhe", "hhe115conv.5"), Spec)
+        ca = atoms(cs; dir = REF)
+        cm = ltegrey(cs, ca, chemistry(cs; dir = REF), frequencies(cs, ca))
+        ref = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "hhe", "ltegreyconv.txt")) if !startswith(l, "#")]
+        col(k) = [r[k] for r in ref]
+        @test ndepth(cm) == length(ref) == 70
+        # TLUSTY itself changes at this level when it is compiled differently: the cubic of the gradient is ill conditioned
+        @test cm.dm ≈ col(2) rtol = 2e-4
+        @test cm.temp ≈ col(3) rtol = 1e-4
+        @test cm.elec ≈ col(4) rtol = 2e-4
+        @test cm.dens ≈ col(5) rtol = 2e-4
+        # the convective correction to the radiative-equilibrium temperature (column 8) is small and heats layers 46 to 70 only
+        shift = cm.temp ./ col(8) .- 1
+        @test maximum(shift) > 5e-5 && all(>(-1e-9), shift) && all(abs.(shift[1:44]) .< 1e-9)
+        @test all(>(0), cm.popul) && issorted(cm.temp)
+    end
+    @testset "unsupported cases" begin
+        with_options(o) = Spec{Float64,typeof(spec.object)}(spec.object, spec.lte, spec.ltgrey, spec.keywordfile, o, spec.nfread,
+                              spec.iabset, spec.pfmode, spec.abundances, spec.ions, spec.changes, spec.blanketing, spec.grid)
+        @test_throws ArgumentError ltegrey(with_options(with(spec.options; hmix0 = 1.0, ipturb = 1, vtb = 5.0)), a, chem, f)
+        @test_throws ArgumentError ltegrey(with_options(with(spec.options; idgrey = 3)), a, chem, f)
+        @test_throws ArgumentError ltegrey(with_options(with(spec.options; idgrey = 1)), a, chem, f)   # needs the depth record
+    end
+end

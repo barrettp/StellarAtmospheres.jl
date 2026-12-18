@@ -109,7 +109,7 @@ function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
             continue                                # explicit H⁻ has no upper sum
         elseif ion.iupsum == 0                      # exact: partition function of the ion
             xmx = xmax * sqrt(qz)
-            u = partition(ion.atom, ion.iz, T, ne, xmx)[1]
+            u = partition(ion.atom, ion.iz, T, ne, xmx; irwin = atoms.irwin, table = atoms.irwintable)[1]
             ee = min(levels[ion.nfirst].energy / tk, 110.0)
             cfe = cfn * exp(ee)
             us = cfe * u - ssbf
