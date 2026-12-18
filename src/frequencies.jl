@@ -22,12 +22,12 @@ Base.length(f::Frequencies) = length(f.ν)
 Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " points, ", f.ν[end], " ≤ ν ≤ ", f.ν[1], " Hz)")
 
 """
-    indexx(a) -> Vector{Int}
+    arrange(a) -> Vector{Int}
 
 The index permutation that sorts `a` in ascending order, by the same heap sort as TLUSTY's `INDEXX`, so that
 levels of equal energy keep TLUSTY's order.
 """
-function indexx(a::AbstractVector)
+function arrange(a::AbstractVector)
     n = length(a)
     ix = collect(1:n)
     n < 2 && return ix
@@ -64,18 +64,20 @@ function indexx(a::AbstractVector)
 end
 
 """
-    frequencies(atoms, teff; nfread, νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, icompt = 0)
-    frequencies(spec, atoms)
+    sample(atoms, teff; nfread, νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, icompt = 0)
+    sample(spec, atoms; νcmax, νcmin, cνmax, ntail, Δνtail, scattering, table, sampling)
 
 Set up the continuum frequencies as `INIFRC` does: a first block that runs from `νmax` (0 means `8e11 teff`,
 and it is raised to `cνmax` times the highest edge if lower) down to the highest ionization edge, then a set of
 points around each edge, with `nfread` setting the spacing between the edges, and finally a tail down to `νmin`.
 `ntail > 0` is the number of points of the first block (`NFTAIL`) and `Δνtail` the fraction of the interval at which
 it is divided; `ntail ≤ 0` gives a logarithmic grid without edge points. With `icompt > 0` the blocks are
-logarithmically spaced. The `spec` method takes `teff`, `nfread` and the frequency options from the model
-specification, after TLUSTY's adjustments of the options.
+logarithmically spaced. The `spec` method takes `teff` and `nfread` from the model specification and the limits and the tail from the keywords
+(the names of [`KEYWORDS`](@ref)), after the adjustments of `NSTPAR`: `νcmax` and `νcmin` below 1e6 are in units of 1e15 and
+1e13 Hz, and `cνmax = 0` means 2. Opacity tables (`table ≠ 0`) and opacity sampling (`sampling ≥ 1`, unless the model is LTE-grey)
+are not implemented. Other keywords are ignored, so that the result of `parse(Keywords, text)` can be passed on.
 """
-function frequencies(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0, νmin::Real = 1e12,
+function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0, νmin::Real = 1e12,
                      cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Integer = 0) where {T}
     nfread > 0 || throw(ArgumentError("frequencies are read from the model (nfread ≤ 0)"))
     levels = atoms.levels
@@ -88,7 +90,7 @@ function frequencies(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real =
     njc = nfreqc ÷ 5
     dnx = 1 - 1 / njc
 
-    ens = indexx([l.energy for l in levels])
+    ens = arrange([l.energy for l in levels])
     frlev = [levels[ens[nlevel-il+1]].energy / constants().PLANCK for il in 1:nlevel]
     ijfl = zeros(Int, nlevel)
 
@@ -269,12 +271,12 @@ function frequencies(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real =
     Frequencies{T}(ν[1:nfreqc], wco[1:nfreqc], wch[1:nfreqc], ijx[1:nfreqc], ijfl, ifr0, ifr1)
 end
 
-function frequencies(spec::Spec, atoms::Atoms)
+function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,
+                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, kw...)
     spec.object isa Star || throw(ArgumentError("the frequency grid of accretion disks is not implemented"))
     teff = spec.object.teff
-    o = resolve(spec.options; lte = spec.lte, ltgrey = spec.ltgrey, teff).options
-    o.ioptab == 0 || throw(ArgumentError("frequency grids for opacity tables (ioptab ≠ 0) are not implemented"))
-    o.ispodf == 0 || throw(ArgumentError("opacity-sampling frequency grids (ispodf ≥ 1) are not implemented"))
-    frequencies(atoms, teff; nfread = spec.nfread, νmax = o.frcmax, νmin = o.frcmin, cνmax = o.cfrmax,
-                ntail = o.nftail, Δνtail = o.dftail, icompt = o.icompt)
+    table == 0 || throw(ArgumentError("frequency grids for opacity tables (ioptab ≠ 0) are not implemented"))
+    (spec.ltgrey ? 0 : sampling) == 0 || throw(ArgumentError("opacity-sampling frequency grids (ispodf ≥ 1) are not implemented"))
+    sample(atoms, teff; nfread = spec.nfread, νmax = scale(νcmax, FREQUENCY_UNIT_CONTINUUM),
+                νmin = scale(νcmin, FREQUENCY_UNIT_LINE), cνmax = cνmax == 0 ? 2.0 : cνmax, ntail, Δνtail, icompt = scattering)
 end

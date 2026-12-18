@@ -1,5 +1,5 @@
 # The physical constants and unit conversions of the code, in CGS units. `Constants()` evaluates them from CODATA
-# (PhysicalConstants.jl); `tlusty()` has the values that TLUSTY 208 hard-wires, which the tests need in order to
+# (PhysicalConstants.jl); `Constants(:tlusty)` has the values that TLUSTY 208 hard-wires, which the tests need in order to
 # reproduce the Fortran program to rounding error. All other numbers of the code (fit coefficients, tolerances,
 # tabulated data) are named in the file that uses them.
 
@@ -13,7 +13,7 @@ const SINGLE_NOTE = "a single-precision literal of the Fortran code, widened to 
     Constants
 
 The physical constants of the code. `Constants()` (or `Constants(PhysicalConstants.CODATA2018)`, ...) evaluates them
-from a CODATA set, [`tlusty`](@ref)`()` has the rounded and sometimes inconsistent values written in the source of
+from a CODATA set, `Constants(:tlusty)` has the rounded and sometimes inconsistent values written in the source of
 TLUSTY 208, and `Constants(K; PLANCK = ...)` copies `K` with some fields changed. [`constants`](@ref) is the set
 that the code uses.
 
@@ -107,21 +107,25 @@ function Constants(codata::Module = CODATA2022)
 end
 
 """
-    tlusty() -> Constants
+    Constants(:tlusty) -> Constants
 
 The constants as TLUSTY 208 hard-wires them (`BASICS.FOR` and the numbers in its routines). A real literal without a
 `D` exponent is a single-precision number in Fortran, so these values carry the rounding of `Float32` where TLUSTY does.
-The tests use them, with `constants(tlusty()) do ... end` or `constants!(tlusty())`, to compare with the Fortran program.
+The tests use them, with `constants(Constants(:tlusty)) do ... end` or `constants!(Constants(:tlusty))`, to compare with the Fortran program.
 """
-tlusty() = Constants((;
-    PLANCK = 6.6256e-27, BOLTZMANN = 1.38054e-16, HK = 4.79928144e-11,
-    LIGHT = 2.997925e18, LIGHT_SP = Float64(2.997925f18), LIGHT_NM = Float64(2.99792458f17), LIGHT_UM = 2.99793e14,
-    EV = 1.6022e-12, EV_LEVEL = 1.6018e-12, EV_H2PLUS = 1.602e-12, H_EV = 4.1357e-15, HC = 1.9857e-16,
-    EH = 2.17853041e-11, RYD = 3.28805e15, RYD_SP = Float64(3.28805f15), EH_K = 157802.77355, EH_K_SP = Float64(157802.77355f0),
-    SQRT_RYD = 5.734152e7, BN = 1.4743e-2, THOMSON = 6.6516e-25, SIGMA_SB = 5.67e-5, SIG4P = 4.5114062e-6,
-    RADCON = 1.891204931e-15, PI4H = 1.8966e27, PCK = 4.19168946e-10, FOURPI = Float64(12.5664f0),
-    HMASS = 1.67333e-24, SAHA = 2.0706e-16, THETA = 5.0404e3, SIH0 = 2.815e29, FF0 = 3.694e8,
-    CONFF = Float64(5040f0 * 1.380658f-16), LN10 = Float64(2.3025851f0), LN10_PF = Float64(2.30258029299405f0)))
+function Constants(set::Symbol)
+    set === :codata && return Constants()
+    set === :tlusty || throw(ArgumentError("unknown set of constants: $set"))
+    Constants((;
+        PLANCK = 6.6256e-27, BOLTZMANN = 1.38054e-16, HK = 4.79928144e-11,
+        LIGHT = 2.997925e18, LIGHT_SP = Float64(2.997925f18), LIGHT_NM = Float64(2.99792458f17), LIGHT_UM = 2.99793e14,
+        EV = 1.6022e-12, EV_LEVEL = 1.6018e-12, EV_H2PLUS = 1.602e-12, H_EV = 4.1357e-15, HC = 1.9857e-16,
+        EH = 2.17853041e-11, RYD = 3.28805e15, RYD_SP = Float64(3.28805f15), EH_K = 157802.77355, EH_K_SP = Float64(157802.77355f0),
+        SQRT_RYD = 5.734152e7, BN = 1.4743e-2, THOMSON = 6.6516e-25, SIGMA_SB = 5.67e-5, SIG4P = 4.5114062e-6,
+        RADCON = 1.891204931e-15, PI4H = 1.8966e27, PCK = 4.19168946e-10, FOURPI = Float64(12.5664f0),
+        HMASS = 1.67333e-24, SAHA = 2.0706e-16, THETA = 5.0404e3, SIH0 = 2.815e29, FF0 = 3.694e8,
+        CONFF = Float64(5040f0 * 1.380658f-16), LN10 = Float64(2.3025851f0), LN10_PF = Float64(2.30258029299405f0)))
+end
 
 const CURRENT_CONSTANTS = Ref(Constants())
 
@@ -135,7 +139,7 @@ constants() = CURRENT_CONSTANTS[]
 """
     constants!(K::Constants) -> K
 
-Make `K` the constants of the code, e.g. `constants!(tlusty())`. This is global state; use `constants(f, K)` for a temporary change.
+Make `K` the constants of the code, e.g. `constants!(Constants(:tlusty))`. This is global state; use `constants(f, K)` for a temporary change.
 """
 constants!(K::Constants) = (CURRENT_CONSTANTS[] = K)
 
@@ -154,6 +158,6 @@ function constants(f, K::Constants)
     end
 end
 
-Base.show(io::IO, K::Constants) = print(io, "Constants(", K == tlusty() ? "tlusty" : K == Constants() ? "CODATA 2022" : "custom", ")")
+Base.show(io::IO, K::Constants) = print(io, "Constants(", K == Constants(:tlusty) ? "tlusty" : K == Constants() ? "CODATA 2022" : "custom", ")")
 Base.:(==)(a::Constants, b::Constants) = all(getfield(a, f) == getfield(b, f) for f in fieldnames(Constants))
 Base.hash(K::Constants, h::UInt) = foldl((h, f) -> hash(getfield(K, f), h), fieldnames(Constants); init = h)

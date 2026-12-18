@@ -1,24 +1,24 @@
 # Hummer and Mihalas (1988) occupation probability: the coefficients P1 to P5, the constants of Q(β), the field
 # constant and the coefficient of the maximum principal quantum number
-const HM_P = (single(0.1402), single(0.1285), 1.0, single(3.15), 4.0)
-const HM_TKN = single(3.01)
-const HM_CKN = single(5.33333333)
+const HM_P = (degrade(0.1402), degrade(0.1285), 1.0, degrade(3.15), 4.0)
+const HM_TKN = degrade(3.01)
+const HM_CKN = degrade(5.33333333)
 const HM_CB0 = 8.59e14
-const HM_F23 = single(-2 / 3)
-const HM_A = single(0.09)
+const HM_F23 = degrade(-2 / 3)
+const HM_A = degrade(0.09)
 const HM_XMAX = 2.154e4
 
 # Occupation probabilities, Saha-Boltzmann factors and LTE populations of the explicit levels,
 # after WNSTOR, SABOLF and STEQEQ (with LTE = .TRUE.) of TLUSTY.
 
 """
-    occupation(ne, T; bergfc = 1.0) -> (wnhint, a)
+    occupy(ne, T; bergfc = 1.0) -> (wnhint, a)
 
 Occupation probabilities `wnhint[n]` of the hydrogenic levels `n = 1:NLMX` (Hummer and Mihalas 1988, eqs. 4.26
 and 4.39, with an approximate `Q(β)` by Hummer), for electron density `ne` and temperature `T`, together with
 the correlation parameter `a`. `bergfc` scales the microfield parameter. This is the first part of `WNSTOR`.
 """
-function occupation(ne::Real, T::Real; bergfc::Real = 1.0)
+function occupy(ne::Real, T::Real; bergfc::Real = 1.0)
     p1, p2, p3, p4, p5 = HM_P
     tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
     cb = cb0 * bergfc
@@ -40,12 +40,12 @@ function occupation(ne::Real, T::Real; bergfc::Real = 1.0)
 end
 
 """
-    occupation(xn, a, ne, z; bergfc = 1.0) -> w
+    occupy(xn, a, ne, z; bergfc = 1.0) -> w
 
 Occupation probability of the hydrogenic level with real quantum number `xn` of an ion of charge `z` (function
 `WN`), for correlation parameter `a`.
 """
-function occupation(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
+function occupy(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
     p1, p2, p3, p4, p5 = HM_P
     tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
     cb = cb0 * bergfc
@@ -59,32 +59,32 @@ function occupation(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
 end
 
 """
-    weights(atoms, ne, T; bergfc = 1.0, lte = true) -> (wop, wnhint)
+    weigh(atoms, ne, T; bergfc = 1.0, lte = true) -> (wop, wnhint)
 
 Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`ifwop = 1`)
 get the occupation probability of their quantum number, merged and other levels get 1. Levels with `ifwop > 1`
 (iron-peak superlevels, whose probabilities are initialized elsewhere) are not supported unless `lte`.
 """
-function weights(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = true)
-    wnhint, a = occupation(ne, T; bergfc)
+function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = true)
+    wnhint, a = occupy(ne, T; bergfc)
     wop = ones(length(atoms.levels))
     for (i, l) in enumerate(atoms.levels)
         l.ifwop == 1 || continue
         z = atoms.ions[l.ion].iz
-        wop[i] = z == 1 ? wnhint[l.nquant] : occupation(Float64(l.nquant), a, ne, Float64(z); bergfc)
+        wop[i] = z == 1 ? wnhint[l.nquant] : occupy(Float64(l.nquant), a, ne, Float64(z); bergfc)
     end
     any(l -> l.ifwop > 1, atoms.levels) && !lte && throw(ArgumentError("occupation probabilities of ODF levels are not supported yet"))
     wop, wnhint
 end
 
 """
-    sabolf(atoms, ne, T, wnhint) -> (sbf, usum, g)
+    balance(atoms, ne, T, wnhint) -> (sbf, usum, g)
 
 Saha-Boltzmann factors `sbf` of the explicit levels, the upper sums `usum` of each explicit ion (the Saha-Boltzmann
 sum over the levels above the last explicit one), and the statistical weights `g`, which differ from the
 input ones for merged levels (`ifwop < 0`): subroutine `SABOLF`.
 """
-function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
+function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     K = constants()
     uh, cmax, ccon = 1.5, HM_XMAX, K.SAHA
     tk = K.BOLTZMANN * T
@@ -149,7 +149,7 @@ function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
 end
 
 """
-    populations(atoms, chemistry, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
+    populate(atoms, chemistry, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
 
 LTE populations of the explicit levels at depth `id`, for electron density `ne`, temperature `T` and density
 `heavy` of the particles other than electrons. Within an atom the populations follow from the Saha-Boltzmann
@@ -157,10 +157,10 @@ factors, and are normalized so that all levels, including the upper sums, add up
 Populations below `popzer` of the atom's total are set to zero, together with the levels of an ion below a
 zero one, as `STEQEQ` does at the start of a model (`ITER = 0`).
 """
-function populations(atoms::Atoms, chem::Chemistry, id::Integer, ne::Real, T::Real, heavy::Real;
+function populate(atoms::Atoms, chem::Chemistry, id::Integer, ne::Real, T::Real, heavy::Real;
                      bergfc::Real = 1.0, popzer::Real = 1e-20)
-    wop, wnhint = weights(atoms, ne, T; bergfc)
-    sbf, usum, _ = sabolf(atoms, ne, T, wnhint)
+    wop, wnhint = weigh(atoms, ne, T; bergfc)
+    sbf, usum, _ = balance(atoms, ne, T, wnhint)
     pop = zeros(length(atoms.levels))
     for atom in unique(i.atom for i in atoms.ions)
         ions = [(k, i) for (k, i) in enumerate(atoms.ions) if i.atom == atom]

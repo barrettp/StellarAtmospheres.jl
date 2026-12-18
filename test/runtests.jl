@@ -1,15 +1,15 @@
 using StellarAtmospheres
-using StellarAtmospheres: Deck, listvalues, takerecord!, fortranE, fortranparse
+using StellarAtmospheres: Deck, tokenize, format, scan
 using Test
 using PhysicalConstants
 
 const REF = joinpath(@__DIR__, "reference")
 
 # the reference results come from TLUSTY, which has its own values of the physical constants
-constants!(tlusty())
+constants!(Constants(:tlusty))
 
 @testset "Constants" begin
-    K, T = Constants(), tlusty()
+    K, T = Constants(), Constants(:tlusty)
     @test constants() == T && K != T
     @test constants(() -> constants(), K) == K && constants() == T      # a scoped change is undone
     @test_throws ErrorException constants(() -> error("fails"), K)
@@ -33,146 +33,93 @@ end
 @testset "StellarAtmospheres.jl" begin
 
     @testset "list-directed values" begin
-        @test listvalues("  35000. 4.0        ! TEFF, GRAV") == ["35000.", "4.0"]
-        @test listvalues("   1     0     9      0    100      0    ' H 1' './data/h1.dat'") ==
+        @test tokenize("  35000. 4.0        ! TEFF, GRAV") == ["35000.", "4.0"]
+        @test tokenize("   1     0     9      0    100      0    ' H 1' './data/h1.dat'") ==
               ["1", "0", "9", "0", "100", "0", " H 1", "./data/h1.dat"]
-        @test listvalues("''") == [""]
-        @test listvalues("'  ' x, y") == ["  ", "x", "y"]
+        @test tokenize("''") == [""]
+        @test tokenize("'  ' x, y") == ["  ", "x", "y"]
         d = Deck(IOBuffer("* comment\n! another\n1 2\n\n3\n4 5 6\n"))
         @test take!(d, 3) == ["1", "2", "3"]          # skips the blank record, spans two records
         @test take!(d, 2) == ["4", "5"]               # the rest of the record is discarded
         @test_throws EOFError take!(d, 1)
     end
 
-    @testset "Options" begin
-        o = Options()
-        @test length(StellarAtmospheres.OPTION_NAMES) == 236
-        @test (o.ifryb, o.ibc, o.djmax, o.nlambd, o.hmix0) == (0, 3, 1e-3, 2, -1.0)
-        o2 = parse(Options, "IFRYB=1,IFMOL=1,IHYDPR=2\nIPRINT=3, ITEK=40 IACC=40\nTAUDIV=1.e-2 CHMAX=1.D-5")
-        @test (o2.ifryb, o2.ifmol, o2.ihydpr, o2.itek, o2.iacc) == (1, 1, 2, 40, 40)
-        @test o2.taudiv == 1e-2 && o2.chmax == 1e-5
-        @test o2.iprinp == Options().iprinp                      # IPRINT is not a keyword; it is skipped with its value
-        @test parse(Options, "") == Options()
-        @test with(o2, iacc = 7).iacc == 7 && o2.iacc == 40       # `with` copies
-        @test_throws ArgumentError with(o, nonsense = 1)
-        @test_throws ArgumentError parse(Options, "IFRYB=1.5")
-        @test sprint(show, o2) == "Options(solver = SolverOptions(rybicki = 1, Δmax = 1.0e-5, τdiv = 0.01, ngstart = 40, kantorovich = 40), " *
-                                  "state = StateOptions(molecules = 1), lines = LinesOptions(hydrogenprofile = 2))"
+    @testset "Keywords" begin
+        @test length(KEYWORDS) == 236 && length(unique(k[2] for k in KEYWORDS)) == 236
+        @test all(k -> k[4] isa k[3] && Base.isidentifier(string(k[2])), KEYWORDS)
+        kw = parse(Keywords, "IFRYB=1,IFMOL=1,IHYDPR=2\nIPRINT=3, ITEK=40 IACC=40\nTAUDIV=1.e-2 CHMAX=1.D-5")
+        @test kw == (rybicki = 1, molecules = 1, hydrogenprofile = 2, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
+        @test parse(Keywords, "") == (;) && parse(Keywords, "IPRINT=3") == (;)         # IPRINT is not a keyword; it is skipped with its value
+        @test parse(Keywords, "ND=50 ND=60") == (nd = 60,)                      # the last value counts
+        @test parse(Keywords, "TAUF=1e-9 ND") == (τ₁ = 1e-9,)                    # a word matches the leading characters of a keyword
+        @test parse(Keywords, "TAUFIRST=1e-9") == (;)                           # but not more than six characters
+        @test_throws ArgumentError parse(Keywords, "IFRYB=1.5")
+        @test_throws ArgumentError parse(Keywords, "TAUFIR=abc")
+        @test StellarAtmospheres.resolve((nd = 5,), :nd) == 5 && StellarAtmospheres.resolve((;), :nd) == 70
+        @test StellarAtmospheres.resolve((;), :τ₁) == 1e-7 && StellarAtmospheres.KEYWORD_DEFAULTS[:hmix] == -1.0
+        @test StellarAtmospheres.KEYWORD_INDEX[:ifryb] == StellarAtmospheres.KEYWORD_INDEX[:rybicki]
     end
 
-    @testset "Options groups and names" begin
-        o = Options()
-        @test fieldnames(Options) == StellarAtmospheres.OPTION_GROUPS && length(StellarAtmospheres.OPTION_GROUPS) == 16
-        @test sum(g -> fieldcount(fieldtype(Options, g)), fieldnames(Options)) == 236
-        # a Julia name, its Fortran keyword and the group path give the same value
-        p = Options(ifryb = 1, ngstart = 40, τ₁ = 1e-8, nμ = 5)
-        @test p.rybicki == p.ifryb == p.solver.rybicki == 1
-        @test p.ngstart == p.iacc == 40 && p.τ₁ == p.taufir == 1e-8 && p.nμ == p.nmu == 5
-        @test p.τₙ == o.taulas == 316.0 && o.grey.τₙ == 316.0
-        @test p.grey isa GreyOptions && p.transfer isa TransferOptions && p.legacy isa LegacyOptions
-        # replacing a group, and then single options on top of it
-        q = Options(solver = SolverOptions(rybicki = 2, ngstart = 9), iacd = 3)
-        @test (q.rybicki, q.ngstart, q.ngstep) == (2, 9, 3)
-        @test with(q.solver, rybicki = 0).rybicki == 0 && q.rybicki == 2
-        @test with(q, solver = SolverOptions()).rybicki == 0
-        @test_throws ArgumentError Options(solver = 1)
-        @test_throws ArgumentError Options(nonsense = 1)
-        @test_throws ArgumentError p.nonsense
-        @test (hash(Options()) == hash(Options())) && Options(tfloor = 0.0) == Options(tfloor = -0.0)
-        # types
-        @test StellarAtmospheres.optiontype(:τ₁) === Float64 && StellarAtmospheres.optiontype(:ifryb) === Int
-        @test propertynames(o) ⊇ (:solver, :rybicki, :ifryb, :τ₁)
-        # every keyword and every Julia name is registered, and the defaults do not depend on the name used
-        idx = StellarAtmospheres.OPTION_INDEX
-        @test all(n -> haskey(idx, n), StellarAtmospheres.OPTION_NAMES)
-        @test all(n -> getproperty(o, n) == getfield(getfield(o, idx[n][1]), idx[n][2]), keys(idx))
-        @test all(n -> Base.isidentifier(string(n)), keys(idx))
-    end
-
-    @testset "resolve" begin
-        r = resolve(Options(iacc = 3, frlmax = 0.0, cnu1 = 6.0); lte = true, ltgrey = true, teff = 20000.0)
-        @test r.options.iacc == 7
-        @test r.options.iflev == 1 && r.options.ispodf == 0
-        @test r.options.frlmax == max(1e11 * 6.0 * 20000.0, 3.288e15)
-        @test r.options.cfrmax == 2.0
-        @test resolve(Options(frcmax = 2.0, frcmin = 3.0); lte = false, ltgrey = false).options.frcmax == 2e15
-        @test resolve(Options(frcmin = 3.0); lte = false, ltgrey = false).options.frcmin == 3e13
-        # molecular and H2 opacity sources are switched off above 15000 K
-        hot = resolve(Options(); lte = true, ltgrey = true, teff = 35000.0)
-        cool = resolve(Options(); lte = true, ltgrey = true, teff = 10000.0)
-        @test (hot.iopadd, cool.iopadd) == (4, 13)
-        @test hot.options.ioph2m == 0 && cool.options.ioph2m == 1
-        # lambda-iteration schedule
-        @test resolve(Options(niter = 20, nlambd = 4); lte = false, ltgrey = false).nitlam == fill(4, 21)
-        @test resolve(Options(niter = 20, nlambd = 4); lte = true, ltgrey = true).nitlam == fill(1, 21)
-        neg = resolve(Options(niter = 15, nlambd = -3); lte = false, ltgrey = false).nitlam
-        @test neg[1:12] == fill(3, 12) && neg[13:16] == fill(2, 4)
-        # mixing-length constants
-        @test (resolve(Options(mltype = 2); lte = true, ltgrey = true).aconml, resolve(Options(); lte = true, ltgrey = true).aconml) == (1.0, 1 / 8)
-        # disks: the vertical-structure equation is added unless the Rybicki scheme is used
-        dk = resolve(Options(); lte = true, ltgrey = true, disk = true)
-        @test (dk.options.inzd, dk.options.inse) == (4, 5)
-        @test resolve(Options(ifryb = 1); lte = true, ltgrey = true, disk = true).options.inzd == 0
+    @testset "Rules of NSTPAR" begin
+        scale = StellarAtmospheres.scale
+        @test scale(2.0, 1e15) == 2e15 && scale(3.0e15, 1e15) == 3e15 && scale(0.0, 1e15) == 0.0
+        @test StellarAtmospheres.mix(2) == (1.0, 2.0, 16.0) && StellarAtmospheres.mix(1) == (1 / 8, 1 / 2, 16.0)
     end
 
     @testset "Spec: hhe35 (H-He O star)" begin
         for name in ("hhe35lt", "hhe35nc", "hhe35nl")
-            s = read(joinpath(REF, "hhe", name * ".5"), Spec)
+            s, kw = read(joinpath(REF, "hhe", name * ".5"), Spec)
             @test s.object == Star(35000.0, 4.0)
             @test s.nfread == 50
-            @test s.keywordfile == "" && s.options == Options()
+            @test s.keywordfile == "" && kw == (;)
             @test [a.mode for a in s.abundances] == [2, 2, 0, 0, 0, 1, 1, 1]
             @test length(s.ions) == 6 - 1 && count(i -> i.ilast == 0, s.ions) == 3
-            @test gravity(s.object) ≈ 1.0e4 rtol = 1e-6
+            @test weigh(s.object) ≈ 1.0e4 rtol = 1e-6
         end
-        lt, nc, nl = (read(joinpath(REF, "hhe", n * ".5"), Spec) for n in ("hhe35lt", "hhe35nc", "hhe35nl"))
+        lt, nc, nl = (read(joinpath(REF, "hhe", n * ".5"), Spec).spec for n in ("hhe35lt", "hhe35nc", "hhe35nl"))
         @test (lt.lte, lt.ltgrey) == (true, true)
         @test (nc.lte, nc.ltgrey) == (false, false)
         # the lines step differs from the continuum step only in ILVLIN
         @test [i.ilvlin for i in nc.ions if i.ilast == 0] == [100, 100, 100]
         @test [i.ilvlin for i in nl.ions if i.ilast == 0] == [0, 0, 0]
         # level numbering and ion parameters, as printed by TLUSTY (.6 file, "EXPLICIT IONS INCLUDED")
-        @test [(l.label, l.nfirst, l.nlast, l.nnext, l.iz, l.iupsum, l.icup) for l in levels(nl)] ==
+        @test [(l.label, l.nfirst, l.nlast, l.nnext, l.iz, l.iupsum, l.icup) for l in tabulate(nl)] ==
               [(" H 1", 1, 9, 10, 1, -100, 16), ("He 1", 11, 24, 25, 1, 0, 16), ("He 2", 25, 38, 39, 2, 0, 32)]
-        @test resolve(nl).iopadd == 4                       # "iopadd" line of the .6 file
     end
 
     @testset "Spec: white dwarf with keyword file" begin
-        s = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
+        s, kw = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
         @test s.object == Star(10000.0, 8.0) && s.nfread == 200
         @test s.keywordfile == "cwd.flag"
-        @test (s.options.ifryb, s.options.ifmol, s.options.ihydpr, s.options.itek, s.options.iacc) == (1, 1, 2, 40, 40)
-        @test s.options.hmix0 == 0.6 && s.options.mltype == 2 && s.options.taudiv == 1e-2
-        @test [(l.nfirst, l.nlast, l.nnext) for l in levels(s)] == [(1, 16, 17)]
-        @test resolve(s).iopadd == 13
+        @test (kw.rybicki, kw.molecules, kw.hydrogenprofile, kw.kantorovich, kw.ngstart) == (1, 1, 2, 40, 40)
+        @test kw.hmix == 0.6 && kw.mltype == 2 && kw.τdiv == 1e-2
+        @test [(l.nfirst, l.nlast, l.nnext) for l in tabulate(s)] == [(1, 16, 17)]
         @test_throws ArgumentError read(joinpath(REF, "cwd", "t100g80l.5"), Spec; dir = REF)  # keyword file not found
     end
 
     @testset "Spec: accretion disk" begin
-        s = read(joinpath(REF, "disk", "d1lt.5"), Spec)
+        s, kw = read(joinpath(REF, "disk", "d1lt.5"), Spec)
         @test s.object == Disk(0.8, 1e-9, 0.01, 2.0)
-        @test s.options.alphav == 0.3 && s.options.dm1 == 3e-4
-        @test resolve(s).iopadd == 13                       # Teff is unknown (0) when NSTPAR runs for a disk
+        @test kw.αvisc == 0.3 && kw.dm1 == 3e-4
     end
 
     @testset "Spec: B star with ODF iron data" begin
-        s = read(joinpath(REF, "bstar", "BGA20000g400v2a.5"), Spec)
+        s, kw = read(joinpath(REF, "bstar", "BGA20000g400v2a.5"), Spec)
         @test s.object == Star(20000.0, 4.0) && s.nfread == 2000
         @test length(s.abundances) == 30
         @test count(i -> i.ilast == 0, s.ions) == 35
         odf = [i for i in s.ions if i.extra isa ODFSpec]
         @test [i.label for i in odf] == ["Fe 2", "Fe 3", "Fe 4", "Fe 5"]
         @test odf[1].extra == ODFSpec(0, 0, "data/gf2601.gam", "data/gf2601.lin", "data/fe2p_14+11lev.rap")
-        @test (s.options.nd, s.options.ispodf, s.options.niter, s.options.nlambd) == (50, 1, 0, 3)
-        @test resolve(s).nitlam == [3]
+        @test (kw.nd, kw.sampling, kw.niter, kw.nλ) == (50, 1, 0, 3)
     end
 
     @testset "Model files" begin
-        @test fortranE(1.0, 15, 6) == "   1.000000E+00"
-        @test fortranE(-2.5e-7, 13, 6) == "-2.500000E-07"
-        @test fortranE(0.0, 13, 6) == " 0.000000E+00"
-        @test fortranE(1.5e100, 15, 6) == "   1.500000+100"
-        @test fortranparse("1.500000+100") == 1.5e100 && fortranparse("2.0E-03") == 2e-3
+        @test format(1.0, 15, 6) == "   1.000000E+00"
+        @test format(-2.5e-7, 13, 6) == "-2.500000E-07"
+        @test format(0.0, 13, 6) == " 0.000000E+00"
+        @test format(1.5e100, 15, 6) == "   1.500000+100"
+        @test scan(Float64, "1.500000+100") == 1.5e100 && scan(Float64, "2.0E-03") == 2e-3
         for (file, disk) in (("hhe35nl.7", false), ("d1nl.7", true), ("t100g80l.7", false))
             path = joinpath(REF, "models", file)
             m = read(path, Model; disk)
@@ -181,14 +128,14 @@ end
             @test String(take!(io)) == read(path, String)           # byte-identical round trip
         end
         h = read(joinpath(REF, "models", "hhe35nl.7"), Model)
-        @test (ndepth(h), nlevel(h)) == (70, 39) && !hasmolecules(h) && !isdisk(h)
+        @test (count(h), count(h, Levels())) == (70, 39) && !hasmolecules(h) && !isdisk(h)
         d = read(joinpath(REF, "models", "d1nl.7"), Model; disk = true)
-        @test (ndepth(d), nlevel(d)) == (70, 39) && isdisk(d)
+        @test (count(d), count(d, Levels())) == (70, 39) && isdisk(d)
         w = read(joinpath(REF, "models", "t100g80l.7"), Model)
-        @test (ndepth(w), nlevel(w)) == (70, 17) && hasmolecules(w)
+        @test (count(w), count(w, Levels())) == (70, 17) && hasmolecules(w)
         @test_throws DimensionMismatch Model([1.0, 2.0], [1.0], [1.0, 2.0], [1.0, 2.0])
         lte = Model(h.dm, h.temp, h.elec, h.dens)
-        @test nlevel(lte) == 0 && startswith(let io = IOBuffer(); write(io, lte); String(take!(io)); end, "   70    3\n")
+        @test count(lte, Levels()) == 0 && startswith(let io = IOBuffer(); write(io, lte); String(take!(io)); end, "   70    3\n")
         mktempdir() do dir
             write(joinpath(dir, "x.7"), h)
             @test read(joinpath(dir, "x.7"), Model) == h
@@ -270,35 +217,35 @@ end
     @test length(read(IOBuffer(synthetic), AtomicData; nlevels = 3, ispodf = 1).lines) == 6
 
     # level conventions
-    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 2, 1) ≈ constants().EH / 4
-    @test levelenergy(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 1, 2) ≈ 4constants().EH
-    @test levelenergy(LevelData(13.6, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 13.6 * 1.6018e-12
-    @test levelenergy(LevelData(109737.0, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 109737.0 * 1.9857e-16
-    @test levelenergy(LevelData(3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ constants().PLANCK * 3.288e15
-    @test levelenergy(LevelData(-3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) < 0
-    @test levelenergy(LevelData(3.288e15, 2.0, 9, "", -1, 0.0, 0), 9, 1) == 0
-    @test levelweight(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 3) == 18.0
-    @test levelquantum(LevelData(0.0, 2.0, 0, "", 0, 0.0, 0), 3) == (3, false)
-    @test levelquantum(LevelData(0.0, 2.0, -2, "", 0, 0.0, 0), 3) == (2, true)
+    @test measure(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 2, 1) ≈ constants().EH / 4
+    @test measure(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 1, 2) ≈ 4constants().EH
+    @test measure(LevelData(13.6, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 13.6 * 1.6018e-12
+    @test measure(LevelData(109737.0, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 109737.0 * 1.9857e-16
+    @test measure(LevelData(3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ constants().PLANCK * 3.288e15
+    @test measure(LevelData(-3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) < 0
+    @test measure(LevelData(3.288e15, 2.0, 9, "", -1, 0.0, 0), 9, 1) == 0
+    @test weigh(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 3) == 18.0
+    @test quantize(LevelData(0.0, 2.0, 0, "", 0, 0.0, 0), 3) == (3, false)
+    @test quantize(LevelData(0.0, 2.0, -2, "", 0, 0.0, 0), 3) == (2, true)
 
     # the hydrogen and helium files, against the level table that TLUSTY prints (hhe35nl.6)
     table = Dict{Int,NamedTuple}()
     for line in eachline(joinpath(REF, "hhe", "levels.txt"))
         t = split(line)
-        table[parse(Int, t[1])] = (label = join(t[2:end-12], ' '), freq = fortranparse(t[end-9]), g = fortranparse(t[end-8]),
+        table[parse(Int, t[1])] = (label = join(t[2:end-12], ' '), freq = scan(Float64, t[end-9]), g = scan(Float64, t[end-8]),
                                    nq = parse(Int, t[end-7]), imodl = parse(Int, t[end-3]))
     end
-    spec = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    spec = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec).spec
     ions = [i for i in spec.ions if i.ilast == 0]
     @test length(table) == 39
-    for (ion, lv) in zip(ions, levels(spec))
+    for (ion, lv) in zip(ions, tabulate(spec))
         data = read(joinpath(REF, "data", basename(ion.file)), AtomicData; nlevels = ion.nlevels)
         @test length(data.levels) == ion.nlevels
         for (j, level) in enumerate(data.levels)
             row = table[lv.nfirst+j-1]
-            @test levelenergy(level, j, lv.iz) / constants().PLANCK ≈ row.freq rtol = 1e-7
-            @test levelweight(level, j) == row.g
-            @test levelquantum(level, j)[1] == row.nq
+            @test measure(level, j, lv.iz) / constants().PLANCK ≈ row.freq rtol = 1e-7
+            @test weigh(level, j) == row.g
+            @test quantize(level, j)[1] == row.nq
             @test join(split(level.label), ' ') == row.label
         end
     end
@@ -335,7 +282,7 @@ end
             write(joinpath(tmp, "k"), keywords)
             t = replace(base, r"''|'param'" => "'k'")
             ltgrey === nothing || (t = replace(t, r"^ *[TF] +[TF]"m => ltgrey))
-            read(IOBuffer(t * extra), Spec; dir = tmp)
+            read(IOBuffer(t * extra), Spec; dir = tmp).spec
         end
 
         # nothing optional: no records are consumed, and trailing text after the ion table is ignored
@@ -346,7 +293,7 @@ end
         records = join(("$i 0 0 0 0 0 0.\n" for i in 1:39), "")
         s = deck(star, "ICHANG=-1", records)
         @test length(s.changes) == 39 && s.changes[5] == LevelChange(5, 0, 0, 0, 0, 0, 0.0)
-        @test nlevel(s) == 39
+        @test count(s, Levels()) == 39
         s = deck(star, "ICHANG=-1", "0 1 11 0 0 0 2.5\n" * records[1:end-1])    # with a Saha-Boltzmann record first
         @test s.changes[1] == LevelChange(0, 1, 11, 0, 0, 0, 2.5)
         @test_throws EOFError deck(star, "ICHANG=-1", "1 0 0 0 0 0 0.\n")       # too few records
@@ -357,7 +304,7 @@ end
         s = deck(star, "IWINBL=3", "0.1 0.2 0.3\n 2\n 1 5 0.9\n 7 8 0.8\n")
         @test s.blanketing == WindBlanketing(3, Float64[], (0.1, 0.2, 0.3), [(1, 5, 0.9), (7, 8, 0.8)])
         @test_throws ArgumentError deck(star, "IWINBL=1", "0.5 0.5 0.5\n")      # the number of frequencies is needed
-        s = read(IOBuffer(replace(star, "''" => "'k'") * "0.5 0.6\n0.7\n"), Spec; dir = (write(joinpath(tmp, "k"), "IWINBL=2"); tmp), nfreq = 3)
+        s = read(IOBuffer(replace(star, "''" => "'k'") * "0.5 0.6\n0.7\n"), Spec; dir = (write(joinpath(tmp, "k"), "IWINBL=2"); tmp), nfreq = 3).spec
         @test s.blanketing == WindBlanketing(2, [0.5, 0.6, 0.7], (0.0, 0.0, 0.0), Tuple{Int,Int,Float64}[])
         @test deck(star, "IWINBL=3 TRAD=20000.", "0.1 0.2 0.3\n 0\n").blanketing === nothing   # irradiation turns it off
 
@@ -375,13 +322,12 @@ end
         @test s.blanketing.ranges == [(1, 2, 0.5)] && s.grid == DepthGrid(2, [1e-2])
     end
 
-    # an explicit H- ion switches off the additional H- opacity, but not the count of additional opacities
-    plain = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
-    s = read(joinpath(REF, "optab", "g55nres.5"), Spec)
+    # an explicit H- ion switches off the additional H- opacity
+    plain = read(joinpath(REF, "cwd", "t100g80l.5"), Spec).spec
+    s = read(joinpath(REF, "optab", "g55nres.5"), Spec).spec
     @test any(i -> i.atom == 1 && i.charge == -1, s.ions)
-    @test s.options.iophmi == 1 && resolve(s).options.iophmi == 0 && resolve(s).iopadd == 13   # the .6 file prints 13 and IOPHMI = 0
-    @test resolve(plain).options.iophmi == 1
-    @test [(l.label, l.nfirst, l.nnext) for l in levels(s)][1:3] == [(" H 0", 1, 2), (" H 1", 2, 11), ("Mg 1", 12, 53)]
+    @test StellarAtmospheres.hasanion(s) && !StellarAtmospheres.hasanion(plain)
+    @test [(l.label, l.nfirst, l.nnext) for l in tabulate(s)][1:3] == [(" H 0", 1, 2), (" H 1", 2, 11), ("Mg 1", 12, 53)]
 end
 
 @testset "Atoms: levels and transitions of the explicit ions" begin
@@ -390,7 +336,7 @@ end
         rows = NamedTuple[]
         for line in eachline(path)
             t = split(line)
-            push!(rows, (freq = fortranparse(t[end-9]), g = fortranparse(t[end-8]), nq = parse(Int, t[end-7]),
+            push!(rows, (freq = scan(Float64, t[end-9]), g = scan(Float64, t[end-8]), nq = parse(Int, t[end-7]),
                          iel = parse(Int, t[end-6]), ilt = parse(Int, t[end-2])))
         end
         rows
@@ -403,10 +349,10 @@ end
         end
     end
 
-    s = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
-    a = atoms(s; dir = REF)
+    s = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec).spec
+    a = assemble(s; dir = REF)
     checklevels(a, leveltable(joinpath(REF, "hhe", "levels.txt")))
-    @test a.ions == levels(s) && length(a.levels) == nlevel(s) == 39
+    @test a.ions == tabulate(s) && length(a.levels) == count(s, Levels()) == 39
 
     # all 255 transitions of the model, 174 of them active; the active ones as TLUSTY lists them
     @test length(a.transitions) == 255 && count(t -> t.mode != 0, a.transitions) == 174
@@ -417,8 +363,8 @@ end
         ifr0, ifr1 = parse(Int, f(42:48)), parse(Int, f(49:55))
         @test (t.lower, t.upper, t.mode, t.icol) == (parse(Int, f(8:12)), parse(Int, f(13:17)), parse(Int, f(32:36)), parse(Int, f(37:41)))
         # the oscillator strength of a merged superline is recomputed later (ODFHYS)
-        abs(t.mode) == 2 && isline(t) || @test t.osc ≈ fortranparse(f(56:67)) rtol = 2e-3
-        fr0 = fortranparse(f(68:79))
+        abs(t.mode) == 2 && isline(t) || @test t.osc ≈ scan(Float64, f(56:67)) rtol = 2e-3
+        fr0 = scan(Float64, f(68:79))
         @test t.frequency ≈ fr0 rtol = 2e-3 atol = 1e-3
         isline(t) && t.ifreq0 != 0 && @test t.ifreq1 - t.ifreq0 == ifr1 - ifr0     # number of frequency points of the line
         rows += 1
@@ -435,25 +381,26 @@ end
     @test a.levels[10].g == 1 && a.levels[10].energy == 0 && a.levels[10].label == " H 2"
 
     # the lines are switched off by ILVLIN (the continuum step), the continua stay
-    nc = atoms(read(joinpath(REF, "hhe", "hhe35nc.5"), Spec); dir = REF)
+    nc = assemble(read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec; dir = REF)
     @test count(t -> t.mode != 0, nc.transitions) == 37 && all(t -> !isline(t) || t.mode == 0, nc.transitions)
 
     # frequency window and cutoffs
     mktempdir() do tmp
         deck(kw) = (write(joinpath(tmp, "k"), kw);
                     read(IOBuffer(replace(read(joinpath(REF, "hhe", "hhe35nl.5"), String), "''" => "'k'")), Spec; dir = tmp))
-        w = atoms(deck("FRLMAX=1.5e15 FRLMIN=1e14"); dir = REF)
+        build(kw) = (r = deck(kw); assemble(r.spec; dir = REF, r.keywords...))
+        w = build("FRLMAX=1.5e15 FRLMIN=1e14")
         @test all(t -> t.mode == 0 || 1e14 < t.frequency < 1.5e15, filter(isline, w.transitions))
         @test count(t -> isline(t) && t.mode != 0, w.transitions) < count(t -> isline(t) && t.mode != 0, a.transitions)
-        c = atoms(deck("CUTLYM=912. CUTBAL=3646."); dir = REF)
+        c = build("CUTLYM=912. CUTBAL=3646.")
         @test c.transitions[1].threshold ≈ 2.997925e18 / 912 && c.transitions[2].threshold ≈ 2.997925e18 / 3646
         @test c.transitions[3].threshold == a.transitions[3].threshold
         # hydrogen line profile modes
-        @test atoms(deck("IHYDPR=1"); dir = REF).ihydpr == 21
-        @test count(t -> t.iprof == 3, atoms(deck("IHYDPR=1"); dir = REF).transitions) > 0
-        @test atoms(deck("IHYDPR=2"); dir = REF).ihydpr == 22
+        @test build("IHYDPR=1").ihydpr == 21
+        @test count(t -> t.iprof == 3, build("IHYDPR=1").transitions) > 0
+        @test build("IHYDPR=2").ihydpr == 22
         # with an opacity table every classical line of the other elements that has no profile type becomes Voigt
-        he = atoms(deck("IOPTAB=1"); dir = REF)
+        he = build("IOPTAB=1")
         hel = [t for t in he.transitions if isline(t) && t.ion != 1 && abs(t.mode) == 1 && t.mode != 0]
         plain = [t for t in hel if t.data.ifancy == 0]
         @test !isempty(plain) && all(t -> t.iprof == 1 && t.profile.damping !== nothing && t.profile.intmod == 3, plain)
@@ -462,29 +409,29 @@ end
     end
 
     # white dwarf: hydrogen only, with the Lemke profiles
-    cwd = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
-    w = atoms(cwd; dir = REF)
+    cwd, kw = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
+    w = assemble(cwd; dir = REF, kw...)
     checklevels(w, leveltable(joinpath(REF, "cwd", "levels.txt")))
     @test w.ihydpr == 22
 
     # an ion with a negative number of levels is kept in LTE
     lte = replace(read(joinpath(REF, "hhe", "hhe35nl.5"), String), "2     0    14      0" => "2     0   -14      0")
-    sl = read(IOBuffer(lte), Spec)
+    sl = read(IOBuffer(lte), Spec).spec
     @test [i.lte for i in sl.ions if i.ilast == 0] == [false, true, false] && [i.nlevels for i in sl.ions if i.ilast == 0] == [9, 14, 14]
-    @test all(l -> l.lte, atoms(sl; dir = REF).levels[11:24])
+    @test all(l -> l.lte, assemble(sl; dir = REF).levels[11:24])
 end
 
 # The same for the opacity-table case, if the full data directory is available
 if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
     @testset "Atoms: all-element model (TLUSTY_DATA)" begin
         dir = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
-        s = read(joinpath(REF, "optab", "g55nres.5"), Spec)
-        a = atoms(s; dir)
+        s = read(joinpath(REF, "optab", "g55nres.5"), Spec).spec
+        a = assemble(s; dir)
         @test length(a.levels) == 112
         for (l, line) in zip(a.levels, eachline(joinpath(REF, "optab", "levels.txt")))
             t = split(line)
-            @test abs(l.energy) / constants().PLANCK ≈ fortranparse(t[end-9]) rtol = 1e-7 atol = 1e-3
-            @test (l.g, l.nquant, l.ion, l.lte) == (fortranparse(t[end-8]), parse(Int, t[end-7]), parse(Int, t[end-6]), t[end-2] == "1")
+            @test abs(l.energy) / constants().PLANCK ≈ scan(Float64, t[end-9]) rtol = 1e-7 atol = 1e-3
+            @test (l.g, l.nquant, l.ion, l.lte) == (scan(Float64, t[end-8]), parse(Int, t[end-7]), parse(Int, t[end-6]), t[end-2] == "1")
         end
     end
 end
@@ -501,15 +448,15 @@ end
         @test sum(S.PARTITION_NTERMS) == length(S.PARTITION_ALPHA) == 678
     end
     @testset "chemistry" begin
-        c = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec))
+        c = compose(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec)
         @test (c.mode, c.stage) == ([2, 2, 0, 0, 0, 1, 1, 1], [2, 3, 0, 0, 0, 5, 5, 5])
-        @test c.reference == 1 && ndepth(c) == 70
+        @test c.reference == 1 && count(c) == 70
         @test c.abundance[1, 1] == 1.0
         @test S.ABUNDANCE_GS98[2] ≈ 10.93 rtol = 1e-6
         @test c.abundance[2, 1] ≈ 10.0^(S.ABUNDANCE_GS98[2] - 12)
         @test c.ytot[1] ≈ sum(c.abundance[i, 1] for i in 1:8 if c.mode[i] > 0)
         @test c.wmm[1] ≈ c.wmy[1] * constants().HMASS / c.ytot[1]
-        @test chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)).abundance == c.abundance
+        @test compose(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec).abundance == c.abundance
     end
     @testset "partition functions" begin
         @test partition(1, 2, 30000.0, 1e14, 100.0) == (1.0, 0.0, 0.0)           # bare proton
@@ -520,21 +467,21 @@ end
         @test partition(30, 7, 3e4, 1e14, 50.0) == (Float64(S.PARTITION_GROUND[30-7+1]), 0.0, 0.0)
         @test partition(6, 8, 3e4, 1e14, 50.0) == (1.0, 0.0, 0.0)                # stage above the atomic number
         @test partition(8, 6, 15000.0, 1e14, 50.0)[1] == 2.0                     # O VI below 18000 K
-        @test partition(26, 5, 3e4, 1e14, 50.0)[1] ≈ pffe(5, 3e4, 1e14)[1]          # Fe V from the tables of Fischel and Sparks
+        @test partition(26, 5, 3e4, 1e14, 50.0)[1] ≈ partition(Iron(), 5, 3e4, 1e14)[1]          # Fe V from the tables of Fischel and Sparks
         @test_throws ArgumentError partition(1, 1, 12000.0, 1e14, 50.0; irwin = 1)
         @test_throws ArgumentError partition(40, 1, 3e4, 1e14, 50.0)
     end
     @testset "electron density against TLUSTY" begin
-        c = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec))
+        c = compose(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec)
         rows = [parse.(Float64, split(replace(l, "D" => "e"))) for l in eachline(joinpath(REF, "hhe", "eldens.txt"))]
         @test length(rows) == 158
         # columns: depth, T, N, ne/N guess, ne, ne/N: every call of ELDENS made while building the LTE-grey model
         for r in rows
-            res = electrons(c, Int(r[1]), r[2], r[3], r[4])
+            res = neutralize(c, Int(r[1]), r[2], r[3], r[4])
             @test res[1] ≈ r[5] rtol = 1e-12
             @test res[2] ≈ r[6] rtol = 1e-12
         end
-        @test_throws ArgumentError electrons(c, 1, 8000.0, 1e15)
+        @test_throws ArgumentError neutralize(c, 1, 8000.0, 1e15)
         # Fe IV to IX (Fischel and Sparks) and Ni IV to IX (Kurucz levels), against TLUSTY 208
         els = (1e8, 1e13, 1e17)
         feni = [split(l) for l in eachline(joinpath(REF, "data", "pffeni.txt")) if !startswith(l, "#")]
@@ -542,52 +489,52 @@ end
         for f in feni
             ion, k, T = parse(Int, f[2]), parse(Int, f[3]), parse(Float64, f[4])
             ref = parse.(Float64, f[5:7])
-            res = f[1] == "F" ? pffe(ion, T, els[k]) : pfni(ion, T)
+            res = f[1] == "F" ? partition(Iron(), ion, T, els[k]) : partition(Nickel(), ion, T)
             @test all(isapprox.(collect(res), ref; rtol = 1e-11, atol = 1e-14 * abs(ref[1])))
             @test partition(f[1] == "F" ? 26 : 28, ion, T, els[max(k, 1)], 5.0)[1] == res[1]
         end
-        @test pfni(6, 8000.0) == (6.0, 0.0, 0.0) && pfni(9, 11999.0)[1] == 21.0       # ground-state weights below 12000 K
-        @test_throws ArgumentError pffe(4, 2500.0, 1e13)
-        @test_throws ArgumentError pffe(3, 20000.0, 1e13)
+        @test partition(Nickel(), 6, 8000.0) == (6.0, 0.0, 0.0) && partition(Nickel(), 9, 11999.0)[1] == 21.0       # ground-state weights below 12000 K
+        @test_throws ArgumentError partition(Iron(), 4, 2500.0, 1e13)
+        @test_throws ArgumentError partition(Iron(), 3, 20000.0, 1e13)
 
         # with Fe and Ni among the elements: the stages IV to IX use the special partition functions
-        cf = chemistry(read(joinpath(REF, "hhe", "hhe35fe.5"), Spec); dir = REF)
+        cf = compose(read(joinpath(REF, "hhe", "hhe35fe.5"), Spec).spec; dir = REF)
         fe = [parse.(Float64, split(l)) for l in eachline(joinpath(REF, "hhe", "eldensfe.txt")) if !startswith(l, "#")]
         @test length(fe) == 158
         for r in fe
-            res = electrons(cf, Int(r[1]), r[2], r[3], r[4])
+            res = neutralize(cf, Int(r[1]), r[2], r[3], r[4])
             @test res[1] ≈ r[5] rtol = 1e-12
             @test res[2] ≈ r[6] rtol = 1e-12
         end
 
         # below 9000 K: H⁻, H₂ and H₂⁺ take part in the balance of hydrogen
-        cc = chemistry(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec); dir = REF)
+        cc = compose(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec; dir = REF)
         cool = [parse.(Float64, split(l)) for l in eachline(joinpath(REF, "hhe", "eldenscool.txt")) if !startswith(l, "#")]
         @test length(cool) == 142
         for r in cool
-            res = electrons(cc, Int(r[1]), r[2], r[3], r[4])
+            res = neutralize(cc, Int(r[1]), r[2], r[3], r[4])
             @test res[1] ≈ r[5] rtol = 1e-11
             @test res[2] ≈ r[6] rtol = 1e-11
         end
-        @test electrons(cc, 1, 5000.0, 1e15)[2] < 1e-3                   # the starting guess depends on T
-        @test electrons(cc, 1, 3500.0, 1e15)[1] > 0                      # the branch for T < 4000 K
-        @test irwinmol(cc.irwintable, 2, 5000.0)[1] ≈ 50.89236524864765 rtol = 1e-12
-        @test irwinmol(cc.irwintable, 2, 20000.0) == (1.0, 0.0)
-        @test electrons(c, 1, 3e4, 1e15)[1] ≈ electrons(c, 1, 3e4, 1e15, 0.3)[1] rtol = 2e-3   # the iteration is only converged to 1e-3
+        @test neutralize(cc, 1, 5000.0, 1e15)[2] < 1e-3                   # the starting guess depends on T
+        @test neutralize(cc, 1, 3500.0, 1e15)[1] > 0                      # the branch for T < 4000 K
+        @test partition(cc.irwintable, 2, 5000.0)[1] ≈ 50.89236524864765 rtol = 1e-12
+        @test partition(cc.irwintable, 2, 20000.0) == (1.0, 0.0)
+        @test neutralize(c, 1, 3e4, 1e15)[1] ≈ neutralize(c, 1, 3e4, 1e15, 0.3)[1] rtol = 2e-3   # the iteration is only converged to 1e-3
     end
 end
 
 @testset "Level populations" begin
-    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
-    a = atoms(spec; dir = REF)
-    chem = chemistry(spec)
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+    a = assemble(spec; dir = REF)
+    chem = compose(spec)
     @testset "occupation probability" begin
-        wn, corr = occupation(1e10, 3e4)
+        wn, corr = occupy(1e10, 3e4)
         @test length(wn) == StellarAtmospheres.NLMX
         @test all(0 .<= wn .<= 1)
         @test issorted(wn; rev = true)                       # higher levels are dissolved first
-        @test occupation(1e14, 3e4)[1][10] < wn[10]          # more dissolved at higher density
-        @test occupation(1.0, corr, 1e10, 1.0) ≈ occupation(1e10, 3e4)[1][1] rtol = 1e-12
+        @test occupy(1e14, 3e4)[1][10] < wn[10]          # more dissolved at higher density
+        @test occupy(1.0, corr, 1e10, 1.0) ≈ occupy(1e10, 3e4)[1][1] rtol = 1e-12
     end
     @testset "against TLUSTY" begin
         # blocks of the hhe LTE-grey run: H depth T ne heavy, then the arrays N W S P (and U)
@@ -598,9 +545,9 @@ end
             h = split(lines[k])
             id = parse(Int, h[2]); T, ne, heavy = parse.(Float64, h[3:5])
             arr = Dict(l[1] => parse.(Float64, split(l)[2:end]) for l in lines[k+1:k+5])
-            wop, wn = weights(a, ne, T)
-            sbf, usum, g = sabolf(a, ne, T, wn)
-            pop = populations(a, chem, id, ne, T, heavy)
+            wop, wn = weigh(a, ne, T)
+            sbf, usum, g = balance(a, ne, T, wn)
+            pop = populate(a, chem, id, ne, T, heavy)
             @test wn ≈ arr['N'] rtol = 1e-12
             @test wop ≈ arr['W'] rtol = 1e-12
             @test sbf ≈ arr['S'] rtol = 1e-12
@@ -611,9 +558,9 @@ end
     @testset "conservation" begin
         # the populations of each atom, plus the upper sums, add up to its abundance
         T, ne, heavy = 3.0e4, 1.0e12, 1.0e15
-        pop = populations(a, chem, 5, ne, T, heavy)
-        wop, wn = weights(a, ne, T)
-        sbf, usum, _ = sabolf(a, ne, T, wn)
+        pop = populate(a, chem, 5, ne, T, heavy)
+        wop, wn = weigh(a, ne, T)
+        sbf, usum, _ = balance(a, ne, T, wn)
         for atom in (1, 2)
             ions = filter(i -> a.ions[i].atom == atom, eachindex(a.ions))
             top = a.ions[last(ions)].nnext
@@ -625,33 +572,33 @@ end
 end
 
 @testset "Continuum opacity" begin
-    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
-    a = atoms(spec; dir = REF)
-    chem = chemistry(spec)
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+    a = assemble(spec; dir = REF)
+    chem = compose(spec)
     @testset "cross-sections" begin
-        @test gaunt(1, 3.3e15) ≈ 0.8 rtol = 0.2
-        @test gaunt(11, 1e15) == 1.0
-        @test hephot(1, 0, 1, 6e15) ≈ 7.2e-18 rtol = 0.01          # He I ground state near its threshold
-        @test hephot(1, 0, 1, 1e15) == 0.0                         # below the edge
-        @test hephot(1, 3, 4, 1e15) > 0                            # hydrogenic for l > 2
+        @test correct(Gaunt(1), 3.3e15) ≈ 0.8 rtol = 0.2
+        @test correct(Gaunt(11), 1e15) == 1.0
+        @test absorb(Hephot(1, 0, 1), 6e15) ≈ 7.2e-18 rtol = 0.01          # He I ground state near its threshold
+        @test absorb(Hephot(1, 0, 1), 1e15) == 0.0                         # below the edge
+        @test absorb(Hephot(1, 3, 4), 1e15) > 0                            # hydrogenic for l > 2
         k = findfirst(t -> !isline(t) && t.data.ifancy == 1 && t.lower == 1, a.transitions)
-        @test photoionization(a, k, 3.0e15) == 0.0                 # no extrapolation below the edge
-        @test photoionization(a, k, 4.0e15) ≈ 2.815e29 / 4.0e15^3 * gaunt(1, 4.0e15) rtol = 1e-12
-        @test_throws ArgumentError photoionization(a, findfirst(isline, a.transitions), 1e15)
+        @test absorb(a, k, 3.0e15) == 0.0                 # no extrapolation below the edge
+        @test absorb(a, k, 4.0e15) ≈ 2.815e29 / 4.0e15^3 * correct(Gaunt(1), 4.0e15) rtol = 1e-12
+        @test_throws ArgumentError absorb(a, findfirst(isline, a.transitions), 1e15)
         # the fits and their limits
-        @test peach(0.5, 2.0, 3.0, 0.4) ≈ 3.0 * 0.25 * (0.4 + 0.5 * 0.6) * 1e-18 rtol = 1e-14
-        @test henry(1.0, 2.0, 3.0, 0.7, 0.2) ≈ 3.0 * (0.2 + 0.7 - 0.4 + 1.0 + 0.2 - 0.7) * 1e-18 rtol = 1e-14
-        @test verner(1, 1, 3.3e15) ≈ 6.3e-18 rtol = 0.01          # hydrogen ground state
-        @test verner(2, 2, 1.4e16) ≈ 1.6e-18 rtol = 0.2           # He II ground state, 4 times the threshold
-        @test_throws ArgumentError verner(15, 1, 1e16)
-        @test werner(1, 3.3e15) ≈ 0.8 rtol = 0.2
-        @test werner(4, 1e15) == 1.0
-        @test koester(1, 3, 2, 3e15, 4.0) == hephot(1, 3, 2, 3e15)   # hydrogenic for l > 2
-        @test_throws ArgumentError koester(1, 0, 4, 3e15, 1.0)
-        @test heliumcross(8.0, 2, 12, 3e15) == 0.0                   # a switch that SBFHE1 does not know gives zero
-        gf = gfree(3e4)
-        @test gfree(gf, 0.5) ≈ gfree(gf, 0.5001) rtol = 1e-3
-        @test gfree(gf, 10.0) == gf[7]
+        @test absorb(Peach(), 0.5, 2.0, 3.0, 0.4) ≈ 3.0 * 0.25 * (0.4 + 0.5 * 0.6) * 1e-18 rtol = 1e-14
+        @test absorb(Henry(), 1.0, 2.0, 3.0, 0.7, 0.2) ≈ 3.0 * (0.2 + 0.7 - 0.4 + 1.0 + 0.2 - 0.7) * 1e-18 rtol = 1e-14
+        @test absorb(Verner(1, 1), 3.3e15) ≈ 6.3e-18 rtol = 0.01          # hydrogen ground state
+        @test absorb(Verner(2, 2), 1.4e16) ≈ 1.6e-18 rtol = 0.2           # He II ground state, 4 times the threshold
+        @test_throws ArgumentError absorb(Verner(15, 1), 1e16)
+        @test correct(Werner(1), 3.3e15) ≈ 0.8 rtol = 0.2
+        @test correct(Werner(4), 1e15) == 1.0
+        @test absorb(Koester(1, 3, 2, 4.0), 3e15) == absorb(Hephot(1, 3, 2), 3e15)   # hydrogenic for l > 2
+        @test_throws ArgumentError absorb(Koester(1, 0, 4, 1.0), 3e15)
+        @test absorb(Helium(8.0, 2, 12), 3e15) == 0.0                   # a switch that SBFHE1 does not know gives zero
+        gf = fit(3e4)
+        @test correct(gf, 0.5) ≈ correct(gf, 0.5001) rtol = 1e-3
+        @test correct(gf, 10.0) == gf[7]
     end
     @testset "against TLUSTY" begin
         lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "opacity.txt")))
@@ -664,14 +611,14 @@ end
             id = parse(Int, h[2])
             T, ne, rho, opros, oppla = parse.(Float64, h[3:7])
             ref = Dict(l[1] => parse.(Float64, split(l)[2:end]) for l in lines[k+1:k+3])
-            wop, wn = weights(a, ne, T)
-            sbf, _, g = sabolf(a, ne, T, wn)
-            pop = populations(a, chem, id, ne, T, rho / chem.wmm[id])
-            c = continuum(a, ν, T, ne, pop, wop, wn, g, sbf; irsct = 1, irsche = 1, iophem = 1)
+            wop, wn = weigh(a, ne, T)
+            sbf, _, g = balance(a, ne, T, wn)
+            pop = populate(a, chem, id, ne, T, rho / chem.wmm[id])
+            c = absorb(a, ν, T, ne, pop, wop, wn, g, sbf; irsct = 1, irsche = 1, iophem = 1)
             @test c.abso ≈ ref['A'] rtol = 1e-9
             @test c.emis ≈ ref['E'] rtol = 1e-9
             @test c.scat ≈ ref['C'] rtol = 1e-9
-            ross, planck = means(ν, w, c, T)
+            ross, planck = average(ν, w, c, T)
             @test ross ≈ opros rtol = 1e-9
             @test planck ≈ oppla rtol = 1e-9
         end
@@ -700,7 +647,7 @@ end
         for l in lines
             itr, v, mode = parse.(Int, split(l)[1:3])
             ν, σ = parse.(Float64, split(l)[4:5])
-            σj = photoionization(v == 1 ? a : replaced(itr, v), itr, ν, mode)
+            σj = absorb(v == 1 ? a : replaced(itr, v), itr, ν, mode)
             bad += !isapprox(σj, σ; rtol = 1e-12, atol = 0)
         end
         @test bad == 0
@@ -708,31 +655,31 @@ end
     end
     @testset "H⁻" begin
         c = 2.99792458e17
-        @test ylintp(2.5, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == 6.5 == ylintp(2.5, [3.0, 2.0, 1.0], [9.0, 4.0, 1.0])
-        @test ylintp(4.0, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == 14.0 && ylintp(0.0, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == -2.0   # extrapolation
-        @test sbfhmi(c / 900.0) ≈ 39.77e-18 rtol = 1e-6          # a point of the table
-        @test sbfhmi(c / 1700.0) == 0.0 == sbfhmi(1e14)         # beyond the threshold at 1643.91 nm
-        @test 1e-17 < sbfhmi(c / 850.0) < 5e-17                  # the maximum near 850 nm
-        @test sffhmi(1e17, c / 5000.0, 5040.0) > sffhmi(1e17, c / 1000.0, 8000.0) > 0
-        @test hminus(c / 500.0, 10000.0, 1e14, 1e17) > 0
-        wop, wn = weights(a, 1e12, 15000.0)
-        sbf, _, g = sabolf(a, 1e12, 15000.0, wn)
-        pop = populations(a, chem, 1, 1e12, 15000.0, 1e13)
+        @test interpolate(2.5, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == 6.5 == interpolate(2.5, [3.0, 2.0, 1.0], [9.0, 4.0, 1.0])
+        @test interpolate(4.0, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == 14.0 && interpolate(0.0, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]) == -2.0   # extrapolation
+        @test absorb(AnionBoundFree(), c / 900.0) ≈ 39.77e-18 rtol = 1e-6          # a point of the table
+        @test absorb(AnionBoundFree(), c / 1700.0) == 0.0 == absorb(AnionBoundFree(), 1e14)         # beyond the threshold at 1643.91 nm
+        @test 1e-17 < absorb(AnionBoundFree(), c / 850.0) < 5e-17                  # the maximum near 850 nm
+        @test absorb(AnionFreeFree(), 1e17, c / 5000.0, 5040.0) > absorb(AnionFreeFree(), 1e17, c / 1000.0, 8000.0) > 0
+        @test absorb(Anion(), c / 500.0, 10000.0, 1e14, 1e17) > 0
+        wop, wn = weigh(a, 1e12, 15000.0)
+        sbf, _, g = balance(a, 1e12, 15000.0, wn)
+        pop = populate(a, chem, 1, 1e12, 15000.0, 1e13)
         ν = [3e14, 1e15, 3e15]
-        base = continuum(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf)
-        withhm = continuum(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
+        base = absorb(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf)
+        withhm = absorb(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
         ah = pop[a.ions[findfirst(i -> i.atom == 1 && i.iz == 1, a.ions)].nfirst]
-        @test withhm.abso - base.abso ≈ [hminus(f, 15000.0, 1e12, ah) * (1 - exp(-constants().HK * f / 15000.0)) for f in ν] rtol = 1e-9
+        @test withhm.abso - base.abso ≈ [absorb(Anion(), f, 15000.0, 1e12, ah) * (1 - exp(-constants().HK * f / 15000.0)) for f in ν] rtol = 1e-9
         @test withhm.scat == base.scat
         # the H⁻ opacity is ignored above 20000 K
-        @test continuum(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1).abso == continuum(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
+        @test absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1).abso == absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
     end
 end
 
 @testset "Frequency grid" begin
-    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
-    a = atoms(spec; dir = REF)
-    f = frequencies(spec, a)
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+    a = assemble(spec; dir = REF)
+    f = sample(spec, a)
     ops = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "opacity.txt")))
     ν = parse.(Float64, split(ops[1])[2:end])
     w = parse.(Float64, split(ops[2])[2:end])
@@ -756,12 +703,12 @@ end
         @test f.ν[1] == 8e11 * 35000
         @test sum(f.w) ≈ f.ν[1] - f.ν[end] rtol = 1e-6          # the weights integrate a constant
         @test all(isline(t) ? f.ifr1[k] == 0 : f.ifr1[k] > 0 for (k, t) in enumerate(a.transitions))
-        @test frequencies(a, 35000.0; nfread = 50).ν == f.ν
-        @test_throws ArgumentError frequencies(a, 35000.0; nfread = 0)
+        @test sample(a, 35000.0; nfread = 50).ν == f.ν
+        @test_throws ArgumentError sample(a, 35000.0; nfread = 0)
         # the logarithmic variants follow the Fortran source, which uses the first interval for every weight; they
         # were not compared with a TLUSTY run, so only the layout is checked
         for kw in ((ntail = -1,), (ntail = -41, Δνtail = 0.25), (icompt = 1,))
-            h = frequencies(a, 35000.0; nfread = 50, kw...)
+            h = sample(a, 35000.0; nfread = 50, kw...)
             @test issorted(h.ν; rev = true)
             @test h.ν[1] == 8e11 * 35000 && length(h) > 40
         end
@@ -770,24 +717,48 @@ end
 
 @testset "LTE-grey model" begin
     @testset "functions" begin
-        @test expint(0.5) ≈ 0.5597736 rtol = 1e-6
-        @test expint(2.0) ≈ 0.04890051 rtol = 1e-6
-        @test hopf(1000.0) == 0.71044609
-        q = hopf.([0.01, 0.1, 1.0, 10.0])
+        @test integrate(0.5) ≈ 0.5597736 rtol = 1e-6
+        @test integrate(2.0) ≈ 0.04890051 rtol = 1e-6
+        @test approximate(1000.0) == 0.71044609
+        q = approximate.([0.01, 0.1, 1.0, 10.0])
         @test issorted(q) && 0.57 < q[1] && q[end] < 0.7105
         x = collect(0.0:0.5:4.0)
         @test interpolate(x, x .^ 2, [0.25, 1.3, 3.9], 3) ≈ [0.0625, 1.69, 15.21]
         @test interpolate(x, 10.0 .^ x, [1.25, 2.2], 3; logy = true) ≈ [10.0^1.25, 10.0^2.2] rtol = 1e-5
     end
-    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
-    a = atoms(spec; dir = REF)
-    chem = chemistry(spec)
-    f = frequencies(spec, a)
-    m = ltegrey(spec, a, chem, f)
+    spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+    a = assemble(spec; dir = REF)
+    chem = compose(spec)
+    f = sample(spec, a)
+    m = solve(spec, a, chem, f)
+    # the LTE-grey model that a deck and its keywords describe
+    function grey(spec, kw; dir = REF, extra...)
+        k = (; kw..., extra...)
+        a = assemble(spec; dir, k...)
+        solve(spec, a, compose(spec; dir, k...), sample(spec, a; k...); k...)
+    end
+    @testset "keywords" begin
+        # the defaults in the signatures are those of the keyword table: passing them changes nothing
+        declared(f, types...) = [k for m in methods(f, types) for k in Base.kwarg_decl(m) if haskey(StellarAtmospheres.KEYWORD_DEFAULTS, k)]
+        defaults(names) = (; (k => StellarAtmospheres.KEYWORD_DEFAULTS[k] for k in names)...)
+        names = unique(vcat(declared(assemble, typeof(spec)), declared(compose, typeof(spec)), declared(sample, typeof(spec), typeof(a)),
+                            declared(solve, typeof(spec), typeof(a), typeof(chem), typeof(f))))
+        @test length(names) > 40
+        d = defaults(names)
+        m2 = grey(spec, d)
+        @test (m2.dm, m2.temp, m2.elec, m2.dens, m2.popul) == (m.dm, m.temp, m.elec, m.dens, m.popul)
+        @test sample(spec, a; d...).ν == f.ν
+        # keywords that a function does not use are ignored, so a whole keyword file can be passed on
+        @test solve(spec, a, chem, f; parse(Keywords, "IFRYB=1 ITEK=40 IACC=40")...).temp == m.temp
+        # a keyword changes the model
+        @test solve(spec, a, chem, f; τₙ = 100.0).dm[end] < m.dm[end]
+        @test solve(spec, a, chem, f; albedo = 0.5).temp != m.temp
+        @test length(solve(spec, a, chem, f; nd = 40).temp) == 40
+    end
     @testset "against TLUSTY" begin
         ref = [parse.(Float64, split(l)[2:end]) for l in readlines(joinpath(REF, "hhe", "ltegrey.txt")) if !startswith(l, "#")]
         col(k) = [r[k] for r in ref]
-        @test ndepth(m) == length(ref) == 70
+        @test count(m) == length(ref) == 70
         @test m.dm ≈ col(1) rtol = 1e-9
         @test m.temp ≈ col(2) rtol = 1e-12
         @test m.elec ≈ col(3) rtol = 1e-9
@@ -799,33 +770,32 @@ end
     end
     @testset "CODATA constants" begin
         # the model with CODATA constants differs from the one with TLUSTY's constants by the differences of the constants
-        m2 = constants(() -> ltegrey(spec, a, chem, f), Constants())
+        m2 = constants(() -> solve(spec, a, chem, f), Constants())
         @test m2.dm ≈ m.dm rtol = 2e-3
         @test m2.temp ≈ m.temp rtol = 2e-3
         @test m2.elec ≈ m.elec rtol = 2e-2
-        @test constants() == tlusty()                        # the global set was not changed
+        @test constants() == Constants(:tlusty)                        # the global set was not changed
     end
     @testset "convection" begin
         # thermodynamics and mixing length, against values from the equations
-        @test cubic(0.0 + 1e-3, 2.0, 0.5) * (2.0 + cubic(1e-3, 2.0, 0.5) + 1e-3 * cubic(1e-3, 2.0, 0.5)^2) ≈ 0.5 rtol = 1e-9
-        @test cubic(5.0, 0.3, 0.02) * (0.3 + cubic(5.0, 0.3, 0.02) + 5.0 * cubic(5.0, 0.3, 0.02)^2) ≈ 0.02 rtol = 1e-9
-        cc = chemistry(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec); dir = REF)
-        g = gradients(cc, 52, 12000.0, 5e3, 1e-3)
+        @test solve(0.0 + 1e-3, 2.0, 0.5) * (2.0 + solve(1e-3, 2.0, 0.5) + 1e-3 * solve(1e-3, 2.0, 0.5)^2) ≈ 0.5 rtol = 1e-9
+        @test solve(5.0, 0.3, 0.02) * (0.3 + solve(5.0, 0.3, 0.02) + 5.0 * solve(5.0, 0.3, 0.02)^2) ≈ 0.02 rtol = 1e-9
+        cc = compose(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec).spec; dir = REF)
+        g = differentiate(cc, 52, 12000.0, 5e3, 1e-3)
         @test 0.0 < g.grdadb < 0.4 && g.heatcp > 0 && g.dlrdlt < 0 && g.rho > 0
-        @test gradients(cc, 52, 12000.0, 5e3, 1e-3; ifentr = 0).grdadb ≈ g.grdadb rtol = 5e-2      # the energy and entropy routes agree
-        mixl(delta; hmix = 1.0) = mixinglength(cc, 52, 12000.0, 5e3, 5e3, 1e-3, 100.0, delta; hmix, grav = 1e4, flux = 1e10, aconml = 1 / 8, bconml = 1 / 2, cconml = 16.0)
+        @test differentiate(cc, 52, 12000.0, 5e3, 1e-3; ifentr = 0).grdadb ≈ g.grdadb rtol = 5e-2      # the energy and entropy routes agree
+        mixl(delta; hmix = 1.0) = mix(cc, 52, 12000.0, 5e3, 5e3, 1e-3, 100.0, delta; hmix, grav = 1e4, flux = 1e10, aconml = 1 / 8, bconml = 1 / 2, cconml = 16.0)
         @test mixl(0.1).flxcnv == 0 == mixl(0.1; hmix = -1.0).flxcnv                                   # stable layers carry no convective flux
         @test mixl(0.9).flxcnv > 0 && mixl(0.9).vconv > 0
         @test mixl(0.9; hmix = 2.0).flxcnv > mixl(0.9; hmix = 1.0).flxcnv                              # a longer mixing length carries more
-        @test_throws ArgumentError entene(chemistry(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec)), 12000.0, 1e15, 1e14, 1e14, 1e14, fill(0.5, 30, 2))
+        @test_throws ArgumentError energize(compose(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec).spec), 12000.0, 1e15, 1e14, 1e14, 1e14, fill(0.5, 30, 2))
 
         # a model with a weakly convective layer
-        cs = read(joinpath(REF, "hhe", "hhe115conv.5"), Spec)
-        ca = atoms(cs; dir = REF)
-        cm = ltegrey(cs, ca, chemistry(cs; dir = REF), frequencies(cs, ca))
+        cs, ckw = read(joinpath(REF, "hhe", "hhe115conv.5"), Spec)
+        cm = grey(cs, ckw)
         ref = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "hhe", "ltegreyconv.txt")) if !startswith(l, "#")]
         col(k) = [r[k] for r in ref]
-        @test ndepth(cm) == length(ref) == 70
+        @test count(cm) == length(ref) == 70
         # TLUSTY itself changes at this level when it is compiled differently: the cubic of the gradient is ill conditioned
         @test cm.dm ≈ col(2) rtol = 2e-4
         @test cm.temp ≈ col(3) rtol = 1e-4
@@ -836,33 +806,29 @@ end
         @test maximum(shift) > 5e-5 && all(>(-1e-9), shift) && all(abs.(shift[1:44]) .< 1e-9)
         @test all(>(0), cm.popul) && issorted(cm.temp)
     end
-    with_options(s, o) = Spec{Float64,typeof(s.object)}(s.object, s.lte, s.ltgrey, s.keywordfile, o, s.nfread,
-                          s.iabset, s.pfmode, s.abundances, s.ions, s.changes, s.blanketing, s.grid)
     @testset "H⁻ opacity below 20000 K" begin
         # TLUSTY 208 with the default IOPHMI = 1: the surface layers are at 9300 K
-        hs = read(joinpath(REF, "hhe", "hhe115hm.5"), Spec)
-        ha = atoms(hs; dir = REF)
-        hm = ltegrey(hs, ha, chemistry(hs; dir = REF), frequencies(hs, ha))
+        hs, hkw = read(joinpath(REF, "hhe", "hhe115hm.5"), Spec)
+        hm = grey(hs, hkw)
         ref = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "hhe", "ltegreyhm.txt")) if !startswith(l, "#")]
         col(k) = [r[k] for r in ref]
-        @test ndepth(hm) == length(ref) == 70
+        @test count(hm) == length(ref) == 70
         @test hm.dm ≈ col(2) rtol = 1e-9
         @test hm.temp ≈ col(3) rtol = 1e-12
         @test hm.elec ≈ col(4) rtol = 1e-9
         @test hm.dens ≈ col(5) rtol = 1e-9
-        nohm = ltegrey(with_options(hs, with(hs.options; iophmi = 0)), ha, chemistry(hs; dir = REF), frequencies(hs, ha))
+        nohm = grey(hs, hkw; hminus = 0)
         @test maximum(abs.(nohm.dm ./ hm.dm .- 1)) > 1e-3                 # the H⁻ opacity matters, a little at 9300 K to 20000 K
     end
     @testset "cool atmosphere" begin
         # TEFF = 7000 K: the surface is at 5700 K, with H⁻, H₂⁺ and the hydrogen molecule; both models against TLUSTY 208
-        @test h2plus(1e15, 5700.0, 1e17, 1e12) > 0 && h2plus(1e15, 10000.0, 1e17, 1e12) == 0 && h2plus(4e15, 5700.0, 1e17, 1e12) == 0
+        @test absorb(MolecularIon(), 1e15, 5700.0, 1e17, 1e12) > 0 && absorb(MolecularIon(), 1e15, 10000.0, 1e17, 1e12) == 0 && absorb(MolecularIon(), 4e15, 5700.0, 1e17, 1e12) == 0
         for (deck, reference) in (("hhe7lt", "ltegrey7"), ("hhe7conv", "ltegrey7conv"))
-            cs = read(joinpath(REF, "hhe", deck * ".5"), Spec)
-            ca = atoms(cs; dir = REF)
-            cm = ltegrey(cs, ca, chemistry(cs; dir = REF), frequencies(cs, ca))
+            cs, ckw = read(joinpath(REF, "hhe", deck * ".5"), Spec)
+            cm = grey(cs, ckw)
             ref = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "hhe", reference * ".txt")) if !startswith(l, "#")]
             col(k) = [r[k] for r in ref]
-            @test ndepth(cm) == length(ref) == 70
+            @test count(cm) == length(ref) == 70
             @test cm.dm ≈ col(2) rtol = 1e-9
             @test cm.temp ≈ col(3) rtol = 1e-9
             @test cm.elec ≈ col(4) rtol = 1e-9
@@ -871,9 +837,10 @@ end
         end
     end
     @testset "unsupported cases" begin
-        with_options(o) = with_options(spec, o)
-        @test_throws ArgumentError ltegrey(with_options(with(spec.options; hmix0 = 1.0, ipturb = 1, vtb = 5.0)), a, chem, f)
-        @test_throws ArgumentError ltegrey(with_options(with(spec.options; idgrey = 3)), a, chem, f)
-        @test_throws ArgumentError ltegrey(with_options(with(spec.options; idgrey = 1)), a, chem, f)   # needs the depth record
+        @test_throws ArgumentError solve(spec, a, chem, f; hmix = 1.0, turbpressure = 1, ξ = 5.0)
+        @test_throws ArgumentError solve(spec, a, chem, f; depthmode = 3)
+        @test_throws ArgumentError solve(spec, a, chem, f; depthmode = 1)       # needs the depth record
+        @test_throws ArgumentError solve(spec, a, chem, f; table = 1)
+        @test_throws ArgumentError solve(spec, a, chem, f; Trad = 2e4)
     end
 end

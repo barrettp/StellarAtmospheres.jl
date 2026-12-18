@@ -25,7 +25,7 @@ struct Disk{T<:Real} <: Object
 end
 
 "Surface gravity in cgs units, using the value of ln(10) that TLUSTY uses."
-gravity(s::Star) = exp(constants().LN10 * s.logg)
+weigh(s::Star) = exp(constants().LN10 * s.logg)
 
 """
     AbundanceSpec(mode, abundance, modpf)
@@ -146,16 +146,15 @@ end
     Spec{T,O}
 
 Complete specification of a TLUSTY run: the object (`Star` or `Disk`), the LTE and grey-start flags, the
-keyword options, the chemical elements and the explicit ions. This is what the `.5` input file of the Fortran
-code contains, plus its keyword file. The optional parts of the deck are `changes` (population mapping from
-an old model), `blanketing` and `grid`.
+chemical elements and the explicit ions. This is what the `.5` input file of the Fortran code contains, without the
+keywords, which are arguments of the functions that use them (see `parse(Keywords, text)`). The optional parts of the deck
+are `changes` (population mapping from an old model), `blanketing` and `grid`.
 """
 struct Spec{T<:Real,O<:Object}
     object::O
     lte::Bool
     ltgrey::Bool
     keywordfile::String          # name of the keyword file as given in the deck ("" if none)
-    options::Options
     nfread::Int
     iabset::Int
     pfmode::Int                  # 2 if the number of atoms was given as a negative number, else 0
@@ -166,9 +165,9 @@ struct Spec{T<:Real,O<:Object}
     grid::Union{Nothing,DepthGrid{T}}
 end
 
-function Spec(object::O, lte, ltgrey, keywordfile, options, nfread, iabset, pfmode,
+function Spec(object::O, lte, ltgrey, keywordfile, nfread, iabset, pfmode,
               abundances::Vector{AbundanceSpec{T}}, ions) where {T<:Real,O<:Object}
-    Spec{T,O}(object, lte, ltgrey, keywordfile, options, nfread, iabset, pfmode, abundances, ions,
+    Spec{T,O}(object, lte, ltgrey, keywordfile, nfread, iabset, pfmode, abundances, ions,
               LevelChange{T}[], nothing, nothing)
 end
 
@@ -194,12 +193,12 @@ struct IonLevels
 end
 
 """
-    levels(spec) -> Vector{IonLevels}
+    tabulate(spec) -> Vector{IonLevels}
 
 Number the energy levels of the explicit ions, following `INITIA`: the levels of the ions of one element are
 consecutive, and the highest level of an ion is the first level of the next ion.
 """
-function levels(s::Spec)
+function tabulate(s::Spec)
     out = IonLevels[]
     ilev = 0
     atomlast = 0
@@ -235,8 +234,15 @@ function levels(s::Spec)
 end
 
 """
-    nlevel(spec) -> Int
+    Levels
+
+The tag of the energy levels of a model, which `count` takes: `count(spec, Levels())` and `count(model, Levels())`.
+"""
+struct Levels end
+
+"""
+    count(spec, Levels()) -> Int
 
 Number of explicit energy levels, including the continuum level that ends each ion sequence.
 """
-nlevel(s::Spec) = (l = levels(s); isempty(l) ? 0 : l[end].nnext)
+Base.count(s::Spec, ::Levels) = (l = tabulate(s); isempty(l) ? 0 : l[end].nnext)

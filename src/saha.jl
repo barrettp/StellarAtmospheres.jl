@@ -1,7 +1,7 @@
 # LTE ionization balance and electron density, after `STATE` (MODE = 1) and `ELDENS` of TLUSTY.
 
 """
-    saha(chemistry, id, T, ne) -> (q, qref, pfhyd)
+    balance(chemistry, id, T, ne) -> (q, qref, pfhyd)
 
 Solve the Saha equations of all elements that are considered, at depth `id`, for temperature `T` and electron
 density `ne`. Returns the total charge `q` per reference atom of all elements except the reference atom,
@@ -11,29 +11,29 @@ This is `STATE` with `MODE = 1`.
 Pressure ionization lowers the highest level that is counted in the partition functions; the cutoff
 quantum number is `2.154e4 (T / ne)^(1/4)`.
 """
-function saha(c::Chemistry, id::Integer, T::Real, ne::Real)
-    q, qref, pfhyd, _ = ionization(c, id, T, ne)
+function balance(c::Chemistry, id::Integer, T::Real, ne::Real)
+    q, qref, pfhyd, _ = ionize(c, id, T, ne)
     (q, qref, pfhyd)
 end
 
 # constants of the equation of state, in the single precision of TLUSTY's literals
-const HYDROGEN_SAHA = (single(15.38287), single(13.595))          # log10 of the Saha factor of hydrogen and its ionization energy in eV
-const HMINUS_EOS_K = single(8762.9)                              # electron affinity of hydrogen in K
-const H2PLUS_SAHA = (single(-11.206998), single(2.7942767), single(0.079196803), single(0.024790744))   # fit of the H₂⁺ equilibrium
-const H2_SAHA = single(1.47e-20)                                 # statistical-weight factor of the H₂ equilibrium
+const HYDROGEN_SAHA = (degrade(15.38287), degrade(13.595))          # log10 of the Saha factor of hydrogen and its ionization energy in eV
+const HMINUS_EOS_K = degrade(8762.9)                              # electron affinity of hydrogen in K
+const H2PLUS_SAHA = (degrade(-11.206998), degrade(2.7942767), degrade(0.079196803), degrade(0.024790744))   # fit of the H₂⁺ equilibrium
+const H2_SAHA = degrade(1.47e-20)                                 # statistical-weight factor of the H₂ equilibrium
 const ELECTRON_FLOOR = 1e-6                                      # ne / N after an iteration that gives a negative electron density
 const ELECTRON_TOLERANCE = 1e-3                                  # relative change of ne that ends the iteration of the equation of state
 const ELECTRON_ITERATIONS = 10
-const H2_DISSOCIATION_K = single(51951.8)                        # dissociation energy of H₂ in K
+const H2_DISSOCIATION_K = degrade(51951.8)                        # dissociation energy of H₂ in K
 
 """
-    ionization(chemistry, id, T, ne) -> (q, qref, pfhyd, rr)
+    ionize(chemistry, id, T, ne) -> (q, qref, pfhyd, rr)
 
-[`saha`](@ref) that also returns `rr[i, j]`, the number of atoms of element `i` in the neutral (`j = 1`) and
+[`balance`](@ref) that also returns `rr[i, j]`, the number of atoms of element `i` in the neutral (`j = 1`) and
 once ionized (`j = 2`) stage per atom of the reference element (`RR` of `STATE`). Stages that `STATE` does
 not set at this temperature, because they are more than four stages below the dominant one, are `NaN`.
 """
-function ionization(c::Chemistry, id::Integer, T::Real, ne::Real)
+function ionize(c::Chemistry, id::Integer, T::Real, ne::Real)
     K = constants()
     th0, xmx0, fi0, trha = K.THETA, HM_XMAX, 3.6113e1, 1.5
     thl0 = K.LN10
@@ -94,7 +94,7 @@ function ionization(c::Chemistry, id::Integer, T::Real, ne::Real)
 end
 
 """
-    electrons(chemistry, id, T, N, anerel = 0) -> (ne, anerel, hydrogen, neutral, protons)
+    neutralize(chemistry, id, T, N, anerel = 0) -> (ne, anerel, hydrogen, neutral, protons)
 
 Electron density `ne` at depth `id` for temperature `T` and total particle density `N`, from the Saha
 equations, charge conservation and particle conservation, by Newton-Raphson iteration (`ELDENS`). `anerel` is
@@ -106,13 +106,13 @@ Below 9000 K the negative hydrogen ion, the hydrogen molecule and its ion take p
 (this needs the Irwin partition functions of H and H₂). The molecular equilibrium of the other molecules
 (`ifmol > 0`) is not implemented yet.
 """
-function electrons(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
-    equilibrium(c, id, T, N, anerel)[1:5]
+function neutralize(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+    equilibrate(c, id, T, N, anerel)[1:5]
 end
 
-# `electrons` with the stage fractions `rr` of the last Saha iteration as sixth value, and the number density,
+# `neutralize` with the stage fractions `rr` of the last Saha iteration as sixth value, and the number density,
 # partition function and logarithmic derivative of H₂ as seventh
-function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+function equilibrate(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
     c.molecules > 0 && T < c.tmolim && throw(ArgumentError("molecular equilibrium is not implemented yet"))
     if anerel <= 0
         anerel = T < 4000 ? 1e-6 : T < 5000 ? 1e-5 : T < 5500 ? 1e-4 : T < 6000 ? 1e-3 : T < 7000 ? 1e-2 :
@@ -127,12 +127,12 @@ function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real =
     qmi = qp = q2 = uh2 = duh2 = 0.0
     if cool
         table = c.irwintable
-        table === nothing && throw(ArgumentError("the electron density below 9000 K needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `chemistry`"))
+        table === nothing && throw(ArgumentError("the electron density below 9000 K needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `compose`"))
         qmi = K.SAHA / 2 / T / sqrt(T) * exp(HMINUS_EOS_K / T)
         qp = K.BOLTZMANN * T * exp((H2PLUS_SAHA[1] + thet * (H2PLUS_SAHA[2] + thet * (H2PLUS_SAHA[3] -
              H2PLUS_SAHA[4] * thet))) * ln10)
-        uh = max(irwinpf(table, 1, 1, T)[1], 2.0)
-        uh2, duh2 = irwinmol(table, 2, T)
+        uh = max(partition(table, 1, 1, T)[1], 2.0)
+        uh2, duh2 = partition(table, 2, T)
         q2 = H2_SAHA / (T * sqrt(T)) * uh2 / uh / uh * exp(H2_DISSOCIATION_K / T)
     end
     ne = N * anerel
@@ -142,7 +142,7 @@ function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real =
     delne = 0.0
     while true
         it += 1
-        q, _, pfhyd, rr = ionization(c, id, T, ne)
+        q, _, pfhyd, rr = ionize(c, id, T, ne)
         qh = qh0 / pfhyd
         g2 = qh / ne
         g3 = qmi * ne

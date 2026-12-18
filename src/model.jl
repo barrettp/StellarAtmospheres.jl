@@ -33,9 +33,9 @@ function Model(dm::AbstractVector{T}, temp, elec, dens; totn = T[], zd = T[], po
 end
 
 "Number of depth points."
-ndepth(m::Model) = length(m.dm)
+Base.count(m::Model) = length(m.dm)
 "Number of levels with populations in the model (0 for a model without populations)."
-nlevel(m::Model) = size(m.popul, 1)
+Base.count(m::Model, ::Levels) = size(m.popul, 1)
 hasmolecules(m::Model) = !isempty(m.totn)
 isdisk(m::Model) = !isempty(m.zd)
 
@@ -44,8 +44,8 @@ Base.isapprox(a::Model, b::Model; kw...) =
     all(isapprox(getfield(a, f), getfield(b, f); kw...) for f in fieldnames(Model))
 
 function Base.show(io::IO, m::Model)
-    print(io, "Model(", ndepth(m), " depths")
-    nlevel(m) > 0 && print(io, ", ", nlevel(m), " levels")
+    print(io, "Model(", count(m), " depths")
+    count(m, Levels()) > 0 && print(io, ", ", count(m, Levels()), " levels")
     hasmolecules(m) && print(io, ", molecules")
     isdisk(m) && print(io, ", disk")
     print(io, ")")
@@ -58,7 +58,7 @@ end
 Format `x` like the Fortran edit descriptor `1PE<width>.<digits>`: `E` notation with one digit before
 the point, and the `E` dropped when the exponent has three digits.
 """
-function fortranE(x::Real, width::Integer, digits::Integer)
+function format(x::Real, width::Integer, digits::Integer)
     s = Printf.format(Printf.Format("%.$(digits)E"), x)
     e = findlast('E', s)
     if e !== nothing && length(s) - e >= 4          # exponent with three digits
@@ -75,28 +75,28 @@ Write `model` in the TLUSTY `fort.7` format: the header `ND NUMPAR`, the depth s
 `1P5E15.6`). `NUMPAR` is negative if the total particle density is present.
 """
 function Base.write(io::IO, m::Model)
-    nd = ndepth(m)
+    nd = count(m)
     numlt = 3 + isdisk(m) + hasmolecules(m)
-    numpar = nlevel(m) + numlt
+    numpar = count(m, Levels()) + numlt
     hasmolecules(m) && (numpar = -numpar)
     buf = IOBuffer()
     print(buf, lpad(nd, 5), lpad(numpar, 5), '\n')
-    columns(buf, m.dm, 13, 6)
+    align(buf, m.dm, 13, 6)
     for id in 1:nd
         row = Float64[m.temp[id], m.elec[id], m.dens[id]]
         hasmolecules(m) && push!(row, m.totn[id])
         isdisk(m) && push!(row, m.zd[id])
         append!(row, @view m.popul[:, id])
-        columns(buf, row, 15, 5)
+        align(buf, row, 15, 5)
     end
     s = String(take!(buf))
     print(io, s)
     sizeof(s)
 end
 
-function columns(io::IO, v::AbstractVector, width::Integer, perline::Integer)
+function align(io::IO, v::AbstractVector, width::Integer, perline::Integer)
     for (k, x) in enumerate(v)
-        print(io, fortranE(x, width, 6))
+        print(io, format(x, width, 6))
         (k % perline == 0 || k == length(v)) && print(io, '\n')
     end
 end
@@ -123,25 +123,22 @@ function Base.read(io::IO, ::Type{Model}; disk::Bool = false)
     numlt = 3 + disk + mol
     nump >= numlt || throw(ArgumentError("model file has $nump parameters per depth, expected at least $numlt"))
     nlev = nump - numlt
-    dm = [fortranparse(next!()) for _ in 1:nd]
+    dm = [scan(Float64, next!()) for _ in 1:nd]
     temp, elec, dens = (zeros(nd) for _ in 1:3)
     totn = mol ? zeros(nd) : Float64[]
     zd = disk ? zeros(nd) : Float64[]
     popul = zeros(nlev, nd)
     for id in 1:nd
-        temp[id] = fortranparse(next!())
-        elec[id] = fortranparse(next!())
-        dens[id] = fortranparse(next!())
-        mol && (totn[id] = fortranparse(next!()))
-        disk && (zd[id] = fortranparse(next!()))
+        temp[id] = scan(Float64, next!())
+        elec[id] = scan(Float64, next!())
+        dens[id] = scan(Float64, next!())
+        mol && (totn[id] = scan(Float64, next!()))
+        disk && (zd[id] = scan(Float64, next!()))
         for il in 1:nlev
-            popul[il, id] = fortranparse(next!())
+            popul[il, id] = scan(Float64, next!())
         end
     end
     Model{Float64}(dm, temp, elec, dens, totn, zd, popul)
 end
 
 Base.read(path::AbstractString, ::Type{Model}; kw...) = open(io -> read(io, Model; kw...), path)
-
-"Parse a Fortran-written real, including `D` exponents and the form without `E` for three-digit exponents (`1.5-100`)."
-fortranparse(s::AbstractString) = parsereal(Float64, s)

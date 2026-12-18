@@ -4,7 +4,7 @@
 # `AtomicData` (atomic.jl) holds what a data file says; this file applies the rest of the specification
 # (level numbering, frequency limits, line-profile options, default oscillator strengths, collision codes).
 
-include("hydrogenic_generated.jl")
+include("hydrogenic.jl")
 
 const LINE_TSTD = 0.75          # standard temperature of a line profile, in units of Teff
 const LINE_XMAX = 4.55         # default extent of a line profile in Doppler widths
@@ -21,7 +21,7 @@ const GROUND_WEIGHT = (
     nickel = (2, 1, 2, 1, 6, 9, 4, 9, 6, 1, 2, 1, 6, 9, 4, 9, 6, 1, 10, 21, 28, 25, 6, 25, 28, 21, 10, 21),
 )
 
-function finalweight(atom::Integer, charge::Integer, ilast::Integer)
+function conclude(atom::Integer, charge::Integer, ilast::Integer)
     ilast == 1 && atom > charge || return float(ilast)
     table = atom < 25 ? GROUND_WEIGHT.default : atom == 25 ? GROUND_WEIGHT.manganese :
             atom == 26 ? GROUND_WEIGHT.iron : atom == 28 ? GROUND_WEIGHT.nickel : nothing
@@ -104,7 +104,7 @@ end
 Base.show(io::IO, a::Atoms) = print(io, "Atoms(", length(a.ions), " ions, ", length(a.levels), " levels, ",
     count(isline, a.transitions), " lines and ", count(!isline, a.transitions), " continua)")
 
-function collisioncode(icol::Integer, tables, continuum::Bool)
+function classify(icol::Integer, tables, continuum::Bool)
     isempty(tables) && return icol
     code = sum(2^(t.kind - 1) for t in tables)
     if isodd(code) && (!continuum || icol < 10)
@@ -117,7 +117,7 @@ function collisioncode(icol::Integer, tables, continuum::Bool)
 end
 
 # Oscillator strength of a transition to a merged level: the rest of the series up to NLMX.
-function mergedoscillator(nlow::Integer, njm1::Integer)
+function fuse(nlow::Integer, njm1::Integer)
     f = 0.0
     j20 = min(20, NLMX)
     for j in njm1:j20
@@ -132,8 +132,8 @@ function mergedoscillator(nlow::Integer, njm1::Integer)
     f
 end
 
-# The profile of an active classical line after the options have been applied (second half of RDATA).
-function sampling(p::LineProfile{T}, iprof::Integer, local_lower::Integer, ioptab::Integer, hydrogen::Bool) where {T}
+# The profile of an active classical line after the keywords have been applied (second half of RDATA).
+function resample(p::LineProfile{T}, iprof::Integer, local_lower::Integer, ioptab::Integer, hydrogen::Bool) where {T}
     lcomp, intmod, nf, xmax = p.lcomp, p.intmod, p.nf, p.xmax
     damping = p.damping
     if damping !== nothing
@@ -173,7 +173,7 @@ function finish(p::LineProfile{T}, teff) where {T}
 end
 
 """
-    atoms(spec; dir = pwd(), data = path -> read(path, AtomicData; ...)) -> Atoms
+    assemble(spec; dir = pwd(), data = path -> read(path, AtomicData; ...)) -> Atoms
 
 Build the explicit atomic model of `spec`: read the data file of every explicit ion (paths in the ion table are
 relative to `dir`), number the levels and transitions, and apply the option-dependent rules of `RDATA`: the
@@ -184,11 +184,15 @@ the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the h
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, which has no
 single `Teff`, it stays 0.
 """
-function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
-    r = resolve(spec)
-    o = r.options
+function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Integer = 0, sampling::Integer = 0,
+               hydrogenprofile::Integer = 0, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0, νlmin::Real = 1e13,
+               νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Integer = 1, irwintable::Integer = 1, kw...)
+    sampling = spec.ltgrey ? 0 : sampling                     # NSTPAR: no opacity sampling for the LTE-grey model
+    frlmin = scale(νlmin, FREQUENCY_UNIT_LINE)
+    frlmax = scale(νlmax, FREQUENCY_UNIT_CONTINUUM)
+    frlmax == 0 && (frlmax = max(FREQUENCY_UNIT_TEFF * νlinemax * (spec.object isa Star ? spec.object.teff : 0.0), FREQUENCY_LYMAN))
     teff = spec.object isa Star ? spec.object.teff : 0.0
-    ions = levels(spec)
+    ions = tabulate(spec)
     explicit = [i for i in spec.ions if i.ilast == 0]
     nlev = isempty(ions) ? 0 : ions[end].nnext
     levs = Vector{Union{Nothing,Level{Float64}}}(nothing, nlev)
@@ -203,13 +207,13 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
             k += 1
         elseif ion.ilast > 0 && k > 0
             n = ions[k].nnext
-            levs[n] = Level(ion.label, k, ion.atom, 0.0, finalweight(ion.atom, ion.charge, ion.ilast), 1, false, 0, 0, 0, 0.0)
+            levs[n] = Level(ion.label, k, ion.atom, 0.0, conclude(ion.atom, ion.charge, ion.ilast), 1, false, 0, 0, 0, 0.0)
             nka[ion.atom] = n
         end
     end
 
     ielh = findfirst(i -> i.atom == 1 && i.charge == 0, explicit)
-    ihydpr = o.ihydpr
+    ihydpr = hydrogenprofile
     ihydp0 = 0
     transitions = Transition{Float64}[]
     seen = Set{Tuple{Int,Int}}()                      # ITRA(II, JJ) != 0
@@ -219,7 +223,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
 
     for (k, (ion, il)) in enumerate(zip(explicit, ions))
         path = joinpath(dir, ion.file)
-        ad = data === nothing ? read(path, AtomicData; nlevels = ion.nlevels, ispodf = o.ispodf) :
+        ad = data === nothing ? read(path, AtomicData; nlevels = ion.nlevels, ispodf = sampling) :
              data(path, ion.nlevels)
         length(ad.levels) == ion.nlevels ||
             throw(ArgumentError("$(ion.file) has fewer than the $(ion.nlevels) levels requested"))
@@ -230,15 +234,15 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
         for (j, l) in enumerate(ad.levels)
             l.ifwop < 0 && j != ion.nlevels &&
                 throw(ArgumentError("level $j of $(ion.file) is merged but is not the last level"))
-            n, lte = levelquantum(l, j)
-            ifwop = o.ispodf == 0 && l.ifwop >= 2 ? 0 : l.ifwop
-            e = levelenergy(LevelData(l.energy, l.g, l.nquant, l.label, ifwop, l.frodf, l.imodl), j, il.iz)
+            n, lte = quantize(l, j)
+            ifwop = sampling == 0 && l.ifwop >= 2 ? 0 : l.ifwop
+            e = measure(LevelData(l.energy, l.g, l.nquant, l.label, ifwop, l.frodf, l.imodl), j, il.iz)
             imodl, guide = l.imodl, 0
             if imodl > 100
                 guide = imodl - 100 + il.nfirst - 1
                 imodl = 6
             end
-            levs[ii0+j] = Level(l.label, k, ion.atom, e, levelweight(l, j), n, lte || ion.lte, imodl, guide, ifwop, l.frodf)
+            levs[ii0+j] = Level(l.label, k, ion.atom, e, weigh(l, j), n, lte || ion.lte, imodl, guide, ifwop, l.frodf)
             energy[ii0+j] = e
         end
         nki = il.nnext
@@ -260,8 +264,8 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
             if c.threshold !== nothing
                 threshold = c.threshold
                 if k == ielh
-                    ii == 1 && o.cutlym != 0 && (threshold = tofrequency(o.cutlym))
-                    ii == 2 && o.cutbal != 0 && (threshold = tofrequency(o.cutbal))
+                    ii == 1 && νcutlyman != 0 && (threshold = normalize(νcutlyman))
+                    ii == 2 && νcutbalmer != 0 && (threshold = normalize(νcutbalmer))
                 end
             end
             ifancy15 = c.ifancy == 15
@@ -288,7 +292,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                     zz > 2.9 && (sig0 *= 1.5)
                     osc = sig0
                 end
-                icol == 99 || (icol = collisioncode(icol, c.collisions, true))
+                icol == 99 || (icol = classify(icol, c.collisions, true))
             else
                 push!(inner, length(transitions) + 1)
             end
@@ -312,11 +316,11 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                     osc = HYDROGENIC_OSCILLATOR[nquant(ii), nquant(jj)] * levs[ii].g / (2.0 * nquant(ii)^2)
                 end
                 if levs[jj].ifwop < 0
-                    osc = mergedoscillator(nquant(ii), nquant(jj - 1))
+                    osc = fuse(nquant(ii), nquant(jj - 1))
                 end
             end
             ifr0, ifr1 = ld.ifrq0, ld.ifrq1
-            off = ii < illim || fr0 <= o.frlmin || fr0 >= o.frlmax
+            off = ii < illim || fr0 <= frlmin || fr0 >= frlmax
             iprof = 0
             profile = nothing
             if mode == 0
@@ -329,15 +333,15 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                 p = ld.profile::LineProfile{Float64}
                 iprof = ld.ifancy
                 if k == ielh
-                    if o.ihydpr == 1
+                    if hydrogenprofile == 1
                         nquant(ii) <= 4 && nquant(jj) < 20 && (iprof = 3)
-                    elseif o.ihydpr == 2
+                    elseif hydrogenprofile == 2
                         nquant(ii) <= 2 && nquant(jj) <= 10 && (iprof = 4)
                     end
                     iprof == 3 && (ihydp0 = 1)
                     iprof == 4 && (ihydp0 = 2)
                 end
-                p, iprof = sampling(p, iprof, ld.lower, o.ioptab, k == ielh)
+                p, iprof = resample(p, iprof, ld.lower, table, k == ielh)
                 if off
                     mode = 0
                 else
@@ -350,7 +354,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                     end
                 end
             end
-            icol = collisioncode(icol, ld.collisions, false)
+            icol = classify(icol, ld.collisions, false)
             push!(transitions, Transition(k, ii, jj, mode, osc, ld.cpar, icol, fr0, 0.0, ifr0, ifr1, iprof, profile, ld))
         end
     end
@@ -382,5 +386,5 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr
     Atoms{Float64}(ions, [l === nothing ? error("level of an ion is missing") : l for l in levs], transitions, ihydpr,
-                   o.iirwin, o.iirwin > 0 ? loadirwin(dir, o.irwtab) : nothing)
+                   irwin, irwin > 0 ? select(dir, irwintable) : nothing)
 end
