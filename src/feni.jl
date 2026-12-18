@@ -15,7 +15,8 @@ derivatives with respect to `T` and `ne`: bilinear interpolation in the tables o
 """
 function pffe(ion::Integer, T::Real, ne::Real)
     4 <= ion <= 9 || throw(ArgumentError("PFFE is for Fe IV to Fe IX, not ion $ion"))
-    xen, xmil, xbtz = single(2.302585093), single(0.001), 1.38054e-16
+    K = constants()
+    xen, xmil, xbtz = K.LN10, PF_TEMPERATURE_UNIT, K.BOLTZMANN
     xmilen = xmil * xen
     tt, pn = FE_TEMPERATURE, FE_PRESSURE
     low, high = FE_LOW[ion-3], FE_HIGH[ion-3]
@@ -66,7 +67,7 @@ the statistical weight of the ground state. The derivative with respect to `ne` 
 function pfni(ion::Integer, T::Real)
     4 <= ion <= 9 || throw(ArgumentError("PFNI is for Ni IV to Ni IX, not ion $ion"))
     T < 12000 && return (NI_GROUND[ion-3], 0.0, 0.0)
-    xen, xmil = single(2.302585093), single(0.001)
+    xen, xmil = constants().LN10, PF_TEMPERATURE_UNIT
     it = min(floor(Int, T / 1000), 349)
     t1 = 1000.0 * it
     if T <= 200000

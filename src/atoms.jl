@@ -6,6 +6,10 @@
 
 include("hydrogenic_generated.jl")
 
+const LINE_TSTD = 0.75          # standard temperature of a line profile, in units of Teff
+const LINE_XMAX = 4.55         # default extent of a line profile in Doppler widths
+const RDATA_SIGMA0 = 2.815e-20   # threshold cross-section that RDATA assigns to hydrogenic continua without a given one (at 10¹⁶ Hz, in cm²)
+
 "Highest hydrogenic level considered (`NLMX`)."
 const NLMX = 80
 
@@ -134,8 +138,9 @@ function sampling(p::LineProfile{T}, iprof::Integer, local_lower::Integer, iopta
     damping = p.damping
     if damping !== nothing
         g = damping
-        gamr = 0 < g.gamr < 10 ? exp(Constants.LN10 * g.gamr) : g.gamr
-        s1 = g.stark1 < 0 ? exp(Constants.LN10 * g.stark1) : g.stark1
+        ln10 = constants().LN10
+        gamr = 0 < g.gamr < 10 ? exp(ln10 * g.gamr) : g.gamr
+        s1 = g.stark1 < 0 ? exp(ln10 * g.stark1) : g.stark1
         damping = Damping(gamr, s1, g.stark2, g.stark3, g.vdwh)
     end
     if ioptab > 0 && iprof == 1
@@ -157,9 +162,9 @@ function sampling(p::LineProfile{T}, iprof::Integer, local_lower::Integer, iopta
 end
 
 function finish(p::LineProfile{T}, teff) where {T}
-    tstd = p.tstd == 0 ? T(0.75 * teff) : p.tstd
+    tstd = p.tstd == 0 ? T(LINE_TSTD * teff) : p.tstd
     xmax, nf = p.xmax, p.nf
-    xmax == 0 && (xmax = T(4.55))
+    xmax == 0 && (xmax = T(LINE_XMAX))
     if xmax > 0
         xmax = -xmax
         nf = 2nf - 1
@@ -269,7 +274,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                 else
                     push!(seen, (ii, jj))
                 end
-                fr0 = c.frequency === nothing ? (energy[ii] - energy[jj] + energy[nki]) / Constants.PLANCK : c.frequency
+                fr0 = c.frequency === nothing ? (energy[ii] - energy[jj] + energy[nki]) / constants().PLANCK : c.frequency
                 if c.icolis == 0 && c.ifancy <= 1 && c.osc == 0
                     # TLUSTY keeps SIG0 in a local variable: where it is not recomputed (a merged level has no
                     # threshold, FR0 = 0) the value of the previous transition is used again, and the scaling by
@@ -277,7 +282,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                     zz = float(ions[levs[ii].ion].iz)
                     xq = nquant(ii)
                     if fr0 > 0 && xq > 0
-                        sig0 = 2.815e-20 * zz * zz / (fr0 * 1e-16)^3 / xq^5
+                        sig0 = RDATA_SIGMA0 * zz * zz / (fr0 * 1e-16)^3 / xq^5
                     end
                     zz > 1.9 && (sig0 *= 2)
                     zz > 2.9 && (sig0 *= 1.5)
@@ -300,7 +305,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
                 push!(seen, (ii, jj))
             end
             mode = ld.mode
-            fr0 = ld.frequency === nothing ? (energy[ii] - energy[jj]) / Constants.PLANCK : ld.frequency
+            fr0 = ld.frequency === nothing ? (energy[ii] - energy[jj]) / constants().PLANCK : ld.frequency
             osc = ld.osc
             if ld.osc == 0 && nquant(ii) <= 20 && nquant(jj) <= 20
                 if mode != 3 && mode != 4
@@ -372,7 +377,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing)
         end
         transitions[idx] = jj == 0 ?
             Transition(t.ion, t.lower, t.upper, 0, t.osc, t.cpar, t.icol, t.frequency, t.threshold, t.ifreq0, t.ifreq1, 0, nothing, c) :
-            Transition(t.ion, t.lower, jj, t.mode, t.osc, t.cpar, t.icol, cs.et / 4.1357e-15, t.threshold, t.ifreq0, t.ifreq1, 0, nothing, c)
+            Transition(t.ion, t.lower, jj, t.mode, t.osc, t.cpar, t.icol, cs.et / constants().H_EV, t.threshold, t.ifreq0, t.ifreq1, 0, nothing, c)
     end
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr

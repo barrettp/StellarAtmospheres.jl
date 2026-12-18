@@ -36,12 +36,17 @@ function levelenergy(l::LevelData, index::Integer, iz::Integer)
     l.ifwop < 0 && return 0.0                 # a level merged into a superlevel has no energy of its own
     e = abs(l.energy)
     e0 = e
-    e == 0 && (e0 = Constants.EH * iz^2 / index^2)
-    1e-7 < e < 100 && (e0 = 1.6018e-12 * e)
-    100 < e < 1e7 && (e0 = 1.9857e-16 * e)
-    e > 1e7 && (e0 = Constants.PLANCK * e)
+    K = constants()
+    e == 0 && (e0 = K.EH * iz^2 / index^2)
+    ENERGY_LIMITS[1] < e < ENERGY_LIMITS[2] && (e0 = K.EV_LEVEL * e)
+    ENERGY_LIMITS[2] < e < ENERGY_LIMITS[3] && (e0 = K.HC * e)
+    e > ENERGY_LIMITS[3] && (e0 = K.PLANCK * e)
     l.energy >= 0 ? e0 : -e0
 end
+
+# magnitudes of the level energy in the data files: eV between these limits, then cm⁻¹ up to the second limit, then Hz
+const ENERGY_LIMITS = (1e-7, 100.0, 1e7)
+const FREQUENCY_MIN = 1e10    # a frequency below this value is a wavelength in Å
 
 "Statistical weight of a level; 0 in the file means the hydrogenic value `2 index^2`."
 levelweight(l::LevelData, index::Integer) = l.g == 0 ? 2.0 * index^2 : l.g
@@ -201,7 +206,7 @@ for T in (:LevelData, :CollisionTable, :FitCrossSection, :SixParameterCrossSecti
 end
 
 # frequencies may be given as wavelengths in Angstrom (values below 1e10)
-tofrequency(x::Real) = x < 1e10 ? Constants.LIGHT / x : x
+tofrequency(x::Real) = x < FREQUENCY_MIN ? constants().LIGHT / x : x
 
 function collisions!(d::Deck, ncol::Integer)
     out = CollisionTable{Float64}[]

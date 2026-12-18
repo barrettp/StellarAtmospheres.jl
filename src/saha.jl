@@ -16,6 +16,16 @@ function saha(c::Chemistry, id::Integer, T::Real, ne::Real)
     (q, qref, pfhyd)
 end
 
+# constants of the equation of state, in the single precision of TLUSTY's literals
+const HYDROGEN_SAHA = (single(15.38287), single(13.595))          # log10 of the Saha factor of hydrogen and its ionization energy in eV
+const HMINUS_EOS_K = single(8762.9)                              # electron affinity of hydrogen in K
+const H2PLUS_SAHA = (single(-11.206998), single(2.7942767), single(0.079196803), single(0.024790744))   # fit of the H₂⁺ equilibrium
+const H2_SAHA = single(1.47e-20)                                 # statistical-weight factor of the H₂ equilibrium
+const ELECTRON_FLOOR = 1e-6                                      # ne / N after an iteration that gives a negative electron density
+const ELECTRON_TOLERANCE = 1e-3                                  # relative change of ne that ends the iteration of the equation of state
+const ELECTRON_ITERATIONS = 10
+const H2_DISSOCIATION_K = single(51951.8)                        # dissociation energy of H₂ in K
+
 """
     ionization(chemistry, id, T, ne) -> (q, qref, pfhyd, rr)
 
@@ -24,8 +34,9 @@ once ionized (`j = 2`) stage per atom of the reference element (`RR` of `STATE`)
 not set at this temperature, because they are more than four stages below the dominant one, are `NaN`.
 """
 function ionization(c::Chemistry, id::Integer, T::Real, ne::Real)
-    th0, xmx0, fi0, trha = 5.0404e3, 2.154e4, 3.6113e1, 1.5
-    thl0 = single(2.3025851)
+    K = constants()
+    th0, xmx0, fi0, trha = K.THETA, HM_XMAX, 3.6113e1, 1.5
+    thl0 = K.LN10
     tln = log(T) * trha
     thet = th0 / T
     thl = thl0 * thet
@@ -107,21 +118,22 @@ function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real =
         anerel = T < 4000 ? 1e-6 : T < 5000 ? 1e-5 : T < 5500 ? 1e-4 : T < 6000 ? 1e-3 : T < 7000 ? 1e-2 :
                  T < 8000 ? 0.1 : T < 9000 ? 0.4 : 0.5
     end
-    thet = 5.0404e3 / T
-    ln10 = single(2.30258509299405)
-    qh0 = exp((single(15.38287) + 1.5 * log10(T) - single(13.595) * thet) * ln10) * 2
+    K = constants()
+    thet = K.THETA / T
+    ln10 = K.LN10
+    qh0 = exp((HYDROGEN_SAHA[1] + 1.5 * log10(T) - HYDROGEN_SAHA[2] * thet) * ln10) * 2
     ytot = c.ytot[id]
     cool = T <= 9000
     qmi = qp = q2 = uh2 = duh2 = 0.0
     if cool
         table = c.irwintable
         table === nothing && throw(ArgumentError("the electron density below 9000 K needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `chemistry`"))
-        qmi = 1.0353e-16 / T / sqrt(T) * exp(single(8762.9) / T)
-        qp = Constants.BOLTZMANN * T * exp((-single(11.206998) + thet * (single(2.7942767) + thet * (single(0.079196803) -
-             single(0.024790744) * thet))) * ln10)
+        qmi = K.SAHA / 2 / T / sqrt(T) * exp(HMINUS_EOS_K / T)
+        qp = K.BOLTZMANN * T * exp((H2PLUS_SAHA[1] + thet * (H2PLUS_SAHA[2] + thet * (H2PLUS_SAHA[3] -
+             H2PLUS_SAHA[4] * thet))) * ln10)
         uh = max(irwinpf(table, 1, 1, T)[1], 2.0)
         uh2, duh2 = irwinmol(table, 2, T)
-        q2 = single(1.47e-20) / (T * sqrt(T)) * uh2 / uh / uh * exp(single(51951.8) / T)
+        q2 = H2_SAHA / (T * sqrt(T)) * uh2 / uh / uh * exp(H2_DISSOCIATION_K / T)
     end
     ne = N * anerel
     ah = anh = qh = 0.0
@@ -178,8 +190,8 @@ function equilibrium(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real =
         anh += p[2]
         delne = p[3]
         ne += delne
-        ne <= 0 && (ne = 1e-6 * N)
-        (abs(delne / ne) > 1e-3 && it <= 10) || break
+        ne <= 0 && (ne = ELECTRON_FLOOR * N)
+        (abs(delne / ne) > ELECTRON_TOLERANCE && it <= ELECTRON_ITERATIONS) || break
     end
     (ne, ne / N, ah, anh, anh / ne * qh, rr, (anh * anh * q2, uh2, duh2))
 end

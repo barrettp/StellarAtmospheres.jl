@@ -49,6 +49,7 @@ export Frequencies, frequencies
 export expint, hopf, interpolate, ltegrey
 export ionization, thermodynamics, gradients, cubic, mixinglength, entene
 export with, resolve, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
+export Constants, constants, constants!, tlusty
 export Level, Transition, Atoms, atoms, isline
 export levelenergy, levelweight, levelquantum
 

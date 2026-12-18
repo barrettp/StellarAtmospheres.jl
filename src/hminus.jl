@@ -29,12 +29,23 @@ The bound-free cross-section of H⁻ in cm² at the frequency `ν` (Hz), from th
 Broad and Reinhardt; zero below the threshold at 1642 nm (`SBFHMI`).
 """
 function sbfhmi(ν::Real)
-    ν > single(1.82365e14) || return 0.0
-    ylintp(single(2.99792458e17) / ν, HMINUS_BF_WAVELENGTH, HMINUS_BF_CROSS) * single(1e-18)
+    ν > HMINUS_NU_MIN || return 0.0
+    ylintp(constants().LIGHT_NM / ν, HMINUS_BF_WAVELENGTH, HMINUS_BF_CROSS) * HMINUS_BF_UNIT
 end
 
-const HMINUS_FF_LOGWAVE = log.(91.134 ./ HMINUS_FF_WAVELENGTH)
-const HMINUS_FF_LOGCROSS = log.(HMINUS_FF_CROSS .* single(1e-26))
+const HMINUS_NU_MIN = single(1.82365e14)     # threshold of the bound-free absorption, Hz
+const HMINUS_BF_UNIT = single(1e-18)         # cm² of the tabulated bound-free cross-sections
+const HMINUS_FF_UNIT = single(1e-26)         # cm⁴ dyn⁻¹ of the tabulated free-free absorption
+const HMINUS_FF_EDGE = 91.134                # nm: the wavelength scale of the free-free table
+const HMINUS_THETA = 5040.0                  # θ = 5040 / T of the free-free table
+const HMINUS_OPACITY_K = 8.7629e3            # electron affinity of hydrogen in K (OPADD)
+const H2PLUS_NU_MAX = single(3.28e15)        # the H₂⁺ absorption vanishes above this frequency
+const H2PLUS_T_MAX = 9000.0                  # and above this temperature
+const H2PLUS_CS1 = (-7.342e-3, single(-2.409), single(1.028), -4.23e-1, 1.224e-1, -1.351e-2)   # fit of the energy (Bates 1951, after Kurucz)
+const H2PLUS_CS0 = (-3.0233e3, 3.7797e2, -1.82496e1, 3.9207e-1, -3.1672e-3)                   # fit of the logarithm of the constant
+
+const HMINUS_FF_LOGWAVE = log.(HMINUS_FF_EDGE ./ HMINUS_FF_WAVELENGTH)
+const HMINUS_FF_LOGCROSS = log.(HMINUS_FF_CROSS .* HMINUS_FF_UNIT)
 
 """
     sffhmi(popi, ν, T) -> κ
@@ -44,13 +55,14 @@ The free-free absorption coefficient of H⁻ per unit electron density, correcte
 Kurucz; `SFFHMI`).
 """
 function sffhmi(popi::Real, ν::Real, T::Real)
-    conff = Float64(Float32(5040) * Float32(1.380658e-16))
-    wavelog = log(single(2.99792458e17) / ν)
+    K = constants()
+    conff = K.CONFF
+    wavelog = log(K.LIGHT_NM / ν)
     fftt = map(1:length(HMINUS_FF_THETA)) do k
         conff * exp(ylintp(wavelog, HMINUS_FF_LOGWAVE, view(HMINUS_FF_LOGCROSS, k, :))) / HMINUS_FF_THETA[k]
     end
-    ffth = ylintp(5040.0 / T, HMINUS_FF_THETA, fftt)
-    ffth * popi / (1 - exp(-Constants.HK * ν / T))
+    ffth = ylintp(HMINUS_THETA / T, HMINUS_FF_THETA, fftt)
+    ffth * popi / (1 - exp(-K.HK * ν / T))
 end
 
 """
@@ -61,7 +73,7 @@ per cm³, electron density `ne` and temperature `T` below 20000 K: the bound-fre
 Saha equation of the ion, `ne ah 1.0353e-16 T^-3/2 exp(8762.9 / T) σ`.
 """
 function hminus(ν::Real, T::Real, ne::Real, ah::Real)
-    sb00 = 1.0353e-16 * (1 / T / sqrt(T)) * exp(8.7629e3 / T) * ah * ne
+    sb00 = constants().SAHA / 2 * (1 / T / sqrt(T)) * exp(HMINUS_OPACITY_K / T) * ah * ne
     sb00 * Float64(Float32(sbfhmi(ν))) + sffhmi(ah, ν, T) * ne
 end
 
@@ -72,11 +84,10 @@ The H₂⁺ bound-free and free-free absorption coefficient (`ioph2p > 0` in OPA
 protons per cm³, with the fits of Bates (1951) after Kurucz. It only acts below 9000 K and 3.28e15 Hz.
 """
 function h2plus(ν::Real, T::Real, ah::Real, ahp::Real)
-    x = ν * 1e-15
-    cs1 = Float64(Float32((-7.342e-3 + (single(-2.409) + (single(1.028) + (-4.23e-1 + (1.224e-1 - 1.351e-2 * x) * x) * x) * x) * x) *
-                          1.602e-12 / Constants.BOLTZMANN))
-    lx = log(ν)
-    cs0 = Float64(Float32(-3.0233e3 + (3.7797e2 + (-1.82496e1 + (3.9207e-1 - 3.1672e-3 * lx) * lx) * lx) * lx))
+    x = ν * FREQUENCY_UNIT
+    K = constants()
+    cs1 = Float64(Float32(horner(H2PLUS_CS1, x) * K.EV_H2PLUS / K.BOLTZMANN))
+    cs0 = Float64(Float32(horner(H2PLUS_CS0, log(ν))))
     x2 = -cs1 / T + cs0
-    x2 > -150 && ν < single(3.28e15) && T <= 9000 ? ah * exp(x2) * ahp : 0.0
+    x2 > -150 && ν < H2PLUS_NU_MAX && T <= H2PLUS_T_MAX ? ah * exp(x2) * ahp : 0.0
 end

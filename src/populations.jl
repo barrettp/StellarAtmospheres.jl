@@ -1,3 +1,13 @@
+# Hummer and Mihalas (1988) occupation probability: the coefficients P1 to P5, the constants of Q(β), the field
+# constant and the coefficient of the maximum principal quantum number
+const HM_P = (single(0.1402), single(0.1285), 1.0, single(3.15), 4.0)
+const HM_TKN = single(3.01)
+const HM_CKN = single(5.33333333)
+const HM_CB0 = 8.59e14
+const HM_F23 = single(-2 / 3)
+const HM_A = single(0.09)
+const HM_XMAX = 2.154e4
+
 # Occupation probabilities, Saha-Boltzmann factors and LTE populations of the explicit levels,
 # after WNSTOR, SABOLF and STEQEQ (with LTE = .TRUE.) of TLUSTY.
 
@@ -9,10 +19,10 @@ and 4.39, with an approximate `Q(β)` by Hummer), for electron density `ne` and 
 the correlation parameter `a`. `bergfc` scales the microfield parameter. This is the first part of `WNSTOR`.
 """
 function occupation(ne::Real, T::Real; bergfc::Real = 1.0)
-    p1, p2, p3, p4, p5 = single(0.1402), single(0.1285), 1.0, single(3.15), 4.0
-    tkn, ckn, cb0, f23 = single(3.01), single(5.33333333), 8.59e14, single(-2 / 3)
+    p1, p2, p3, p4, p5 = HM_P
+    tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
     cb = cb0 * bergfc
-    a = single(0.09) * exp((1 / 6) * log(ne)) / sqrt(T)
+    a = HM_A * exp((1 / 6) * log(ne)) / sqrt(T)
     x = exp(p4 * log(1 + p3 * a))
     c1 = p1 * x                                   # z = 1: the term with (z - 1) vanishes
     c2 = p2 * x
@@ -36,8 +46,8 @@ Occupation probability of the hydrogenic level with real quantum number `xn` of 
 `WN`), for correlation parameter `a`.
 """
 function occupation(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
-    p1, p2, p3, p4, p5 = single(0.1402), single(0.1285), 1.0, single(3.15), 4.0
-    tkn, ckn, cb0, f23 = single(3.01), single(5.33333333), 8.59e14, single(-2 / 3)
+    p1, p2, p3, p4, p5 = HM_P
+    tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
     cb = cb0 * bergfc
     xkn = xn <= tkn ? 1.0 : (xn1 = 1 / (xn + 1); ckn * xn * xn1 * xn1)
     beta = cb * z * z * z * xkn / (xn * xn * xn * xn) * exp(f23 * log(ne))
@@ -75,8 +85,9 @@ sum over the levels above the last explicit one), and the statistical weights `g
 input ones for merged levels (`ifwop < 0`): subroutine `SABOLF`.
 """
 function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
-    uh, cmax, ccon = 1.5, 2.154e4, 2.0706e-16
-    tk = Constants.BOLTZMANN * T
+    K = constants()
+    uh, cmax, ccon = 1.5, HM_XMAX, K.SAHA
+    tk = K.BOLTZMANN * T
     sqt = sqrt(T)
     xmax = cmax * sqrt(sqrt(T / ne))
     con = ccon / T / sqt
@@ -92,7 +103,7 @@ function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         nl1up = levels[nlst].ifwop >= 0 ? levels[nlst].nquant + 1 : levels[nlst].nquant
         for i in ion.nfirst:ion.nlast
             if levels[i].ifwop < 0
-                e = Constants.EH * qz * qz / tk
+                e = K.EH * qz * qz / tk
                 sum = 0.0
                 for j in nl1up:NLMX
                     xi = Float64(j * j)
@@ -117,7 +128,7 @@ function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
             (us < 0 || ee >= 109 || xx < 1e-7) && (us = 0.0)
             usum[k] = us
         elseif ion.iupsum > 0                       # a fixed number of hydrogenic upper levels
-            e = Constants.EH * qz * qz / tk
+            e = K.EH * qz * qz / tk
             sum = 0.0
             for j in levels[nlst].nquant+1:ion.iupsum
                 xi = Float64(j * j)
@@ -125,7 +136,7 @@ function sabolf(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
             end
             usum[k] = sum * con * 2
         else                                        # occupation probability form
-            e = Constants.EH * qz * qz / tk
+            e = K.EH * qz * qz / tk
             sum = 0.0
             for j in levels[nlst].nquant+1:NLMX
                 xi = Float64(j * j)

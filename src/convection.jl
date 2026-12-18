@@ -1,7 +1,13 @@
 # Thermodynamics of the LTE gas and the mixing-length convective flux of TLUSTY (ELDENS with ENTENE, TRMDER, CONVEC, CUBIC).
 
-const EV2ERG = 1.6018e-12
-const ENTCON = single(103.973)
+const ABUNDANCE_SMALL = single(1e-15)       # stages with a smaller fraction add nothing to the entropy sums
+const ABUNDANCE_TINY = single(1e-20)
+const CUBIC_TOLERANCE = single(1e-14)      # relative size of the discriminant below which the cubic has a double root
+const NEWTON_TOLERANCE = 1e-6              # relative change of the root of the cubic that ends the Newton iteration
+const NEWTON_ITERATIONS = 50
+const ENTCON = single(103.973)             # entropy constant of the Sackur-Tetrode expression
+const ENTROPY_ELECTRON = single(11.2622)    # entropy constant of the electrons
+const ENTROPY_H2 = single(1.0487)           # entropy constant of H₂
 
 """
     entene(chemistry, T, ah, anh, anp, ne, rr) -> (energy, entropy)
@@ -14,7 +20,8 @@ functions below 16000 K.
 function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
     table = c.irwintable
     table === nothing && throw(ArgumentError("the internal energy needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `chemistry`"))
-    tk = Constants.BOLTZMANN * T
+    K = constants()
+    tk = K.BOLTZMANN * T
     tkk = tk * T
     tkln15 = 1.5 * log(tk)
     u, dulog = irwinpf(table, 1, 1, T)
@@ -23,9 +30,9 @@ function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real,
     alm = 1.5 * log(c.weight[1])
     energ = tk * dulog * anh
     entrop = (tkln15 - log(anh) + log(u) + alm + tkk * dulog + ENTCON) * anh
-    energ += IONIZATION_ENERGY[1, 1] * EV2ERG * anp
+    energ += IONIZATION_ENERGY[1, 1] * K.EV_LEVEL * anp
     entrop += (tkln15 - log(anp) + alm + ENTCON) * anp
-    small, tiny = single(1e-15), single(1e-20)
+    small, tiny = ABUNDANCE_SMALL, ABUNDANCE_TINY
     for i in 2:length(c)
         chip = 0.0
         for j in 1:2
@@ -38,15 +45,15 @@ function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real,
                 u, dulog = irwinpf(table, i, j, T)
                 u < 1 && (u = 1.0)
                 dulog < 0 && (dulog = 0.0)
-                energ += (chip * EV2ERG + tk * dulog) * aden
+                energ += (chip * K.EV_LEVEL + tk * dulog) * aden
                 entrop += (tkln15 - log(aden) + log(u) + 1.5 * log(c.weight[i]) + tkk * dulog + ENTCON) * aden
             end
             chip += IONIZATION_ENERGY[i, j]
         end
     end
-    entel = tkln15 - log(ne) - single(11.2622) + ENTCON
+    entel = tkln15 - log(ne) - ENTROPY_ELECTRON + ENTCON
     entrop += entel * ne
-    (energ, entrop * Constants.BOLTZMANN)
+    (energ, entrop * K.BOLTZMANN)
 end
 
 """
@@ -60,12 +67,13 @@ function thermodynamics(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Rea
     ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrium(c, id, T, N, anerel)
     energy, entropy = entene(c, T, ah, anh, anp, ne, rr)
     if T < 9000 && ahmol > 0 && uh2 > 0                         # hydrogen molecules
-        tk = Constants.BOLTZMANN * T
-        energy += (duh2 - single(51951.8) / T) * tk * ahmol
-        entropy += ahmol * (log(tk) * 1.5 - log(ahmol) + log(uh2) + single(1.0487) + single(103.973)) * Constants.BOLTZMANN
+        K = constants()
+        tk = K.BOLTZMANN * T
+        energy += (duh2 - H2_DISSOCIATION_K / T) * tk * ahmol
+        entropy += ahmol * (log(tk) * 1.5 - log(ahmol) + log(uh2) + ENTROPY_H2 + ENTCON) * K.BOLTZMANN
     end
 
-    (; ne, anerel, rho = c.wmy[id] * ah * Constants.HMASS, energy, entropy)
+    (; ne, anerel, rho = c.wmy[id] * ah * constants().HMASS, energy, entropy)
 end
 
 """
@@ -87,7 +95,7 @@ function gradients(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau
     entr = zeros(5)
     for i in 1:5
         te = tt[i]
-        ant = pp[i] / (te * 1.38054e-16)
+        ant = pp[i] / (te * constants().BOLTZMANN)
         th = thermodynamics(c, id, te, ant, anerel)
         anerel = th.anerel
         rhon[i] = th.rho
@@ -132,7 +140,7 @@ function cubic(a::Real, b::Real, del::Real)
     d = q * q + p * p * p
     if d > 0
         d = sqrt(d)
-        if d - abs(q) < single(1e-14) * d
+        if d - abs(q) < CUBIC_TOLERANCE * d
             sol = (2 * d)^third - aa
         else
             d1 = abs(d - q)
@@ -153,7 +161,7 @@ function cubic(a::Real, b::Real, del::Real)
             delx = (del - x0 * (b + x0 + a * x0 * x0)) / (3 * a * x0 * x0 + 2 * x0 + b)
             x0 += delx
             j += 1
-            (abs(delx / x0) > 1e-6 && j < 50) || break
+            (abs(delx / x0) > NEWTON_TOLERANCE && j < NEWTON_ITERATIONS) || break
         end
         sol = x0
     end
@@ -180,10 +188,11 @@ function mixinglength(c::Chemistry, id::Integer, T::Real, ptot::Real, pg::Real, 
     rho = g.rho
     hscale = ptot / rho / grav
     vco = hm * sqrt(abs(aconml * ptot / rho * g.dlrdlt))
-    flco = bconml * rho * g.heatcp * T * hm / single(12.5664)
+    K = constants()
+    flco = bconml * rho * g.heatcp * T * hm / K.FOURPI
     taue = hm * abros * rho * hscale
     fac = taue / (1 + 0.5 * taue * taue)
-    b = 5.67e-5 * (T * T * T) / (rho * g.heatcp * vco) * fac * cconml * 0.5
+    b = K.SIGMA_SB * (T * T * T) / (rho * g.heatcp * vco) * fac * cconml * 0.5
     a = flux > 0 ? flco * vco / flux * delta : 0.0
     d = b * b / 2
     dlt = d + ddel - b * sqrt(d / 2 + ddel)
