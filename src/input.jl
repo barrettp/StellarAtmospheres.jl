@@ -163,10 +163,13 @@ Read a TLUSTY standard input (`.5`) deck. The keyword file named in the deck is 
 (by default the directory of the deck) and then relative to the current directory. A deck with four numbers
 on its first line describes an accretion disk, one with two numbers a stellar atmosphere.
 
-Inputs that need further records of the deck (depth-dependent abundances are supported; wind-blanketing,
-albedo, changed-level and opacity-limit tables are not yet) raise an error if they are present in the options.
+The optional records that follow the ion table are read when the options ask for them: the level mapping
+for an old model (`ICHANG < 0`), the albedo tables (`IWINBL`) and the depth grid of the LTE-grey model
+(`IDGREY`). The albedo table of `IWINBL = 1` or `2` has one value per frequency point, a number that the deck
+does not state; pass it as `nfreq`. The hydrogen-line limits of subroutine `OPAHST` are never read, because
+`IOPHL1` and `IOPHL2` are not keywords.
 """
-function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd())
+function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd(), nfreq::Union{Nothing,Integer} = nothing)
     deck = Deck(io)
     header = listvalues(deck.records[findfirst(!isempty, deck.records)])
     object = length(header) >= 4 ? begin
@@ -216,6 +219,8 @@ function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd())
         atom, charge, nlev, ilast, ilvlin, nonstd = (parseint(v[k]) for k in 1:6)
         label, file = v[7], v[8]
         ilast < 0 && break
+        ltion = ilast == 0 && nlev < 0
+        ltion && (nlev = -nlev)
         extra = nothing
         if ilast == 0
             if nonstd > 0
@@ -226,12 +231,64 @@ function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd())
                 extra = ODFSpec(parseint(w[1]), parseint(w[2]), w[3], w[4], w[5])
             end
         end
-        push!(ions, IonSpec(atom, charge, nlev, ilast, ilvlin, nonstd, label, file, extra))
+        push!(ions, IonSpec(atom, charge, nlev, ilast, ilvlin, nonstd, label, file, extra, ltion))
     end
 
-    Spec{Float64,typeof(object)}(object, lte, ltgrey, String(strip(kwfile)), options, nfread, iabset, pfmode, abundances, ions)
+    spec = Spec(object, lte, ltgrey, String(strip(kwfile)), options, nfread, iabset, pfmode, abundances, ions)
+    optional!(deck, spec; nfreq)
 end
 
-function Base.read(path::AbstractString, ::Type{Spec}; dir::AbstractString = dirname(abspath(path)))
-    open(io -> read(io, Spec; dir), path)
+# The optional records that follow the ion table, in the order in which INITIA reads them:
+#   CHANGE   - nlevel records, if ICHANG < 0 and the model is not LTE-grey;
+#   OPAHST   - never read: its switches IOPHL1/IOPHL2 are not keywords in this version of the code and stay 0;
+#   albedos  - if IWINBL = 1, 2 or 3;
+#   LTEGR(D) - depth grid, if LTGREY and IDGREY asks for one.
+function optional!(deck::Deck, spec::Spec; nfreq::Union{Nothing,Integer} = nothing)
+    o = spec.options
+    r = resolve(spec)
+    nd = o.nd
+    changes = LevelChange{Float64}[]
+    if !spec.ltgrey && o.ichang < 0
+        for _ in 1:nlevel(spec)
+            v = take!(deck, 7)
+            push!(changes, LevelChange(parseint.(v[1:6])..., parsereal(Float64, v[7])))
+        end
+    end
+
+    blanketing = nothing
+    mode = r.options.iwinbl
+    if mode == 1 || mode == 2
+        nfreq === nothing && throw(ArgumentError(
+            "the deck has IWINBL = $mode: its albedo table has one value for every frequency point, so the number " *
+            "of frequencies must be passed as read(…, Spec; nfreq = …)"))
+        albedo = parsereal.(Float64, take!(deck, nfreq))
+        blanketing = WindBlanketing(mode, albedo, (0.0, 0.0, 0.0), Tuple{Int,Int,Float64}[])
+    elseif mode == 3
+        c = parsereal.(Float64, take!(deck, 3))
+        nummod = parseint(take!(deck, 1)[1])
+        ranges = Tuple{Int,Int,Float64}[]
+        for _ in 1:nummod
+            v = take!(deck, 3)
+            push!(ranges, (parseint(v[1]), parseint(v[2]), parsereal(Float64, v[3])))
+        end
+        blanketing = WindBlanketing(mode, Float64[], (c[1], c[2], c[3]), ranges)
+    end
+
+    grid = nothing
+    if spec.ltgrey
+        idepth = o.idgrey
+        n = if spec.object isa Disk
+            idepth == 2 || idepth == 3 || idepth == 4 || idepth == 5 ? 1 : idepth == 6 ? 2 : 0
+        else
+            idepth == 1 ? 3 : idepth == 2 ? nd : 0
+        end
+        n > 0 && (grid = DepthGrid(idepth, parsereal.(Float64, take!(deck, n))))
+    end
+
+    Spec(spec.object, spec.lte, spec.ltgrey, spec.keywordfile, spec.options, spec.nfread, spec.iabset, spec.pfmode,
+         spec.abundances, spec.ions, changes, blanketing, grid)
+end
+
+function Base.read(path::AbstractString, ::Type{Spec}; dir::AbstractString = dirname(abspath(path)), kw...)
+    open(io -> read(io, Spec; dir, kw...), path)
 end

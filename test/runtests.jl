@@ -269,3 +269,166 @@ if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
         end
     end
 end
+
+@testset "Optional records of the deck" begin
+    star = read(joinpath(REF, "hhe", "hhe35nl.5"), String)
+    disk = read(joinpath(REF, "disk", "d1lt.5"), String)
+    mktempdir() do tmp
+        # a deck with a keyword file `k` and `extra` appended after the ion table
+        function deck(base, keywords, extra; ltgrey = nothing)
+            write(joinpath(tmp, "k"), keywords)
+            t = replace(base, r"''|'param'" => "'k'")
+            ltgrey === nothing || (t = replace(t, r"^ *[TF] +[TF]"m => ltgrey))
+            read(IOBuffer(t * extra), Spec; dir = tmp)
+        end
+
+        # nothing optional: no records are consumed, and trailing text after the ion table is ignored
+        s = deck(star, "", "garbage that is not read\n")
+        @test isempty(s.changes) && s.blanketing === nothing && s.grid === nothing
+
+        # ICHANG < 0: one record for each of the 39 levels
+        records = join(("$i 0 0 0 0 0 0.\n" for i in 1:39), "")
+        s = deck(star, "ICHANG=-1", records)
+        @test length(s.changes) == 39 && s.changes[5] == LevelChange(5, 0, 0, 0, 0, 0, 0.0)
+        @test nlevel(s) == 39
+        s = deck(star, "ICHANG=-1", "0 1 11 0 0 0 2.5\n" * records[1:end-1])    # with a Saha-Boltzmann record first
+        @test s.changes[1] == LevelChange(0, 1, 11, 0, 0, 0, 2.5)
+        @test_throws EOFError deck(star, "ICHANG=-1", "1 0 0 0 0 0 0.\n")       # too few records
+        @test isempty(deck(star, "ICHANG=1", records).changes)                  # ICHANG > 0 needs no records
+        @test isempty(deck(star, "ICHANG=-1", ""; ltgrey = " F  T").changes)    # an LTE-grey model starts from scratch
+
+        # wind blanketing
+        s = deck(star, "IWINBL=3", "0.1 0.2 0.3\n 2\n 1 5 0.9\n 7 8 0.8\n")
+        @test s.blanketing == WindBlanketing(3, Float64[], (0.1, 0.2, 0.3), [(1, 5, 0.9), (7, 8, 0.8)])
+        @test_throws ArgumentError deck(star, "IWINBL=1", "0.5 0.5 0.5\n")      # the number of frequencies is needed
+        s = read(IOBuffer(replace(star, "''" => "'k'") * "0.5 0.6\n0.7\n"), Spec; dir = (write(joinpath(tmp, "k"), "IWINBL=2"); tmp), nfreq = 3)
+        @test s.blanketing == WindBlanketing(2, [0.5, 0.6, 0.7], (0.0, 0.0, 0.0), Tuple{Int,Int,Float64}[])
+        @test deck(star, "IWINBL=3 TRAD=20000.", "0.1 0.2 0.3\n 0\n").blanketing === nothing   # irradiation turns it off
+
+        # depth grid of the LTE-grey model
+        @test deck(star, "IDGREY=1", "0.001 1000. 100.\n"; ltgrey = " T  T").grid == DepthGrid(1, [0.001, 1000.0, 100.0])
+        s = deck(star, "ND=4 IDGREY=2", "1e-3 1e-1 1. 10.\n"; ltgrey = " T  T")
+        @test s.grid == DepthGrid(2, [1e-3, 1e-1, 1.0, 10.0])
+        @test deck(star, "IDGREY=3", ""; ltgrey = " T  T").grid === nothing
+        @test deck(star, "IDGREY=1", "0.001 1000. 100.\n").grid === nothing       # only LTGREY reads it
+        @test deck(disk, "IDGREY=4", "1e-2\n").grid == DepthGrid(4, [1e-2])
+        @test deck(disk, "IDGREY=6", "1e-3 5.\n").grid == DepthGrid(6, [1e-3, 5.0])
+        @test deck(disk, "IDGREY=1", "").grid === nothing
+        # records are consumed in the order CHANGE, albedos, grid (the last needs LTGREY, the first does not)
+        s = deck(disk, "IWINBL=3 IDGREY=2", "0.1 0.2 0.3\n 1\n 1 2 0.5\n 1e-2\n")
+        @test s.blanketing.ranges == [(1, 2, 0.5)] && s.grid == DepthGrid(2, [1e-2])
+    end
+
+    # an explicit H- ion switches off the additional H- opacity, but not the count of additional opacities
+    plain = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
+    s = read(joinpath(REF, "optab", "g55nres.5"), Spec)
+    @test any(i -> i.atom == 1 && i.charge == -1, s.ions)
+    @test s.options.iophmi == 1 && resolve(s).options.iophmi == 0 && resolve(s).iopadd == 13   # the .6 file prints 13 and IOPHMI = 0
+    @test resolve(plain).options.iophmi == 1
+    @test [(l.label, l.nfirst, l.nnext) for l in levels(s)][1:3] == [(" H 0", 1, 2), (" H 1", 2, 11), ("Mg 1", 12, 53)]
+end
+
+@testset "Atoms: levels and transitions of the explicit ions" begin
+    # the table of levels that TLUSTY prints: number, label, ion, ionization frequency, g, n, ion index, ..., LTE flag
+    function leveltable(path)
+        rows = NamedTuple[]
+        for line in eachline(path)
+            t = split(line)
+            push!(rows, (freq = fortranparse(t[end-9]), g = fortranparse(t[end-8]), nq = parse(Int, t[end-7]),
+                         iel = parse(Int, t[end-6]), ilt = parse(Int, t[end-2])))
+        end
+        rows
+    end
+    function checklevels(a, table)
+        @test length(a.levels) == length(table)
+        for (l, row) in zip(a.levels, table)
+            @test abs(l.energy) / Constants.PLANCK ≈ row.freq rtol = 1e-7 atol = 1e-3
+            @test l.g == row.g && l.nquant == row.nq && l.ion == row.iel && l.lte == (row.ilt == 1)
+        end
+    end
+
+    s = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    a = atoms(s; dir = REF)
+    checklevels(a, leveltable(joinpath(REF, "hhe", "levels.txt")))
+    @test a.ions == levels(s) && length(a.levels) == nlevel(s) == 39
+
+    # all 255 transitions of the model, 174 of them active; the active ones as TLUSTY lists them
+    @test length(a.transitions) == 255 && count(t -> t.mode != 0, a.transitions) == 174
+    rows = 0
+    for line in eachline(joinpath(REF, "hhe", "transitions.txt"))
+        f(r) = strip(line[r])           # fixed columns of the Fortran format, after a carriage-control blank
+        t = a.transitions[parse(Int, f(2:7))]
+        ifr0, ifr1 = parse(Int, f(42:48)), parse(Int, f(49:55))
+        @test (t.lower, t.upper, t.mode, t.icol) == (parse(Int, f(8:12)), parse(Int, f(13:17)), parse(Int, f(32:36)), parse(Int, f(37:41)))
+        # the oscillator strength of a merged superline is recomputed later (ODFHYS)
+        abs(t.mode) == 2 && isline(t) || @test t.osc ≈ fortranparse(f(56:67)) rtol = 2e-3
+        fr0 = fortranparse(f(68:79))
+        @test t.frequency ≈ fr0 rtol = 2e-3 atol = 1e-3
+        isline(t) && t.ifreq0 != 0 && @test t.ifreq1 - t.ifreq0 == ifr1 - ifr0     # number of frequency points of the line
+        rows += 1
+    end
+    @test rows == 174
+    @test all(t -> (t.mode != 0) == (t.data isa ContinuumData ? true : t.mode != 0), a.transitions)
+
+    # the data of a few transitions
+    lyα = a.transitions[10]
+    @test isline(lyα) && (lyα.lower, lyα.upper, lyα.mode, lyα.iprof) == (1, 2, -1, 2)
+    @test lyα.profile == LineProfile(true, 3, 53, -1022.0, 0.75 * 35000.0, nothing, nothing)   # full profile: 2*27-1 points
+    @test a.transitions[1].threshold == 2.6e15 && !isline(a.transitions[1])
+    @test a.levels[9].ifwop == -1 && a.levels[9].energy == 0              # merged level
+    @test a.levels[10].g == 1 && a.levels[10].energy == 0 && a.levels[10].label == " H 2"
+
+    # the lines are switched off by ILVLIN (the continuum step), the continua stay
+    nc = atoms(read(joinpath(REF, "hhe", "hhe35nc.5"), Spec); dir = REF)
+    @test count(t -> t.mode != 0, nc.transitions) == 37 && all(t -> !isline(t) || t.mode == 0, nc.transitions)
+
+    # frequency window and cutoffs
+    mktempdir() do tmp
+        deck(kw) = (write(joinpath(tmp, "k"), kw);
+                    read(IOBuffer(replace(read(joinpath(REF, "hhe", "hhe35nl.5"), String), "''" => "'k'")), Spec; dir = tmp))
+        w = atoms(deck("FRLMAX=1.5e15 FRLMIN=1e14"); dir = REF)
+        @test all(t -> t.mode == 0 || 1e14 < t.frequency < 1.5e15, filter(isline, w.transitions))
+        @test count(t -> isline(t) && t.mode != 0, w.transitions) < count(t -> isline(t) && t.mode != 0, a.transitions)
+        c = atoms(deck("CUTLYM=912. CUTBAL=3646."); dir = REF)
+        @test c.transitions[1].threshold ≈ 2.997925e18 / 912 && c.transitions[2].threshold ≈ 2.997925e18 / 3646
+        @test c.transitions[3].threshold == a.transitions[3].threshold
+        # hydrogen line profile modes
+        @test atoms(deck("IHYDPR=1"); dir = REF).ihydpr == 21
+        @test count(t -> t.iprof == 3, atoms(deck("IHYDPR=1"); dir = REF).transitions) > 0
+        @test atoms(deck("IHYDPR=2"); dir = REF).ihydpr == 22
+        # with an opacity table every classical line of the other elements that has no profile type becomes Voigt
+        he = atoms(deck("IOPTAB=1"); dir = REF)
+        hel = [t for t in he.transitions if isline(t) && t.ion != 1 && abs(t.mode) == 1 && t.mode != 0]
+        plain = [t for t in hel if t.data.ifancy == 0]
+        @test !isempty(plain) && all(t -> t.iprof == 1 && t.profile.damping !== nothing && t.profile.intmod == 3, plain)
+        @test all(t -> t.iprof == t.data.ifancy, [t for t in hel if t.data.ifancy != 0])
+        @test all(t -> t.profile.nf >= 9 && t.profile.lcomp, plain)
+    end
+
+    # white dwarf: hydrogen only, with the Lemke profiles
+    cwd = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
+    w = atoms(cwd; dir = REF)
+    checklevels(w, leveltable(joinpath(REF, "cwd", "levels.txt")))
+    @test w.ihydpr == 22
+
+    # an ion with a negative number of levels is kept in LTE
+    lte = replace(read(joinpath(REF, "hhe", "hhe35nl.5"), String), "2     0    14      0" => "2     0   -14      0")
+    sl = read(IOBuffer(lte), Spec)
+    @test [i.lte for i in sl.ions if i.ilast == 0] == [false, true, false] && [i.nlevels for i in sl.ions if i.ilast == 0] == [9, 14, 14]
+    @test all(l -> l.lte, atoms(sl; dir = REF).levels[11:24])
+end
+
+# The same for the opacity-table case, if the full data directory is available
+if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
+    @testset "Atoms: all-element model (TLUSTY_DATA)" begin
+        dir = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
+        s = read(joinpath(REF, "optab", "g55nres.5"), Spec)
+        a = atoms(s; dir)
+        @test length(a.levels) == 112
+        for (l, line) in zip(a.levels, eachline(joinpath(REF, "optab", "levels.txt")))
+            t = split(line)
+            @test abs(l.energy) / Constants.PLANCK ≈ fortranparse(t[end-9]) rtol = 1e-7 atol = 1e-3
+            @test (l.g, l.nquant, l.ion, l.lte) == (fortranparse(t[end-8]), parse(Int, t[end-7]), parse(Int, t[end-6]), t[end-2] == "1")
+        end
+    end
+end

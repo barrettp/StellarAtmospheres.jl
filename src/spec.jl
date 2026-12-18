@@ -67,12 +67,13 @@ struct ODFSpec
 end
 
 """
-    IonSpec(atom, charge, nlevels, ilast, ilvlin, nonstd, label, file, extra)
+    IonSpec(atom, charge, nlevels, ilast, ilvlin, nonstd, label, file, extra[, lte])
 
 One record of the ion table. A record with `ilast == 0` is an explicit ion of the element with atomic number
 `atom` and charge `charge` (0 = neutral), with `nlevels` levels read from `file`. A record with `ilast > 0`
 is the highest ionization stage of an element, a single level whose statistical weight is `ilast`.
-`extra` is `nothing`, an [`UpperSum`](@ref) or an [`ODFSpec`](@ref).
+`extra` is `nothing`, an [`UpperSum`](@ref) or an [`ODFSpec`](@ref). A negative number of levels in the deck
+(`lte = true`) keeps all levels of the ion in LTE.
 """
 struct IonSpec{E}
     atom::Int
@@ -84,6 +85,61 @@ struct IonSpec{E}
     label::String
     file::String
     extra::E
+    lte::Bool
+end
+
+IonSpec(atom, charge, nlevels, ilast, ilvlin, nonstd, label, file, extra) =
+    IonSpec(atom, charge, nlevels, ilast, ilvlin, nonstd, label, file, extra, false)
+
+"""
+    LevelChange(iold, mode, nxtold, isinew, isiold, nxtsio, rel)
+
+How the population of one level of the new model is derived from an old model with a different set of
+levels (`ICHANG < 0`; one record per level of the new model, see subroutine `CHANGE`). `iold > 0` copies that
+level; `iold == 0` selects `mode`: 0 scales the population of level `isiold`, 1 uses the Saha-Boltzmann relation
+to the next ion `nxtold`, 2 relates it to the level `isinew` of the new model, and 3 or more computes LTE
+populations. `rel` multiplies the result (0 is read as 1).
+"""
+struct LevelChange{T<:Real}
+    iold::Int
+    mode::Int
+    nxtold::Int
+    isinew::Int
+    isiold::Int
+    nxtsio::Int
+    rel::T
+end
+
+"""
+    WindBlanketing{T}
+
+External radiation or albedo of the surface (`IWINBL` = 1, 2 or 3). For modes 1 and 2 `albedo` holds one value
+for each frequency point (mode 2: irradiation intensities). For mode 3 `constants` are the albedo of the
+continuum below and above the He II edge and of the lines, and `ranges` list `(first, last, albedo)` overrides
+by frequency index.
+"""
+struct WindBlanketing{T<:Real}
+    mode::Int
+    albedo::Vector{T}
+    constants::NTuple{3,T}
+    ranges::Vector{Tuple{Int,Int,T}}
+end
+
+"""
+    DepthGrid{T}
+
+Optional depth-scale records of the LTE-grey model (`LTGREY = true`, subroutines `LTEGR` and `LTEGRD`).
+`mode` is `IDGREY` and `values` the numbers read for it: for a stellar atmosphere the Rosseland depths
+`(first, last-but-one, last)` for mode 1 or one depth for each point for mode 2; for a disk a dividing depth
+or the first and last depths.
+"""
+struct DepthGrid{T<:Real}
+    mode::Int
+    values::Vector{T}
+end
+
+for T in (:WindBlanketing, :DepthGrid)
+    @eval Base.:(==)(a::$T, b::$T) = all(getfield(a, f) == getfield(b, f) for f in fieldnames($T))
 end
 
 """
@@ -91,7 +147,8 @@ end
 
 Complete specification of a TLUSTY run: the object (`Star` or `Disk`), the LTE and grey-start flags, the
 keyword options, the chemical elements and the explicit ions. This is what the `.5` input file of the Fortran
-code contains, plus its keyword file.
+code contains, plus its keyword file. The optional parts of the deck are `changes` (population mapping from
+an old model), `blanketing` and `grid`.
 """
 struct Spec{T<:Real,O<:Object}
     object::O
@@ -104,6 +161,15 @@ struct Spec{T<:Real,O<:Object}
     pfmode::Int                  # 2 if the number of atoms was given as a negative number, else 0
     abundances::Vector{AbundanceSpec{T}}
     ions::Vector{IonSpec}
+    changes::Vector{LevelChange{T}}
+    blanketing::Union{Nothing,WindBlanketing{T}}
+    grid::Union{Nothing,DepthGrid{T}}
+end
+
+function Spec(object::O, lte, ltgrey, keywordfile, options, nfread, iabset, pfmode,
+              abundances::Vector{AbundanceSpec{T}}, ions) where {T<:Real,O<:Object}
+    Spec{T,O}(object, lte, ltgrey, keywordfile, options, nfread, iabset, pfmode, abundances, ions,
+              LevelChange{T}[], nothing, nothing)
 end
 
 Base.show(io::IO, s::Spec) = print(io, "Spec(", s.object, ", lte = ", s.lte, ", ltgrey = ", s.ltgrey, ", ",
@@ -167,3 +233,10 @@ function levels(s::Spec)
     end
     out
 end
+
+"""
+    nlevel(spec) -> Int
+
+Number of explicit energy levels, including the continuum level that ends each ion sequence.
+"""
+nlevel(s::Spec) = (l = levels(s); isempty(l) ? 0 : l[end].nnext)
