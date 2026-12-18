@@ -10,7 +10,7 @@
     LevelData{T}
 
 One energy level as it appears in the file: `energy` in the units given by its size (see
-[`levelenergy`](@ref)), statistical weight `g`, principal quantum number `nquant`, `label`, the ODF flag `ifwop`
+[`measure`](@ref)), statistical weight `g`, principal quantum number `nquant`, `label`, the ODF flag `ifwop`
 (`< 0` for a level merged into a superlevel), the ODF frequency `frodf`, and the model-ion flag `imodl`.
 """
 struct LevelData{T<:Real}
@@ -24,7 +24,7 @@ struct LevelData{T<:Real}
 end
 
 """
-    levelenergy(level, index, iz) -> energy in erg
+    measure(level, index, iz) -> energy in erg
 
 Ionization energy of a level. `index` is the position of the level within its ion (1 for the ground state)
 and `iz` the ionic charge plus one. As in TLUSTY, an energy of 0 means the hydrogenic value for the
@@ -32,7 +32,7 @@ principal quantum number `index`, magnitudes between 1e-7 and 100 are eV, betwee
 Hz. The sign of the input is kept; a negative energy marks a level treated specially in TLUSTY.
 A level with `ifwop < 0` (merged into a superlevel) gets energy 0.
 """
-function levelenergy(l::LevelData, index::Integer, iz::Integer)
+function measure(l::LevelData, index::Integer, iz::Integer)
     l.ifwop < 0 && return 0.0                 # a level merged into a superlevel has no energy of its own
     e = abs(l.energy)
     e0 = e
@@ -49,10 +49,10 @@ const ENERGY_LIMITS = (1e-7, 100.0, 1e7)
 const FREQUENCY_MIN = 1e10    # a frequency below this value is a wavelength in Å
 
 "Statistical weight of a level; 0 in the file means the hydrogenic value `2 index^2`."
-levelweight(l::LevelData, index::Integer) = l.g == 0 ? 2.0 * index^2 : l.g
+weigh(l::LevelData, index::Integer) = l.g == 0 ? 2.0 * index^2 : l.g
 
 "Principal quantum number of a level (0 in the file means the position `index` in the ion) and the LTE flag (negative input)."
-function levelquantum(l::LevelData, index::Integer)
+function quantize(l::LevelData, index::Integer)
     n = l.nquant == 0 ? index : l.nquant
     abs(n), n < 0
 end
@@ -206,44 +206,44 @@ for T in (:LevelData, :CollisionTable, :FitCrossSection, :SixParameterCrossSecti
 end
 
 # frequencies may be given as wavelengths in Angstrom (values below 1e10)
-tofrequency(x::Real) = x < FREQUENCY_MIN ? constants().LIGHT / x : x
+normalize(x::Real) = x < FREQUENCY_MIN ? constants().LIGHT / x : x
 
-function collisions!(d::Deck, ncol::Integer)
+function collide!(d::Deck, ncol::Integer)
     out = CollisionTable{Float64}[]
     for _ in 1:ncol
         h = take!(d, 2)
-        kind, n = parseint(h[1]), parseint(h[2])
-        temps = parsereal.(Float64, take!(d, n))
-        rates = parsereal.(Float64, take!(d, n))
+        kind, n = scan(Int, h[1]), scan(Int, h[2])
+        temps = scan.(Float64, take!(d, n))
+        rates = scan.(Float64, take!(d, n))
         push!(out, CollisionTable(kind, temps, rates))
     end
     out
 end
 
 # the first nine values of a transition record, and the optional tenth (number of collision tables)
-function transitionrecord(vals)
+function decode(vals)
     length(vals) >= 9 || return nothing
     ints = tryparse.(Int, vals[1:7])
     any(isnothing, ints) && return nothing
-    osc = tryparsereal(Float64, vals[8])
-    cpar = tryparsereal(Float64, vals[9])
+    osc = attempt(Float64, vals[8])
+    cpar = attempt(Float64, vals[9])
     (osc === nothing || cpar === nothing) && return nothing
     ncol = length(vals) >= 10 ? something(tryparse(Int, vals[10]), 0) : 0
     (ii, jj, mode, ifancy, icolis, ifrq0, ifrq1) = ints
     (; ii, jj, mode, ifancy, icolis, ifrq0, ifrq1, osc, cpar, ncol)
 end
 
-function innershell!(d::Deck, jup::Integer)
-    et = parsereal(Float64, take!(d, 1)[1])
+function penetrate!(d::Deck, jup::Integer)
+    et = scan(Float64, take!(d, 1)[1])
     v = take!(d, 3)
-    nmax, iz, nsh = parseint(v[1]), parseint(v[2]), parseint(v[3])
-    ss = parsereal(Float64, take!(d, 1)[1])
-    nax = parseint(take!(d, 1)[1])
-    dx = parsereal(Float64, take!(d, 1)[1])
-    b = [parsereal(Float64, take!(d, 1)[1]) for _ in 1:nax]
+    nmax, iz, nsh = scan(Int, v[1]), scan(Int, v[2]), scan(Int, v[3])
+    ss = scan(Float64, take!(d, 1)[1])
+    nax = scan(Int, take!(d, 1)[1])
+    dx = scan(Float64, take!(d, 1)[1])
+    b = [scan(Float64, take!(d, 1)[1]) for _ in 1:nax]
     a = zeros(11, nax)
     for j in 1:nax, i in 1:11
-        a[i, j] = parsereal(Float64, take!(d, 1)[1])
+        a[i, j] = scan(Float64, take!(d, 1)[1])
     end
     InnerShellCrossSection(et, nmax, iz, nsh, ss, dx, b, a)
 end
@@ -264,8 +264,8 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
     levels = LevelData{Float64}[]
     while !eof(d) && (nlevels === nothing ? !startswith(d.records[d.pos], "*") : length(levels) < nlevels)
         v = take!(d, 7)
-        push!(levels, LevelData(parsereal(Float64, v[1]), parsereal(Float64, v[2]), parseint(v[3]), String(v[4]),
-                                parseint(v[5]), parsereal(Float64, v[6]), parseint(v[7])))
+        push!(levels, LevelData(scan(Float64, v[1]), scan(Float64, v[2]), scan(Int, v[3]), String(v[4]),
+                                scan(Int, v[5]), scan(Float64, v[6]), scan(Int, v[7])))
     end
     nlev = length(levels)
     while !eof(d)                               # skip surplus levels and the section label
@@ -282,43 +282,43 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
             d.pos += 1; sawlabel = true
             break
         end
-        vals = listvalues(rec)
+        vals = tokenize(rec)
         if isempty(vals)
             d.pos += 1
             continue
         end
-        t = transitionrecord(vals)
+        t = decode(vals)
         t === nothing && throw(ArgumentError("cannot read continuum transition record: $rec"))
         d.pos += 1
         mode = t.mode
         frequency = nothing
         if abs(mode) > 100
             mode = mode > 0 ? mode - 100 : mode + 100
-            frequency = tofrequency(parsereal(Float64, take!(d, 1)[1]))
+            frequency = normalize(scan(Float64, take!(d, 1)[1]))
         end
         threshold = nothing
         if abs(mode) == 5 || abs(mode) == 15
-            threshold = tofrequency(parsereal(Float64, take!(d, 1)[1]))
+            threshold = normalize(scan(Float64, take!(d, 1)[1]))
         end
         cross = nothing
         if t.ifancy == 15
-            cross = innershell!(d, t.jj)
+            cross = penetrate!(d, t.jj)
             push!(continuum, ContinuumData(t.ii, t.jj, mode, t.ifancy, t.icolis, t.ifrq0, t.ifrq1, t.osc, t.cpar,
                                            frequency, threshold, cross, CollisionTable{Float64}[]))
             continue
         end
         if 2 <= t.ifancy <= 4
-            v = parsereal.(Float64, take!(d, 4))
+            v = scan.(Float64, take!(d, 4))
             cross = FitCrossSection(v...)
         elseif t.ifancy == 6
-            cross = SixParameterCrossSection(Tuple(parsereal.(Float64, take!(d, 6))))
+            cross = SixParameterCrossSection(Tuple(scan.(Float64, take!(d, 6))))
         elseif t.ifancy > 100
             nfit = t.ifancy - 100
-            x = parsereal.(Float64, take!(d, nfit))
-            c = parsereal.(Float64, take!(d, nfit))
+            x = scan.(Float64, take!(d, nfit))
+            c = scan.(Float64, take!(d, nfit))
             cross = TabulatedCrossSection(x, c)
         end
-        cols = collisions!(d, t.ncol)
+        cols = collide!(d, t.ncol)
         push!(continuum, ContinuumData(t.ii, t.jj, mode, t.ifancy, t.icolis, t.ifrq0, t.ifrq1, t.osc, t.cpar,
                                        frequency, threshold, cross, cols))
         nlevels !== nothing && t.ii >= nlev && break
@@ -335,14 +335,14 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
     iip = jjp = 0
     while !eof(d)
         rec = d.records[d.pos]
-        t = transitionrecord(listvalues(rec))
+        t = decode(tokenize(rec))
         t === nothing && break
         d.pos += 1
         ii, jj, mode = t.ii, t.jj, t.mode
         if ispodf >= 1
             repeated = ii == iip && jj == jjp
             if repeated && abs(mode) in (3, 4)
-                collisions!(d, t.ncol)
+                collide!(d, t.ncol)
                 continue
             end
             iip, jjp = ii, jj
@@ -350,7 +350,7 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
         frequency = nothing
         if abs(mode) > 100
             mode = mode > 0 ? mode - 100 : mode + 100
-            frequency = tofrequency(parsereal(Float64, take!(d, 1)[1]))
+            frequency = normalize(scan(Float64, take!(d, 1)[1]))
         end
         if nlevels !== nothing && jj > nlev       # transition to a level that is not used
             if abs(mode) == 2
@@ -359,34 +359,34 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
                 abs(mode) == 1 && take!(d, 1)
                 abs(t.ifancy) == 1 && take!(d, 1)
             end
-            collisions!(d, t.ncol)
+            collide!(d, t.ncol)
             continue
         end
         profile = nothing
         superline = nothing
         if abs(mode) == 2
             v = take!(d, 7)
-            superline = Superline((parseint(v[1]), parseint(v[2]), parseint(v[3])),
-                                  (parsereal(Float64, v[4]), parsereal(Float64, v[5]), parsereal(Float64, v[6])),
-                                  parseint(v[7]))
+            superline = Superline((scan(Int, v[1]), scan(Int, v[2]), scan(Int, v[3])),
+                                  (scan(Float64, v[4]), scan(Float64, v[5]), scan(Float64, v[6])),
+                                  scan(Int, v[7]))
         elseif mode != 0 && abs(mode) != 3 && abs(mode) != 4
             v = take!(d, 5)
-            lcomp, intmod, nf = parselogical(v[1]), parseint(v[2]), parseint(v[3])
-            xmax, tstd = parsereal(Float64, v[4]), parsereal(Float64, v[5])
+            lcomp, intmod, nf = scan(Bool, v[1]), scan(Int, v[2]), scan(Int, v[3])
+            xmax, tstd = scan(Float64, v[4]), scan(Float64, v[5])
             damping = nothing
             if abs(t.ifancy) == 1
-                w = parsereal.(Float64, take!(d, 5))
+                w = scan.(Float64, take!(d, 5))
                 damping = Damping(w...)
             end
             grid = nothing
             if intmod == 4
                 n = xmax < 0 ? nf : 2nf - 1     # XMAX >= 0 (0 means the default 4.55) is doubled to a full profile of 2nf-1 points
-                w = parsereal.(Float64, take!(d, 2n))
+                w = scan.(Float64, take!(d, 2n))
                 grid = (w[1:n], w[n+1:2n])
             end
             profile = LineProfile(lcomp, intmod, nf, xmax, tstd, damping, grid)
         end
-        cols = collisions!(d, t.ncol)
+        cols = collide!(d, t.ncol)
         push!(lines, LineData(ii, jj, mode, t.ifancy, t.icolis, t.ifrq0, t.ifrq1, t.osc, t.cpar,
                               frequency, profile, superline, cols))
     end
@@ -395,10 +395,10 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
     bands = nothing
     if !eof(d) && startswith(d.records[d.pos], "*") && occursin("nergy bands", d.records[d.pos])
         d.pos += 1
-        nev = parseint(take!(d, 1)[1])
-        even = parsereal.(Float64, take!(d, nev))
-        nod = parseint(take!(d, 1)[1])
-        odd = parsereal.(Float64, take!(d, nod))
+        nev = scan(Int, take!(d, 1)[1])
+        even = scan.(Float64, take!(d, nev))
+        nod = scan(Int, take!(d, 1)[1])
+        odd = scan.(Float64, take!(d, nod))
         bands = (even, odd)
     end
 

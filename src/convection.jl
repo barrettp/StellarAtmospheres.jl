@@ -1,30 +1,30 @@
 # Thermodynamics of the LTE gas and the mixing-length convective flux of TLUSTY (ELDENS with ENTENE, TRMDER, CONVEC, CUBIC).
 
-const ABUNDANCE_SMALL = single(1e-15)       # stages with a smaller fraction add nothing to the entropy sums
-const ABUNDANCE_TINY = single(1e-20)
-const CUBIC_TOLERANCE = single(1e-14)      # relative size of the discriminant below which the cubic has a double root
+const ABUNDANCE_SMALL = degrade(1e-15)       # stages with a smaller fraction add nothing to the entropy sums
+const ABUNDANCE_TINY = degrade(1e-20)
+const CUBIC_TOLERANCE = degrade(1e-14)      # relative size of the discriminant below which the cubic has a double root
 const NEWTON_TOLERANCE = 1e-6              # relative change of the root of the cubic that ends the Newton iteration
 const NEWTON_ITERATIONS = 50
-const ENTCON = single(103.973)             # entropy constant of the Sackur-Tetrode expression
-const ENTROPY_ELECTRON = single(11.2622)    # entropy constant of the electrons
-const ENTROPY_H2 = single(1.0487)           # entropy constant of H₂
+const ENTCON = degrade(103.973)             # entropy constant of the Sackur-Tetrode expression
+const ENTROPY_ELECTRON = degrade(11.2622)    # entropy constant of the electrons
+const ENTROPY_H2 = degrade(1.0487)           # entropy constant of H₂
 
 """
-    entene(chemistry, T, ah, anh, anp, ne, rr) -> (energy, entropy)
+    energize(chemistry, T, ah, anh, anp, ne, rr) -> (energy, entropy)
 
 The part of the internal energy (excitation and ionization) and the entropy of the atoms, ions and electrons of
 a gas of temperature `T`, with hydrogen densities `ah` (total), `anh` (neutral) and `anp` (protons), electron
-density `ne`, and `rr` the stage fractions of [`ionization`](@ref) (`ENTENE`). Needs the Irwin partition
+density `ne`, and `rr` the stage fractions of [`ionize`](@ref) (`ENTENE`). Needs the Irwin partition
 functions below 16000 K.
 """
-function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
+function energize(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
     table = c.irwintable
-    table === nothing && throw(ArgumentError("the internal energy needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `chemistry`"))
+    table === nothing && throw(ArgumentError("the internal energy needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `compose`"))
     K = constants()
     tk = K.BOLTZMANN * T
     tkk = tk * T
     tkln15 = 1.5 * log(tk)
-    u, dulog = irwinpf(table, 1, 1, T)
+    u, dulog = partition(table, 1, 1, T)
     u < 2 && (u = 2.0)
     dulog < 0 && (dulog = 0.0)
     alm = 1.5 * log(c.weight[1])
@@ -42,7 +42,7 @@ function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real,
                 if isnan(aden)
                     throw(ArgumentError("the ionization stages of element $i are not available at T = $T"))
                 end
-                u, dulog = irwinpf(table, i, j, T)
+                u, dulog = partition(table, i, j, T)
                 u < 1 && (u = 1.0)
                 dulog < 0 && (dulog = 0.0)
                 energ += (chip * K.EV_LEVEL + tk * dulog) * aden
@@ -57,15 +57,15 @@ function entene(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real,
 end
 
 """
-    thermodynamics(chemistry, id, T, N, anerel = 0) -> (; ne, anerel, rho, energy, entropy)
+    evaluate(chemistry, id, T, N, anerel = 0) -> (; ne, anerel, rho, energy, entropy)
 
 Electron density, mass density, and the energy and entropy per cm³ of the LTE gas at depth `id` for the
-total particle density `N` and temperature `T`: [`electrons`](@ref) with the output of `ELDENS` for the
+total particle density `N` and temperature `T`: [`neutralize`](@ref) with the output of `ELDENS` for the
 internal energy and the entropy. `anerel` is the starting guess of `ne / N`, and the converged value is returned.
 """
-function thermodynamics(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
-    ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrium(c, id, T, N, anerel)
-    energy, entropy = entene(c, T, ah, anh, anp, ne, rr)
+function evaluate(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+    ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrate(c, id, T, N, anerel)
+    energy, entropy = energize(c, T, ah, anh, anp, ne, rr)
     if T < 9000 && ahmol > 0 && uh2 > 0                         # hydrogen molecules
         K = constants()
         tk = K.BOLTZMANN * T
@@ -77,15 +77,15 @@ function thermodynamics(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Rea
 end
 
 """
-    gradients(chemistry, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
+    differentiate(chemistry, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
 
-The thermodynamic derivatives that the convective flux needs, by finite differences of [`thermodynamics`](@ref)
+The thermodynamic derivatives that the convective flux needs, by finite differences of [`evaluate`](@ref)
 (`TRMDER`): returns `(; heatcp, dlrdlt, grdadb, rho, anerel)`, the specific heat at constant pressure,
 `∂ln ρ/∂ln T` at constant total pressure, the adiabatic gradient and the density. `ifentr > 0` takes the
 adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy. Note that, as in TLUSTY, the lower
 pressure point of the difference quotient is displaced by `dift`, not by `difp`.
 """
-function gradients(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
+function differentiate(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
                    difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0)
     P = pg
     tt = (T * (1 + dift), T * (1 - dift), T, T, T)
@@ -96,7 +96,7 @@ function gradients(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau
     for i in 1:5
         te = tt[i]
         ant = pp[i] / (te * constants().BOLTZMANN)
-        th = thermodynamics(c, id, te, ant, anerel)
+        th = evaluate(c, id, te, ant, anerel)
         anerel = th.anerel
         rhon[i] = th.rho
         r4 = (te / T) * (te / T)
@@ -124,13 +124,13 @@ function gradients(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau
 end
 
 """
-    cubic(a, b, del) -> x
+    solve(a, b, del) -> x
 
 The solution `x = √(Δ − Δ_ad)` of the cubic `a x³ + x² + b x = del` for the convective gradient in the
 mixing-length theory (`CUBIC`, without the final step to the gradient itself): the closed form of the cubic,
 and a Newton iteration if that gives an unphysical root.
 """
-function cubic(a::Real, b::Real, del::Real)
+function solve(a::Real, b::Real, del::Real)
     third = 0.333333333333333
     aa = third / a
     bb = b / a
@@ -169,19 +169,19 @@ function cubic(a::Real, b::Real, del::Real)
 end
 
 """
-    mixinglength(chemistry, id, T, ptot, pgas, prad, abros, delta; hmix, grav, flux, aconml, bconml, cconml, kw...) -> NamedTuple
+    mix(chemistry, id, T, ptot, pgas, prad, abros, delta; hmix, grav, flux, aconml, bconml, cconml, kw...) -> NamedTuple
 
 The convective flux of the mixing-length theory (`CONVEC`) for temperature `T`, pressures `ptot`, `pgas`, `prad`,
 Rosseland opacity per gram `abros` and the actual logarithmic temperature gradient `delta`, in a layer where the
 total flux is `flux` (`σT⁴/4π`). The result has the flux `flxcnv` (as `H`) and velocity `vconv`, the coefficients
 `a` and `b` of the cubic, the excess `ddel` of the gradient over the adiabatic one `grdadb`, and the new
-`anerel`. The keywords `kw` are those of [`gradients`](@ref).
+`anerel`. The keywords `kw` are those of [`differentiate`](@ref).
 """
-function mixinglength(c::Chemistry, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
+function mix(c::Chemistry, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
                       hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real, kw...)
     none = (; flxcnv = 0.0, vconv = 0.0, a = 0.0, b = 0.0, ddel = 0.0, grdadb = 0.0, anerel = get(kw, :anerel, 0.0))
     hmix < 0 && return none
-    g = gradients(c, id, T, pg, prad; kw...)
+    g = differentiate(c, id, T, pg, prad; kw...)
     ddel = delta - g.grdadb
     ddel < 0 && return (; none..., ddel, grdadb = g.grdadb, anerel = g.anerel)
     hm = hmix == 0 ? 1.0 : hmix

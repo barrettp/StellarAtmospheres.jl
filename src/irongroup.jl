@@ -6,14 +6,28 @@ const NI_LOW = (NI_LOW4, NI_LOW5, NI_LOW6, NI_LOW7, NI_LOW8, NI_LOW9)
 const NI_HIGH = (NI_HIGH4, NI_HIGH5, NI_HIGH6, NI_HIGH7, NI_HIGH8, NI_HIGH9)
 
 """
-    pffe(ion, T, ne) -> (u, dudt, dudne)
+    Iron
+
+The tag of the partition functions of Fe IV to Fe IX, which [`partition`](@ref) evaluates.
+"""
+struct Iron end
+
+"""
+    Nickel
+
+The tag of the partition functions of Ni IV to Ni IX, which [`partition`](@ref) evaluates.
+"""
+struct Nickel end
+
+"""
+    partition(::Iron, ion, T, ne) -> (u, dudt, dudne)
 
 Partition function of Fe `ion` (4 to 9 for Fe IV to Fe IX) at temperature `T` and electron density `ne`, with its
 derivatives with respect to `T` and `ne`: bilinear interpolation in the tables of Fischel and Sparks (1971) in
 `log T` and the logarithm of the electron pressure, which includes the lowering of the ionization potential
 (`PFFE`). The tables start at 3000 K.
 """
-function pffe(ion::Integer, T::Real, ne::Real)
+function partition(::Iron, ion::Integer, T::Real, ne::Real)
     4 <= ion <= 9 || throw(ArgumentError("PFFE is for Fe IV to Fe IX, not ion $ion"))
     K = constants()
     xen, xmil, xbtz = K.LN10, PF_TEMPERATURE_UNIT, K.BOLTZMANN
@@ -58,13 +72,13 @@ function pffe(ion::Integer, T::Real, ne::Real)
 end
 
 """
-    pfni(ion, T) -> (u, dudt, dudne)
+    partition(::Nickel, ion, T) -> (u, dudt, dudne)
 
 Partition function of Ni `ion` (4 to 9), interpolated linearly in `log U` between the 1000 K steps of a table that sums all
 the levels predicted by Kurucz (1992), without lowering of the ionization potential (`PFNI`). Below 12000 K it is
 the statistical weight of the ground state. The derivative with respect to `ne` is zero.
 """
-function pfni(ion::Integer, T::Real)
+function partition(::Nickel, ion::Integer, T::Real)
     4 <= ion <= 9 || throw(ArgumentError("PFNI is for Ni IV to Ni IX, not ion $ion"))
     T < 12000 && return (NI_GROUND[ion-3], 0.0, 0.0)
     xen, xmil = constants().LN10, PF_TEMPERATURE_UNIT

@@ -4,7 +4,7 @@
 Model stellar atmospheres: a Julia implementation of the non-LTE program TLUSTY (Hubeny and Lanz) and, later,
 of the spectrum synthesis program Synspec.
 
-So far the package contains the specification of a run ([`Spec`](@ref), [`keywords`](@ref)), readers for the
+So far the package contains the specification of a run ([`Spec`](@ref), `parse(Keywords, text)`), readers for the
 Fortran input files, and the model-atmosphere container [`Model`](@ref).
 """
 module StellarAtmospheres
@@ -39,17 +39,16 @@ export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonL
 export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
 export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
-export Chemistry, chemistry, partition, saha, electrons
-export occupation, weights, sabolf, populations
-export gaunt, hephot, heliumcross, photoionization, gfree, mergedcross, Continuum, continuum, means
-export pffe, pfni, ylintp, sbfhmi, sffhmi, hminus, h2plus, irwinmol
-export peach, henry, verner, werner, koester
-export Frequencies, frequencies
-export expint, hopf, interpolate, ltegrey
-export ionization, thermodynamics, gradients, cubic, mixinglength, entene
-export keywords, KEYWORDS, gravity, levels, ndepth, nlevel, hasmolecules, isdisk
-export Constants, constants, constants!, tlusty
-export Level, Transition, Atoms, atoms, isline
-export levelenergy, levelweight, levelquantum
+export Chemistry, compose, partition, balance, neutralize
+export occupy, weigh, populate
+export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
+export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average
+export Frequencies, sample
+export integrate, approximate, interpolate, solve
+export ionize, evaluate, differentiate, mix, energize
+export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
+export Constants, constants, constants!
+export Level, Transition, Atoms, assemble, isline
+export measure, quantize
 
 end # module

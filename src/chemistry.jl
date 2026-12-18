@@ -2,19 +2,19 @@ include("elements.jl")
 include("partitioncoeff.jl")
 
 """
-    single(x) -> Float64
+    degrade(x) -> Float64
 
 The value that TLUSTY computes with for a real literal written without a `D` exponent: such a literal is
 single precision in Fortran, and is widened to double precision only where it meets a double-precision value.
 """
-single(x::Real) = Float64(Float32(x))
+degrade(x::Real) = Float64(Float32(x))
 
 """
-    horner(c, x) -> c[1] + x (c[2] + x (c[3] + …))
+    evaluate(c, x) -> c[1] + x (c[2] + x (c[3] + …))
 
 The polynomial with coefficients `c` in increasing order, by Horner's rule, without fused multiply-adds, in the order of operations of the Fortran fits.
 """
-function horner(c::NTuple{N,<:Real}, x::Real) where {N}
+function evaluate(c::NTuple{N,<:Real}, x::Real) where {N}
     r = c[N]
     for i in N-1:-1:1
         r = c[i] + r * x
@@ -31,7 +31,7 @@ stage, atomic weights, abundances normalized to the reference atom, and the deri
 `ytot` (number of nuclei per reference atom), `wmy` (their mass in units of the hydrogen mass) and `wmm`
 (mean mass per particle in g).
 
-Create with `chemistry(spec)`.
+Create with `compose(spec)`.
 """
 struct Chemistry{T<:Real}
     mode::Vector{Int}
@@ -49,21 +49,21 @@ struct Chemistry{T<:Real}
 end
 
 Base.length(c::Chemistry) = length(c.mode)
-ndepth(c::Chemistry) = length(c.ytot)
+Base.count(c::Chemistry) = length(c.ytot)
 
 function Base.show(io::IO, c::Chemistry)
     n = count(>(0), c.mode)
-    print(io, "Chemistry(", n, " elements, ", count(==(2), c.mode), " explicit, ", ndepth(c), " depths)")
+    print(io, "Chemistry(", n, " elements, ", count(==(2), c.mode), " explicit, ", count(c), " depths)")
 end
 
 """
-    chemistry(spec) -> Chemistry
+    compose(spec) -> Chemistry
 
 Set up the chemical elements of `spec` as `STATE` does for `MODE = 0`: abundances (the solar table, or the
 `abn` of the deck: positive absolute, negative relative to solar, above `1e6` depth dependent), the highest
 ionization stages, and the sums over elements.
 """
-function chemistry(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1, table::Integer = 0,
+function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1, table::Integer = 0,
                    irwin::Integer = 1, irwintable::Integer = 1, molecules::Integer = 0, Tmolecules::Real = 9000.0,
                    kw...) where {T}
     ab = spec.abundances
@@ -124,5 +124,5 @@ function chemistry(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70,
     end
     wmm = wmy .* constants().HMASS ./ ytot
     Chemistry{T}(mode, stage, weight, abund, ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
-                 irwin, molecules, T(Tmolecules), irwin > 0 ? loadirwin(dir, irwintable) : nothing)
+                 irwin, molecules, T(Tmolecules), irwin > 0 ? select(dir, irwintable) : nothing)
 end

@@ -10,48 +10,55 @@ const KEYWORD_DEFAULTS = Dict{Symbol,Real}(k[2] => k[4] for k in KEYWORDS)
 const KEYWORD_SEPARATORS = (' ', '(', ')', '=', '*', '/', ',', '\t')
 
 "Words of a keyword-file record, separated as in the Fortran routine `GETWRD`."
-keywordwords(line::AbstractString) = filter(!isempty, split(line, KEYWORD_SEPARATORS))
+separate(line::AbstractString) = filter(!isempty, split(line, KEYWORD_SEPARATORS))
 
 "The entry of [`KEYWORDS`](@ref) that `word` matches, which is compared with the leading characters of each Fortran keyword."
-function matchkeyword(word::AbstractString)
+function identify(word::AbstractString)
     w = uppercase(word)
     length(w) > 6 && return nothing
     i = findfirst(k -> startswith(uppercase(string(k[1])), w), KEYWORDS)
     i === nothing ? nothing : KEYWORDS[i]
 end
 
-function keywordvalue(k::Tuple, text::AbstractString)
+function extract(k::Tuple, text::AbstractString)
     try
-        k[3] === Int ? parse(Int, text) : parsereal(Float64, text)
+        k[3] === Int ? parse(Int, text) : scan(Float64, text)
     catch
         throw(ArgumentError("invalid value `$text` for keyword $(uppercase(string(k[1])))"))
     end
 end
 
 """
-    keywords(text) -> NamedTuple
+    Keywords
+
+The tag of the keywords of a TLUSTY keyword file: `parse(Keywords, text)` reads them.
+"""
+struct Keywords end
+
+"""
+    parse(Keywords, text) -> NamedTuple
 
 Parse the contents of a TLUSTY keyword file, e.g. `"IFRYB=1, IACC=40"`, into the keywords that it sets, by
 their Julia names: `(rybicki = 1, kantorovich = 40)`. Words alternate between keyword and value; separators are
 blanks, commas, `=`, `*`, `/` and parentheses. A word that is not a keyword is skipped together with the value that
 follows it, as in the Fortran code, and a keyword that occurs twice has its last value. The result can be passed
-to the functions that take keyword arguments, `ltegrey(spec, atoms, chem, freq; keywords(text)...)`; they ignore
+to the functions that take keyword arguments, `solve(spec, atoms, chem, freq; parse(Keywords, text)...)`; they ignore
 the keywords that they do not use. The table of keywords, with the defaults, is [`KEYWORDS`](@ref).
 """
-function keywords(text::AbstractString)
+function Base.parse(::Type{Keywords}, text::AbstractString)
     words = String[]
     for line in eachline(IOBuffer(text))
-        append!(words, keywordwords(line))
+        append!(words, separate(line))
     end
     found = Pair{Symbol,Real}[]
     i = 1
     while i <= length(words)
-        k = matchkeyword(words[i])
+        k = identify(words[i])
         if k === nothing
             i += 2                  # unknown keyword: skip it and its value
         else
             i + 1 <= length(words) || break
-            v = keywordvalue(k, words[i+1])
+            v = extract(k, words[i+1])
             j = findfirst(p -> first(p) == k[2], found)
             j === nothing ? push!(found, k[2] => v) : (found[j] = k[2] => v)
             i += 2
@@ -71,14 +78,14 @@ const FREQUENCY_LYMAN = 3.288e15       # the lowest value of the maximum line fr
 const FREQUENCY_UNIT_TEFF = 1e11       # the maximum line frequency is `νlinemax` times this value times Teff
 
 "The frequency `x` of a keyword in units of `unit`, as `NSTPAR` scales it: a value below 1e6 is in units of `unit`."
-scalefrequency(x::Real, unit::Real) = x < FREQUENCY_LIMIT ? x * unit : x
+scale(x::Real, unit::Real) = x < FREQUENCY_LIMIT ? x * unit : x
 
 """
-    mixcoef(mltype) -> (a, b, c)
+    mix(mltype) -> (a, b, c)
 
 The coefficients of the mixing-length theory that `NSTPAR` sets for the variant `mltype` (2 is ML2).
 """
-mixcoef(mltype::Integer) = mltype == 2 ? (1.0, 2.0, 16.0) : (1 / 8, 1 / 2, 16.0)
+mix(mltype::Integer) = mltype == 2 ? (1.0, 2.0, 16.0) : (1 / 8, 1 / 2, 16.0)
 
 "Whether the ion table of `spec` has the explicit ion H⁻, which `INITIA` takes to switch the additional H⁻ opacity off."
 hasanion(spec) = any(i -> i.ilast == 0 && i.atom == 1 && i.charge == -1, spec.ions)

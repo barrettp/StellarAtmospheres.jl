@@ -25,7 +25,7 @@ struct Disk{T<:Real} <: Object
 end
 
 "Surface gravity in cgs units, using the value of ln(10) that TLUSTY uses."
-gravity(s::Star) = exp(constants().LN10 * s.logg)
+weigh(s::Star) = exp(constants().LN10 * s.logg)
 
 """
     AbundanceSpec(mode, abundance, modpf)
@@ -147,7 +147,7 @@ end
 
 Complete specification of a TLUSTY run: the object (`Star` or `Disk`), the LTE and grey-start flags, the
 chemical elements and the explicit ions. This is what the `.5` input file of the Fortran code contains, without the
-keywords, which are arguments of the functions that use them (see [`keywords`](@ref)). The optional parts of the deck
+keywords, which are arguments of the functions that use them (see `parse(Keywords, text)`). The optional parts of the deck
 are `changes` (population mapping from an old model), `blanketing` and `grid`.
 """
 struct Spec{T<:Real,O<:Object}
@@ -193,12 +193,12 @@ struct IonLevels
 end
 
 """
-    levels(spec) -> Vector{IonLevels}
+    tabulate(spec) -> Vector{IonLevels}
 
 Number the energy levels of the explicit ions, following `INITIA`: the levels of the ions of one element are
 consecutive, and the highest level of an ion is the first level of the next ion.
 """
-function levels(s::Spec)
+function tabulate(s::Spec)
     out = IonLevels[]
     ilev = 0
     atomlast = 0
@@ -234,8 +234,15 @@ function levels(s::Spec)
 end
 
 """
-    nlevel(spec) -> Int
+    Levels
+
+The tag of the energy levels of a model, which `count` takes: `count(spec, Levels())` and `count(model, Levels())`.
+"""
+struct Levels end
+
+"""
+    count(spec, Levels()) -> Int
 
 Number of explicit energy levels, including the continuum level that ends each ion sequence.
 """
-nlevel(s::Spec) = (l = levels(s); isempty(l) ? 0 : l[end].nnext)
+Base.count(s::Spec, ::Levels) = (l = tabulate(s); isempty(l) ? 0 : l[end].nnext)

@@ -21,7 +21,7 @@ const GROUND_WEIGHT = (
     nickel = (2, 1, 2, 1, 6, 9, 4, 9, 6, 1, 2, 1, 6, 9, 4, 9, 6, 1, 10, 21, 28, 25, 6, 25, 28, 21, 10, 21),
 )
 
-function finalweight(atom::Integer, charge::Integer, ilast::Integer)
+function conclude(atom::Integer, charge::Integer, ilast::Integer)
     ilast == 1 && atom > charge || return float(ilast)
     table = atom < 25 ? GROUND_WEIGHT.default : atom == 25 ? GROUND_WEIGHT.manganese :
             atom == 26 ? GROUND_WEIGHT.iron : atom == 28 ? GROUND_WEIGHT.nickel : nothing
@@ -104,7 +104,7 @@ end
 Base.show(io::IO, a::Atoms) = print(io, "Atoms(", length(a.ions), " ions, ", length(a.levels), " levels, ",
     count(isline, a.transitions), " lines and ", count(!isline, a.transitions), " continua)")
 
-function collisioncode(icol::Integer, tables, continuum::Bool)
+function classify(icol::Integer, tables, continuum::Bool)
     isempty(tables) && return icol
     code = sum(2^(t.kind - 1) for t in tables)
     if isodd(code) && (!continuum || icol < 10)
@@ -117,7 +117,7 @@ function collisioncode(icol::Integer, tables, continuum::Bool)
 end
 
 # Oscillator strength of a transition to a merged level: the rest of the series up to NLMX.
-function mergedoscillator(nlow::Integer, njm1::Integer)
+function fuse(nlow::Integer, njm1::Integer)
     f = 0.0
     j20 = min(20, NLMX)
     for j in njm1:j20
@@ -173,7 +173,7 @@ function finish(p::LineProfile{T}, teff) where {T}
 end
 
 """
-    atoms(spec; dir = pwd(), data = path -> read(path, AtomicData; ...)) -> Atoms
+    assemble(spec; dir = pwd(), data = path -> read(path, AtomicData; ...)) -> Atoms
 
 Build the explicit atomic model of `spec`: read the data file of every explicit ion (paths in the ion table are
 relative to `dir`), number the levels and transitions, and apply the option-dependent rules of `RDATA`: the
@@ -184,15 +184,15 @@ the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the h
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, which has no
 single `Teff`, it stays 0.
 """
-function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Integer = 0, sampling::Integer = 0,
+function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Integer = 0, sampling::Integer = 0,
                hydrogenprofile::Integer = 0, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0, νlmin::Real = 1e13,
                νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Integer = 1, irwintable::Integer = 1, kw...)
     sampling = spec.ltgrey ? 0 : sampling                     # NSTPAR: no opacity sampling for the LTE-grey model
-    frlmin = scalefrequency(νlmin, FREQUENCY_UNIT_LINE)
-    frlmax = scalefrequency(νlmax, FREQUENCY_UNIT_CONTINUUM)
+    frlmin = scale(νlmin, FREQUENCY_UNIT_LINE)
+    frlmax = scale(νlmax, FREQUENCY_UNIT_CONTINUUM)
     frlmax == 0 && (frlmax = max(FREQUENCY_UNIT_TEFF * νlinemax * (spec.object isa Star ? spec.object.teff : 0.0), FREQUENCY_LYMAN))
     teff = spec.object isa Star ? spec.object.teff : 0.0
-    ions = levels(spec)
+    ions = tabulate(spec)
     explicit = [i for i in spec.ions if i.ilast == 0]
     nlev = isempty(ions) ? 0 : ions[end].nnext
     levs = Vector{Union{Nothing,Level{Float64}}}(nothing, nlev)
@@ -207,7 +207,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
             k += 1
         elseif ion.ilast > 0 && k > 0
             n = ions[k].nnext
-            levs[n] = Level(ion.label, k, ion.atom, 0.0, finalweight(ion.atom, ion.charge, ion.ilast), 1, false, 0, 0, 0, 0.0)
+            levs[n] = Level(ion.label, k, ion.atom, 0.0, conclude(ion.atom, ion.charge, ion.ilast), 1, false, 0, 0, 0, 0.0)
             nka[ion.atom] = n
         end
     end
@@ -234,15 +234,15 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
         for (j, l) in enumerate(ad.levels)
             l.ifwop < 0 && j != ion.nlevels &&
                 throw(ArgumentError("level $j of $(ion.file) is merged but is not the last level"))
-            n, lte = levelquantum(l, j)
+            n, lte = quantize(l, j)
             ifwop = sampling == 0 && l.ifwop >= 2 ? 0 : l.ifwop
-            e = levelenergy(LevelData(l.energy, l.g, l.nquant, l.label, ifwop, l.frodf, l.imodl), j, il.iz)
+            e = measure(LevelData(l.energy, l.g, l.nquant, l.label, ifwop, l.frodf, l.imodl), j, il.iz)
             imodl, guide = l.imodl, 0
             if imodl > 100
                 guide = imodl - 100 + il.nfirst - 1
                 imodl = 6
             end
-            levs[ii0+j] = Level(l.label, k, ion.atom, e, levelweight(l, j), n, lte || ion.lte, imodl, guide, ifwop, l.frodf)
+            levs[ii0+j] = Level(l.label, k, ion.atom, e, weigh(l, j), n, lte || ion.lte, imodl, guide, ifwop, l.frodf)
             energy[ii0+j] = e
         end
         nki = il.nnext
@@ -264,8 +264,8 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
             if c.threshold !== nothing
                 threshold = c.threshold
                 if k == ielh
-                    ii == 1 && νcutlyman != 0 && (threshold = tofrequency(νcutlyman))
-                    ii == 2 && νcutbalmer != 0 && (threshold = tofrequency(νcutbalmer))
+                    ii == 1 && νcutlyman != 0 && (threshold = normalize(νcutlyman))
+                    ii == 2 && νcutbalmer != 0 && (threshold = normalize(νcutbalmer))
                 end
             end
             ifancy15 = c.ifancy == 15
@@ -292,7 +292,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
                     zz > 2.9 && (sig0 *= 1.5)
                     osc = sig0
                 end
-                icol == 99 || (icol = collisioncode(icol, c.collisions, true))
+                icol == 99 || (icol = classify(icol, c.collisions, true))
             else
                 push!(inner, length(transitions) + 1)
             end
@@ -316,7 +316,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
                     osc = HYDROGENIC_OSCILLATOR[nquant(ii), nquant(jj)] * levs[ii].g / (2.0 * nquant(ii)^2)
                 end
                 if levs[jj].ifwop < 0
-                    osc = mergedoscillator(nquant(ii), nquant(jj - 1))
+                    osc = fuse(nquant(ii), nquant(jj - 1))
                 end
             end
             ifr0, ifr1 = ld.ifrq0, ld.ifrq1
@@ -354,7 +354,7 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
                     end
                 end
             end
-            icol = collisioncode(icol, ld.collisions, false)
+            icol = classify(icol, ld.collisions, false)
             push!(transitions, Transition(k, ii, jj, mode, osc, ld.cpar, icol, fr0, 0.0, ifr0, ifr1, iprof, profile, ld))
         end
     end
@@ -386,5 +386,5 @@ function atoms(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::I
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr
     Atoms{Float64}(ions, [l === nothing ? error("level of an ion is missing") : l for l in levs], transitions, ihydpr,
-                   irwin, irwin > 0 ? loadirwin(dir, irwintable) : nothing)
+                   irwin, irwin > 0 ? select(dir, irwintable) : nothing)
 end

@@ -6,8 +6,8 @@
 # fractions, user-supplied functions and the functions
 # of elements heavier than zinc.
 
-const PARTITION_COULOMB = single(31.321)    # the coefficient of the lowering of the ionization potential in θ = 5040 / T
-const PF_TEMPERATURE_UNIT = single(0.001)   # the O VI table is in units of 1000 K
+const PARTITION_COULOMB = degrade(31.321)    # the coefficient of the lowering of the ionization potential in θ = 5040 / T
+const PF_TEMPERATURE_UNIT = degrade(0.001)   # the O VI table is in units of 1000 K
 const SERIES_START = let s = cumsum(PARTITION_NSERIES); s .- PARTITION_NSERIES .+ 1 end
 const TERM_START = let s = cumsum(PARTITION_NTERMS); s .- PARTITION_NTERMS .+ 1 end
 
@@ -21,16 +21,16 @@ quantum number of the last bound level that is counted.
 function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Integer = 0,
                    table::Union{Nothing,IrwinTable} = nothing)
     (atom <= 0 || stage <= 0) && throw(ArgumentError("user-supplied partition functions are not supported yet"))
-    atom == 26 && 4 <= stage <= 9 && return pffe(stage, T, ne)
-    atom == 28 && 4 <= stage <= 9 && return pfni(stage, T)
+    atom == 26 && 4 <= stage <= 9 && return partition(Iron(), stage, T, ne)
+    atom == 28 && 4 <= stage <= 9 && return partition(Nickel(), stage, T)
     if stage > 5
         atom < stage && return (1.0, 0.0, 0.0)
         atom > 8 && return (Float64(PARTITION_GROUND[atom-stage+1]), 0.0, 0.0)
-        return (pfcno(atom, stage, T, ne), 0.0, 0.0)
+        return (partition(CNO(), atom, stage, T, ne), 0.0, 0.0)
     end
     if irwin > 0 && T < 16000 && stage <= 2
         table === nothing && throw(ArgumentError("Irwin partition functions (iirwin > 0, T < 16000 K) need the data file irwin_orig.dat; give its directory with `dir`"))
-        return (irwinpf(table, atom, stage, T)[1], 0.0, 0.0)
+        return (partition(table, atom, stage, T)[1], 0.0, 0.0)
     end
     atom <= 30 || throw(ArgumentError("partition functions of elements above zinc are not supported yet"))
     i0 = PARTITION_INDEX[stage, atom]
@@ -81,13 +81,21 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
 end
 
 """
-    pfcno(atom, stage, T, ne) -> u
+    CNO
+
+The tag of the partition functions of the high ions of carbon, nitrogen and oxygen, which [`partition`](@ref)
+evaluates.
+"""
+struct CNO end
+
+"""
+    partition(::CNO, atom, stage, T, ne) -> u
 
 Partition functions of the high ions of carbon, nitrogen and oxygen (`PFCNO`): H-like C VI, N VII and
 O VIII with a pressure-ionization cutoff, He-like N VI and O VII (constant 1), and O VI after
 Sparks and Fischel (1971).
 """
-function pfcno(atom::Integer, stage::Integer, T::Real, ne::Real)
+function partition(::CNO, atom::Integer, stage::Integer, T::Real, ne::Real)
     (6 <= atom <= 8 && stage > 5) || throw(ArgumentError("PFCNO gives no partition function for atom $atom, stage $stage"))
     stage > atom && return 1.0
     K = constants()
@@ -124,13 +132,14 @@ function pfcno(atom::Integer, stage::Integer, T::Real, ne::Real)
     elseif izit == 1                              # He-like
         pf = 1.0
     elseif izit == 2                              # O VI
-        pf = T < 18000 ? 2.0 : ovi(T, ne, tk)
+        pf = T < 18000 ? 2.0 : partition(OVI(), T, ne, tk)
     end
     pf
 end
 
 # the O VI table of PFCNO: interpolation in log electron pressure and temperature
-function ovi(T, ne, tk)
+struct OVI end
+function partition(::OVI, T, ne, tk)
     tt, pn = OVI_TEMPERATURE, OVI_PRESSURE
     pne = log10(ne * tk)
     t0 = PF_TEMPERATURE_UNIT * T

@@ -16,12 +16,12 @@ const IRWIN_TSUJI = [2, 5, 12, 4, 8, 7, 6, 9, 11, 10, 29, 50, 59, 46, 133, 52, 1
     65, 414, 61, 191, 62, 109, 40, 66, 214, (0 for _ in 68:187)..., 30, (0 for _ in 189:324)...]
 
 """
-    irwintable(path) -> IrwinTable
+    read(path, IrwinTable) -> IrwinTable
 
 Read an Irwin data file (as `MPARTF` does): the atomic part, and the molecular part in which each row is identified by
 the Tsuji index of [`IRWIN_TSUJI`](@ref).
 """
-function irwintable(path::AbstractString)
+function Base.read(path::AbstractString, ::Type{IrwinTable})
     coef = zeros(6, 3, 92)
     lines = readlines(path)
     k = 3                                    # two header lines
@@ -42,12 +42,12 @@ function irwintable(path::AbstractString)
 end
 
 """
-    irwinmol(table, tsuji, T) -> (u, dulog)
+    partition(table, tsuji, T) -> (u, dulog)
 
 Partition function and `d ln u / d ln T` of the molecule with the Tsuji index `tsuji` (2 is H₂) from the molecular
 part of the Irwin table (`MPARTF` with `indmol > 0`); 1 and 0 above 16000 K.
 """
-function irwinmol(t::IrwinTable, tsuji::Integer, T::Real)
+function partition(t::IrwinTable, tsuji::Integer, T::Real)
     T < 1000 && throw(ArgumentError("Irwin partition functions need T ≥ 1000 K"))
     (T > 16000 || !haskey(t.molecule, tsuji)) && return (T > 16000 ? 1.0 : 0.0, 0.0)
     a = t.molecule[tsuji]
@@ -60,13 +60,13 @@ end
 const IRWIN_GROUND = (2, 1, 2, 1, 6, 9, 4, 9, 6, 1, 2, 1, 6, 9, 4, 9, 6, 1, 10, 21, 28, 25, 6, 25, 28, 21, 10, 21)
 
 """
-    irwinpf(table, atom, stage, T) -> (u, dulog)
+    partition(table, atom, stage, T) -> (u, dulog)
 
 Partition function `u` and `d ln u / d ln T` of the species `atom`, `stage` (1 neutral, 2 once ionized, 3 twice) at
 temperature `T` (`MPARTF`). Above 16000 K, where the tables end, `u` is the statistical weight of the ground state
 (for the lighter elements) and `dulog` is zero.
 """
-function irwinpf(t::IrwinTable, atom::Integer, stage::Integer, T::Real)
+function partition(t::IrwinTable, atom::Integer, stage::Integer, T::Real)
     T < 1000 && throw(ArgumentError("Irwin partition functions need T ≥ 1000 K"))
     if T > 16000
         u = atom <= 28 && stage <= atom ? Float64(IRWIN_GROUND[atom-stage+1]) : 1.0
@@ -84,13 +84,13 @@ end
 const IRWIN_CACHE = Dict{String,IrwinTable}()
 
 """
-    loadirwin(dir, irwtab) -> Union{IrwinTable,Nothing}
+    select(dir, irwtab) -> Union{IrwinTable,Nothing}
 
 The Irwin table of the data file `data/irwin_orig.dat` (`irwtab == 0`) or `data/irwin_bc.dat` in the directory
 `dir`, or `nothing` if the file does not exist. Tables are cached by path.
 """
-function loadirwin(dir::AbstractString, irwtab::Integer)
+function select(dir::AbstractString, irwtab::Integer)
     path = abspath(joinpath(dir, "data", irwtab == 0 ? "irwin_orig.dat" : "irwin_bc.dat"))
     isfile(path) || return nothing
-    get!(() -> irwintable(path), IRWIN_CACHE, path)
+    get!(() -> read(path, IrwinTable), IRWIN_CACHE, path)
 end
