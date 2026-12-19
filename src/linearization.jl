@@ -275,7 +275,7 @@ excluded(::Nothing, n::Integer, d::Integer) = false
 # density, the row of each linearized level or level group that of its population. `kinetics` holds the sums of the rate
 # equations of a non-LTE model and is `nothing` in LTE.
 function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundances, levels, kinetics; bergfc::Real,
-                    hcollisions::Integer, popzero::Real)
+                    hcollisions::Integer, popzero::Real, removed)
     T, ne, heavy = p.T[d], p.ne[d], p.ρ[d] / p.wmm[d]
     pop = view(p.popul, :, d)
     number = p.nf + 1
@@ -312,7 +312,7 @@ function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundance
     b[charge_row, d] = ne - qq * heavy - total
 
     c = (; atoms, abund, levels, R, members, usum, dusumdT, dusumdne)
-    equilibrate!(M, b, d, p, c, kinetics; bergfc, hcollisions, popzero)
+    equilibrate!(M, b, d, p, c, kinetics; bergfc, hcollisions, popzero, removed)
 end
 
 # the conservation of the atoms of the element with the ions `chain`, in row `row`, where `held` are the populations
@@ -415,13 +415,14 @@ without the radiative rates of lines. [`solve`](@ref) gives the corrections of t
 
 The keywords are those of [`integrate`](@ref), `radzero` (a mean intensity below this fraction of the largest
 ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity, which must be zero, and for the rate equations
-`hcollisions` and `popzero` (a level group below this fraction of the atoms of its element is left unchanged).
+`hcollisions`, `popzero` (a level group below this fraction of the atoms of its element is left unchanged) and
+`removed` (the levels emptied at every depth: a group of only such levels is zero and takes no correction).
 Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the frequencies that
 TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
-                   popzero::Real = 1e-20, kw...)
+                   popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
     o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
@@ -443,10 +444,11 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
     press!(M, b, p, e, weigh(spec.object))
     heat!(M, b, p, e, spec.object.teff)
     for d in 1:nd
-        constrain!(M, b, d, p, atoms, abund, levels, e.kinetics; bergfc, hcollisions, popzero)
+        constrain!(M, b, d, p, atoms, abund, levels, e.kinetics; bergfc, hcollisions, popzero, removed)
     end
 
     ψ = vcat(p.J, N', model.temp', model.elec', gather(model.popul, levels))
+    spec.lte || vanish!(ψ, levels, removed, nf + 1 + FIXED_ROWS)
     Linearization(M, b, ψ, e)
 end
 
@@ -454,6 +456,15 @@ end
 gather(popul::AbstractMatrix, levels::AbstractVector{<:Integer}) = popul[levels, :]
 gather(popul::AbstractMatrix, groups::AbstractVector{<:AbstractVector}) =
     [sum(n -> popul[n, d], groups[k]) for k in eachindex(groups), d in axes(popul, 2)]
+
+# a group all of whose levels are emptied has no variable: it is zero and takes no correction
+vanish!(ψ, groups, ::Nothing, offset::Integer) = ψ
+function vanish!(ψ, groups, removed::AbstractVector{Bool}, offset::Integer)
+    for (k, members) in enumerate(groups)
+        all(view(removed, members)) && (ψ[offset+k, :] .= 0)
+    end
+    ψ
+end
 
 # the matrix whose columns are multiplied by the values of their variables, so that the unknowns are relative changes
 function rescale(M::BlockTridiagonal, ψ::AbstractMatrix)

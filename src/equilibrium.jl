@@ -243,7 +243,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
                  refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(),
                  previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
-                 reference::AbstractMatrix = model.popul, kw...)
+                 reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
         throw(ArgumentError("the radiative rates of lines are not implemented yet"))
@@ -280,7 +280,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     kinetics = spec.lte ? nothing :
                Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd)
     table = tabulate(atoms, freq.ν)
-    surveys = spec.lte ? nothing : [survey(atoms, table, model, id; bergfc, popzero2, previous, reference) for id in 1:nd]
+    surveys = spec.lte ? nothing :
+              [survey(atoms, table, model, id; bergfc, popzero2, previous, reference, zeroed) for id in 1:nd]
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
 
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
@@ -301,7 +302,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     end
     if kinetics !== nothing
         invert!(kinetics, atoms, surveys)
-        neglect!(kinetics, atoms, surveys; popzero2)
+        neglect!(kinetics, atoms, surveys; popzero2, zeroed)
         for (point, ij) in enumerate(points)
             add!(kinetics, atoms, table, ij, freq.w[ij], surveys, point; bergfc, index)
         end

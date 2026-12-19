@@ -128,15 +128,18 @@ function invert!(s::Kinetics, atoms::Atoms, surveys)
     s
 end
 
-# the reference levels, and the levels that are negligible by the rates of the linearization (REFLEV in BPOP)
-function neglect!(s::Kinetics, atoms::Atoms, surveys; popzero2::Real)
+# the reference levels, and the levels that are negligible by the rates of the linearization (REFLEV in BPOP) unless
+# `zeroed` says which to leave out
+function neglect!(s::Kinetics, atoms::Atoms, surveys; popzero2::Real,
+                  zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing)
     for (id, d) in enumerate(surveys)
         rates = Rates(view(s.rates.up, :, id), view(s.rates.down, :, id))
         s.replaced[:, id] .= d.replaced
         for chain in group(atoms)
             span = first(chain).nfirst:last(chain).nnext
             ref = first(span) - 1 + findfirst(view(d.replaced, span))
-            s.zeroed[span, id] .= neglect(atoms, chain, ref, d.ne, d.sbf, rates; popzero2)
+            s.zeroed[span, id] .= zeroed === nothing ? neglect(atoms, chain, ref, d.ne, d.sbf, rates; popzero2) :
+                                  view(zeroed, span, id)
         end
     end
     s
@@ -148,7 +151,7 @@ excluded(s::Kinetics, n::Integer, d::Integer) = s.zeroed[n, d]
 # The rate equations of the level groups at depth d, with the conservation of the atoms in the rows of the groups of
 # the reference levels (BPOP). The derivatives hold the radiation field fixed, except for what `s` has added to it.
 function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real, hcollisions::Integer,
-                      popzero::Real)
+                      popzero::Real, removed::Union{Nothing,AbstractVector{Bool}})
     K = constants()
     (; atoms, abund, levels, R) = c
     T, ne = p.T[d], p.ne[d]
@@ -165,16 +168,18 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
     index = assign(levels, length(pop))
     share(n) = R[FIXED_ROWS+index[n], FIXED_ROWS+n]
 
-    # the groups that are negligible in their element hold no atoms
+    # the groups that are negligible in their element hold no atoms, and like them the emptied ones have no correction
     held = collect(float(eltype(pop)), pop)
     empty, void = falses(length(levels)), falses(length(levels))
     for (k, members) in enumerate(levels)
         atom = atoms.ions[atoms.levels[first(members)].ion].atom
         total = p.ρ[d] / p.wmm[d] * abund.abundance[atom, d] / abund.ytot[d]
         n = sum(i -> pop[i], members)
-        (n > 0 && n / total >= popzero) && continue
-        empty[k], void[k] = true, n <= 0
-        held[members] .= 0
+        gone = removed !== nothing && all(view(removed, members))
+        negligible = !(n > 0 && n / total >= popzero)
+        (gone || negligible) || continue
+        empty[k], void[k] = true, gone || n <= 0
+        negligible && (held[members] .= 0)
     end
 
     for chain in group(atoms)
@@ -221,7 +226,8 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
             M.B[row, number+v, d] += s.B[v, k, d]
         end
         # A negligible group loses its derivatives by the populations only, as in TLUSTY. One with no atoms enters no
-        # other equation and gets no correction; TLUSTY takes it out of the system where it has none at any depth.
+        # other equation and gets no correction; TLUSTY takes an emptied one out of the system, after summing the
+        # other equations with the populations that it has gained since.
         empty[k] || continue
         M.B[row, void[k] ? Colon() : column.(eachindex(levels)), d] .= 0
         M.B[row, row, d] = 1
