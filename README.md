@@ -43,6 +43,7 @@ end
 | the lower pressure point of the convective derivatives is displaced by `dift` | by `difp` |
 | a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
 | the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
+| the linearized equations (`integrate`, `differentiate`) have a Klein-Nishina correction of the electron scattering, which the formal solutions of the lambda iterations do not | Thomson scattering in both |
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
@@ -50,8 +51,9 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 ## Status
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
-as are the LTE-grey starting model of a star without molecules and the solution of the transfer equation for it. The
-iterations to a converged model are not implemented yet.
+as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the sums
+over frequency of the linearized equations. The linearized equations themselves and the iterations to a converged model
+are not implemented yet.
 
 ```julia
 using StellarAtmospheres
@@ -153,6 +155,16 @@ the diagonal approximate lambda operator at every frequency and depth, and the f
 accuracy of the method itself: the Feautrier system is ill conditioned at small optical depths, and both programs differ
 from a high-precision solution by a few times 1e-9. Other formal solvers, external irradiation and disks are not
 implemented.
+
+`integrate(Feautrier(), spec, atoms, abund, model, freq)` sums over the frequencies that the approximate lambda operator
+treats, as `ALIST2` and `ALIFR1` do in TLUSTY's first iteration of an LTE model: an `Equilibrium` with the net cooling
+of the integral form of the radiative equilibrium, the flux of its differential form, the radiative force, their
+derivatives with respect to the temperature, the electron density and the populations of the linearized levels, and the
+Rosseland depth that divides the two forms. `linearize(atoms)` gives those levels and `linearize(atoms, freq)` the
+frequencies whose mean intensities stay linearization variables. The derivatives of the opacity at one depth are
+`differentiate(atoms, table, T, …)`, a `Gradient`; `relate` gives how the other level populations follow the linearized
+ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The radiative rates, the
+linearization of non-LTE levels, the tridiagonal operator and the derivatives of line opacities are not implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine

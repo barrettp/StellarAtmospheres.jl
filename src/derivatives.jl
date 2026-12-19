@@ -1,0 +1,178 @@
+# The derivatives of the continuum opacity and emissivity with respect to the temperature, the electron density and
+# the populations of the linearized levels, after OPACFD of TLUSTY, and the choice of the linearized levels and
+# frequencies (LEVSET, REFLEV, INIFRC). Only the linearization of an LTE model is implemented.
+
+const SAHA_EXPONENT = 1.5         # the Saha-Boltzmann factor goes as T^(-3/2)
+const ALL_POINTS = 100            # a linearized range of a continuum that ends here or later takes in all higher points
+const COMPTON = 8.0935e-21        # h / mₑc² in Hz⁻¹ (XCON of COMSET)
+
+# the rows of the derivative matrices: temperature, electron density and then the levels
+const TEMPERATURE_ROW = 1
+const ELECTRON_ROW = 2
+const FIXED_ROWS = 2
+
+"""
+    Gradient
+
+The derivatives `χ` of the extinction (absorption less stimulated emission plus scattering) and `η` of the thermal
+emissivity, per cm³, at one depth point. They are matrices (variable, frequency); the variables are the temperature,
+the electron density and then the populations of the linearized levels, in the order of [`linearize`](@ref)`(atoms)`.
+"""
+struct Gradient{T<:Real}
+    χ::Matrix{T}
+    η::Matrix{T}
+end
+
+Base.show(io::IO, g::Gradient) = print(io, "Gradient(", size(g.χ, 1), " variables at ", size(g.χ, 2), " frequencies)")
+
+# The cross-section of the electron scattering in the linearized equations. COMSET gives the array SIGEC, which OPACFD
+# uses, the Klein-Nishina correction of first order even without Compton scattering (ICOMPT = 0); OPACF1, which the
+# formal solutions of the lambda iterations use, keeps the Thomson cross-section.
+scatter(::Corrected, ν::Real) = constants().THOMSON
+scatter(::Tlusty208, ν::Real) = constants().THOMSON * (1 - 2 * COMPTON * ν)
+
+"""
+    linearize(atoms) -> Vector{Int}
+
+The levels whose populations are linearization variables for an LTE model (`LEVSET` with `iflev = 1`): the ground
+level of each explicit ion and the level above the last one. The other levels follow these (see [`relate`](@ref)).
+"""
+linearize(atoms::Atoms) = sort!(unique!(Int[n for ion in atoms.ions for n in (ion.nfirst, ion.nnext)]))
+
+"""
+    linearize(atoms, freq) -> Vector{Int}
+
+The points of the frequency grid at which the mean intensity is a linearization variable (`IJALI = 0`): those next
+to the ionization edges that the continua of the data files ask for (subroutine `INIFRC`). The approximate lambda
+operator treats all the others.
+"""
+function linearize(atoms::Atoms, freq::Frequencies)
+    points = Int[]
+    for tr in atoms.transitions
+        (isline(tr) || isempty(tr.points)) && continue
+        j₀ = freq.level[tr.lower] + 1                      # the points are counted back from the edge of the level
+        if last(tr.points) < ALL_POINTS
+            append!(points, (j₀ - k for k in tr.points if 1 <= j₀ - k <= length(freq)))
+        else
+            append!(points, 1:min(j₀, length(freq)))
+        end
+    end
+    sort!(unique!(points))
+end
+
+"""
+    relate(atoms, levels, T, ne, pop) -> Matrix
+
+How the temperature, the electron density and the populations of all levels depend on the linearization variables of
+an LTE model at one depth: the matrix (variable, temperature, electron density and level) that turns derivatives with
+respect to all level populations into those with respect to the variables, `levels` = [`linearize`](@ref)`(atoms)`.
+
+A level that is not linearized keeps its Saha-Boltzmann ratio to the reference level of its atom, the ground level of
+the most populated ion or the highest level (`refmode = 1`), so that its population changes with that of the
+reference level, with the temperature and with the electron density (`REFLEV`, `LEVGRP`, `OPAINI`).
+"""
+function relate(atoms::Atoms, levels::AbstractVector{<:Integer}, T::Real, ne::Real, pop::AbstractVector)
+    kT = constants().BOLTZMANN * T
+    nlevel = length(atoms.levels)
+    R = zeros(FIXED_ROWS + length(levels), FIXED_ROWS + nlevel)
+    R[TEMPERATURE_ROW, TEMPERATURE_ROW] = R[ELECTRON_ROW, ELECTRON_ROW] = 1
+    row = Dict(n => FIXED_ROWS + k for (k, n) in enumerate(levels))
+    for (n, r) in row
+        R[r, FIXED_ROWS+n] = 1
+    end
+    saha(n) = -(SAHA_EXPONENT + atoms.levels[n].E / kT) / T      # ∂ ln(Saha-Boltzmann factor) / ∂T
+    stage = zeros(Int, nlevel)        # ionizations from a level to the highest one of its atom
+    slope = zeros(nlevel)             # ∂ ln(population / that of the highest level) / ∂T
+    for atom in unique(i.atom for i in atoms.ions)
+        chain = [i for i in atoms.ions if i.atom == atom]
+        span = first(chain).nfirst:last(chain).nnext
+        above = 0.0
+        for (k, ion) in enumerate(reverse(chain))
+            for n in ion.nfirst:ion.nlast
+                stage[n], slope[n] = k, above + saha(n)
+            end
+            above += saha(ion.nfirst)
+        end
+        stage[last(span)], slope[last(span)] = 0, 0.0
+
+        ref, most = first(span), 0.0
+        for n in span
+            pop[n] >= most && ((ref, most) = (n, pop[n]))
+        end
+        ref == last(span) || (ref = chain[findfirst(i -> i.nfirst <= ref <= i.nlast, chain)].nfirst)
+        pop[ref] > 0 || continue
+        for n in span
+            haskey(row, n) && continue
+            R[row[ref], FIXED_ROWS+n] = pop[n] / pop[ref]
+            R[TEMPERATURE_ROW, FIXED_ROWS+n] = pop[n] * (slope[n] - slope[ref])
+            R[ELECTRON_ROW, FIXED_ROWS+n] = pop[n] * (stage[n] - stage[ref]) / ne
+        end
+    end
+    R
+end
+
+# the derivatives that `sweep` collects, with respect to the temperature, the electron density and all populations
+struct Tally{T<:Real,V<:AbstractVector}
+    temp::T
+    ne::T
+    pop::V
+    χ::Matrix{T}
+    η::Matrix{T}
+end
+
+# a continuum: its absorption is proportional to the population of the lower level, its emission to that of the upper
+# one and to the electron density
+function tally!(s::Tally, ij::Integer, tr::Transition, σ::Real, emission::Real)
+    s.η[TEMPERATURE_ROW, ij] -= emission * (SAHA_EXPONENT + tr.ν * constants().HK / s.temp) / s.temp
+    s.η[ELECTRON_ROW, ij] += emission / s.ne
+    s.pop[tr.upper] != 0 && (s.η[FIXED_ROWS+tr.upper, ij] += emission / s.pop[tr.upper])
+    s.pop[tr.lower] != 0 && (s.χ[FIXED_ROWS+tr.lower, ij] += σ)
+    nothing
+end
+
+# free-free absorption of an ion, proportional to the electron density and the population of the next ion
+function tally!(s::Tally, ij::Integer, ion::IonLevels, off::Real, decay::Real)
+    for d in (s.χ, s.η)
+        d[TEMPERATURE_ROW, ij] -= off * decay
+        d[ELECTRON_ROW, ij] += off / s.ne
+        s.pop[ion.nnext] != 0 && (d[FIXED_ROWS+ion.nnext, ij] += off / s.pop[ion.nnext])
+    end
+    nothing
+end
+
+# the stimulated emission, as `sweep` applies it to the sum `e`: the absorption loses e exp(-hν/kT), the emissivity
+# is e exp(-hν/kT) times `B` = 2hν³/c²
+function stimulate!(s::Tally, ij::Integer, e::Real, ν::Real, xkf::Real, B::Real)
+    s.η[TEMPERATURE_ROW, ij] += e * ν * constants().HK / s.temp^2
+    for x in axes(s.χ, 1)
+        s.χ[x, ij] -= s.η[x, ij] * xkf
+        s.η[x, ij] *= B * xkf
+    end
+    nothing
+end
+
+"""
+    differentiate(atoms, table, T, ne, pop, wop, wnhint, g, sbf; levels = linearize(atoms), kw...)
+        -> (Continuum, Gradient)
+
+The continuum opacity and emissivity that [`absorb`](@ref) gives for the same arguments, and their derivatives with
+respect to the linearization variables (subroutine `OPACFD`). With the behaviour [`Tlusty208`](@ref) the electron
+scattering, in `abso` and `scat`, has the Klein-Nishina correction of first order, which `OPACFD` applies. As there, the temperature dependence of the Gaunt
+factors, of the occupation probabilities and of the additional sources of `OPADD` is neglected, and so are the
+derivatives of the scattering coefficient other than that of the Thomson scattering.
+"""
+function differentiate(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector,
+                       wop::AbstractVector, wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector;
+                       levels::AbstractVector{<:Integer} = linearize(atoms), kw...)
+    n, nx = length(table.ν), FIXED_ROWS + length(atoms.levels)
+    s = Tally(float(T), float(ne), pop, zeros(nx, n), zeros(nx, n))
+    b = behaviour()
+    σₑ = [scatter(b, ν) for ν in table.ν]
+    s.χ[ELECTRON_ROW, :] .= σₑ
+    c = sweep(s, atoms, table, T, ne, pop, wop, wnhint, g, sbf; kw...)
+    Δ = ne .* (σₑ .- constants().THOMSON)
+    c.abso .+= Δ
+    c.scat .+= Δ
+    R = relate(atoms, levels, T, ne, pop)
+    c, Gradient(R * s.χ, R * s.η)
+end

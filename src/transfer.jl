@@ -66,6 +66,7 @@ vectors.
   (`ALI1`)
 - `fH`, `fHlower`: the factors H/J at the surface and at the lower boundary (`FH`, `FHD`)
 - `H`: Eddington flux at the surface (`FLUX`)
+- `q₀`: flux weight of the radiation that leaves above the first point, H = fH J₁ - q₀ S₁ (`Q0`)
 """
 struct Radiation{A<:AbstractArray,B}
     J::A
@@ -74,6 +75,7 @@ struct Radiation{A<:AbstractArray,B}
     fH::B
     fHlower::B
     H::B
+    q₀::B
 end
 
 Base.show(io::IO, r::Radiation{<:AbstractVector}) = print(io, "Radiation(", length(r.J), " depths)")
@@ -211,7 +213,43 @@ function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::Abst
         e = a[id] / (b[id] - c[id] * e)
     end
     H = fH * J[1] - source[1] * q₀
-    Radiation(J, fK, Λ, fH, fHlower, H)
+    Radiation(J, fK, Λ, fH, fHlower, H, q₀)
+end
+
+"""
+    solve(Feautrier(), angles, ν::AbstractVector, m, T, ρ, χ, η, σ) -> Radiation
+
+The radiation field at the frequencies `ν`, for matrices (frequency, depth) `χ`, `η` and `σ`.
+"""
+function solve(method::Feautrier, angles::Angles, ν::AbstractVector, m::AbstractVector, T::AbstractVector,
+               ρ::AbstractVector, χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix)
+    nν, nd = length(ν), length(m)
+    size(χ) == size(η) == size(σ) == (nν, nd) || throw(DimensionMismatch("expected $nν frequencies at $nd depths"))
+    J, fK, Λ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
+    fH, fHlower, H, q₀ = zeros(nν), zeros(nν), zeros(nν), zeros(nν)
+    for ij in 1:nν
+        r = solve(method, angles, ν[ij], m, T, ρ, view(χ, ij, :), view(η, ij, :), view(σ, ij, :))
+        J[ij, :], fK[ij, :], Λ[ij, :] = r.J, r.fK, r.Λ
+        fH[ij], fHlower[ij], H[ij], q₀[ij] = r.fH, r.fHlower, r.H, r.q₀
+    end
+    Radiation(J, fK, Λ, fH, fHlower, H, q₀)
+end
+
+# the settings of the formal solution for which only one value is implemented
+function restrict(spec::Spec; scheme, lowerbc, λcorrection, ali, Trad)
+    spec.object isa Star || throw(ArgumentError("the radiative transfer of accretion disks is not implemented"))
+    scheme == 0 || throw(ArgumentError("only the Feautrier method (isplin = 0) is implemented"))
+    0 < lowerbc < 4 || throw(ArgumentError("lower boundary condition ibc = $lowerbc is not implemented"))
+    λcorrection == 3 || throw(ArgumentError("Λ* correction ilmcor = $λcorrection is not implemented"))
+    ali <= 5 || throw(ArgumentError("the tridiagonal approximate lambda operator (ifali ≥ 6) is not implemented"))
+    Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
+end
+
+# the keywords of `absorb` for the model of `spec`
+function choose(spec::Spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
+    (; ffedge = ifmoff > 0, bergfc, irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
+     ioph2p = spec.object.teff > 15000 ? 0 : h2plus)
 end
 
 """
@@ -229,13 +267,8 @@ function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::
                scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3, ali::Integer = 5, Trad::Real = 0.0,
                bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1,
                rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, kw...)
-    spec.object isa Star || throw(ArgumentError("the radiative transfer of accretion disks is not implemented"))
-    scheme == 0 || throw(ArgumentError("only the Feautrier method (isplin = 0) is implemented"))
-    0 < lowerbc < 4 || throw(ArgumentError("lower boundary condition ibc = $lowerbc is not implemented"))
-    λcorrection == 3 || throw(ArgumentError("Λ* correction ilmcor = $λcorrection is not implemented"))
-    ali <= 5 || throw(ArgumentError("the tridiagonal approximate lambda operator (ifali ≥ 6) is not implemented"))
-    Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
-    hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
+    restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
+    sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
 
     nν, nd = length(freq), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
@@ -245,23 +278,12 @@ function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::
         T, ne = model.temp[id], model.elec[id]
         wop, wn = weigh(atoms, ne, T; bergfc = bergfc)
         sbf, _, g = balance(atoms, ne, T, wn)
-        c = absorb(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; ffedge = ifmoff > 0,
-                   bergfc = bergfc, irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
-                   ioph2p = spec.object.teff > 15000 ? 0 : h2plus)
+        c = absorb(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; sources...)
         # OPACF0 has only Thomson scattering in the extinction; the transfer equation needs all scattering (OPACF1)
         χ[:, id] .= c.abso .+ (c.scat .- ne * thomson)
         η[:, id] .= c.emis
         σ[:, id] .= c.scat
     end
 
-    angles = Angles(nμ)
-    J, fK, Λ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
-    fH, fHlower, H = zeros(nν), zeros(nν), zeros(nν)
-    for ij in 1:nν
-        r = solve(method, angles, freq.ν[ij], model.dm, model.temp, model.dens, view(χ, ij, :), view(η, ij, :),
-                  view(σ, ij, :))
-        J[ij, :], fK[ij, :], Λ[ij, :] = r.J, r.fK, r.Λ
-        fH[ij], fHlower[ij], H[ij] = r.fH, r.fHlower, r.H
-    end
-    Radiation(J, fK, Λ, fH, fHlower, H)
+    solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ)
 end
