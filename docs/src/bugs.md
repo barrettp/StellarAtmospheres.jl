@@ -27,6 +27,7 @@ the program; see [Design](design.md).
 | the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
 | the derivatives of the rates upward out of a continuum leave out the occupation probability of the upper level (`linearize` in non-LTE) | they keep it, as the rate matrix does |
 | the approximate Stark profile of a He II line with a narrow Doppler core takes the crossover to its wings from whatever was computed before it (`DIVSTR`, `tabulate`): up to 60 per cent in a few profiles, 2 per cent in the mean intensity | its own crossover |
+| the profiles of the lines are computed once, from the model that the iterations start with (`converge`): recomputing them changes the converged `hhe35nl` model by up to 0.5% in temperature and densities and 33% in some populations | from every model |
 | the van der Waals width of a Voigt line takes the number of the atom among the explicit ones for its atomic number | the atomic number |
 | the opacity distribution functions of the merged superlines of hydrogen are stored with an index that is never set (`ODFHYD`, `tabulate`), so these lines neither absorb nor emit: with the index corrected, TLUSTY's converged `hhe35nl` model is 516 K (1.6%) hotter at the surface, a difference that falls to 0.1% at a column mass of 0.06 g cm⁻² | stored |
 
@@ -40,11 +41,11 @@ the program; see [Design](design.md).
 | Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`, `ibf` 50 to 99); evaluating one of these, or a user-defined or unknown switch, throws |
 | Frequency grid | lines with opacity distribution functions (mode 3 or 4, either sign), the grids of opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks, lines with Compton scattering |
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, opacity sampling |
-| LTE-grey model | turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
+| LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
 | Radiative transfer | other formal solvers, external irradiation, disks |
 | Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator; convection and microturbulence |
 | Frequency sums | leaving line frequencies out of the hydrostatic sum where the radiative force is large (`RADPRE`) |
-| Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach); iterating a model with lines that are not in detailed balance, out of LTE |
+| Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
 | Other programs | accretion disks, spectrum synthesis (Synspec) |

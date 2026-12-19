@@ -21,7 +21,8 @@ result.history                        # the largest relative change of each iter
 ```
 
 For a non-LTE `spec`, `converge` runs the usual chain in memory: the LTE-grey model, the LTE iterations and then the
-non-LTE ones, with no model files between them (see *Iterating to a converged model* below).
+non-LTE ones, with no model files between them (see *Iterating to a converged model* below). `converge(Feautrier(),
+spec; dir, kw...)` makes the atoms, abundances and frequencies itself; with lines it is the call to use (see *Lines*).
 
 ## Inputs
 
@@ -202,6 +203,10 @@ once when no temperature changes by more than 1 per cent), linearizes, and takes
 totals of the solution, with the levels of a group sharing its total as before. After the first iteration the levels
 that are negligible at every depth are emptied (`PZERT`), and the choice of negligible levels is kept from then on.
 
+With lines on the grid, `converge` takes the grid as `sample` gives it and selects the lines before the first iteration
+(see *Lines*). Every model has its own line profiles; with `Tlusty208()` all have those of the starting model, as in
+TLUSTY.
+
 ## Lines
 
 Lines that are not in detailed balance have points on the frequency grid. Their profiles
@@ -231,8 +236,17 @@ integrate(Feautrier(), lspec, latoms, labund, start, grid; previous = rates, pro
 ```
 
 For the rates and sums that TLUSTY takes, pass the grid and profiles that `select` returns. Without `profiles` those of
-the model are computed, with every point of the grid. `linearize` takes `profiles` in the same way. Out of LTE,
-`converge` does not take such lines yet.
+the model are computed, with every point of the grid. `linearize` takes `profiles` in the same way.
+
+A converged model with these lines takes three stages, as with TLUSTY: LTE, then non-LTE with every line in detailed
+balance, then non-LTE with the lines. One call runs them all, and `start` leads back through them:
+
+```julia
+full = converge(Feautrier(), lspec; dir, lkw...)
+full.model                  # non-LTE with lines
+full.start.model            # non-LTE with the lines in detailed balance
+full.start.start.model      # LTE
+```
 
 ## Physical constants and TLUSTY's behaviour
 

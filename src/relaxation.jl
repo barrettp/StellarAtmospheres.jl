@@ -27,7 +27,7 @@ function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abu
                 freq::Frequencies; loops::Integer, reused::Bool, kept::Bool, zeroing::Bool, popzero::Real, kw...)
     zeroed = zeroing ? nothing : s.zeroed
     for _ in 1:loops
-        s.rates = irradiate(method, spec, atoms, model, freq; previous = s.rates, zeroed, kw...)
+        s.rates = irradiate(method, spec, atoms, model, freq; previous = s.rates, zeroed, abund, kw...)
         reference = reused ? s.reference : model.popul
         popul = populate(atoms, abund, model, s.rates; kw..., reference, zeroed, popzero = kept ? popzero : 0.0)
         kept && !zeroing && (s.zeroed .|= popul .== 0)

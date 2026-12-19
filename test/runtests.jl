@@ -1727,6 +1727,50 @@ end
     end
 end
 
+@testset "Iterations with lines" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    theirs(name) = read(joinpath(REF, "hhe", "hhe35$name.7"), Model)
+    agrees(m, t) = all(all(isapprox.(getfield(m, f), getfield(t, f); rtol = 1e-5)) for f in (:temp, :elec, :dens)) &&
+                   all(isapprox.(m.popul, t.popul; rtol = 2e-4, atol = 1e-10))
+
+    # the three runs of TLUSTY, from the specification alone
+    c = converge(Feautrier(), spec; dir = REF, kw...)
+    @testset "the chain against TLUSTY" begin
+        @test c.converged && c.start.converged && c.start.start.converged && c.start.start.start === nothing
+        @test length.((c.start.start.history, c.start.history, c.history)) == (11, 20, 28)
+        # the largest relative changes of all variables in TLUSTY's log of the run with lines, to three digits
+        changes = [1.16, 0.714, 0.938, 3.32, 4.55, 4.15, 0.188, 0.105, 0.0849, 0.0696, 0.0494, 0.0389, 0.032, 0.0262,
+                   0.0231, 0.0178, 0.0142, 0.0113, 0.0101, 0.00755, 0.00585, 0.00452, 0.00379, 0.00278, 0.00211,
+                   0.0016, 0.00135, 0.000979]
+        @test all(isapprox.([h.change for h in c.history], changes; rtol = 1e-2))
+        @test agrees(c.start.start.model, theirs("lt"))
+        @test agrees(c.start.model, theirs("nc"))
+        @test agrees(c.model, theirs("nl"))
+    end
+
+    @testset "lines and profiles" begin
+        a = assemble(spec; dir = REF, kw...)
+        abund = compose(spec; dir = REF, kw...)
+        freq = sample(spec, a; kw...)
+        model = theirs("nc")
+        selected, profiles = select(Feautrier(), spec, a, model, freq,
+                                    tabulate(spec, a, abund, model, freq; kw...); kw...)
+        first_(f; kws...) = converge(Feautrier(), spec, a, abund, model, f; kw..., niter = 1, kws...)
+        # the iterations select the lines themselves, unless the profiles of the grid are given
+        @test first_(freq).model.temp == first_(selected; profiles).model.temp
+        # with the corrected behaviour every model has its own profiles
+        second(held) = converge(Feautrier(), spec, a, abund, model, selected; kw..., niter = 2, profiles = held)
+        try
+            behaviour!(Corrected())
+            own, kept = second(nothing), second(profiles)
+            @test all(h -> isfinite(h.change), own.history)
+            @test own.model.temp != kept.model.temp
+        finally
+            behaviour!(Tlusty208())
+        end
+    end
+end
+
 @testset "Line rates" begin
     S = StellarAtmospheres
     spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
@@ -1936,11 +1980,10 @@ end
         @test radiative == sort(profiles.transitions)
         @test all(iszero, R.up[setdiff(lines, radiative), :])          # collisions only
         @test all(!iszero, R.up[radiative, 35])
-        # the sums of the linearization take these lines, and compute their profiles unless given; the iterations,
-        # which are not yet checked, do not
+        # the sums of the linearization take these lines, and compute their profiles unless given
         @test integrate(Feautrier(), spec, a, abund, model, grid; kw...).hydrostatic.value ==
               integrate(Feautrier(), spec, a, abund, model, grid; profiles = all_, kw...).hydrostatic.value
-        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, model, freq; kw...)
+        # without a model the stages before the lines come first, which need other atoms and frequencies
         @test_throws ArgumentError converge(Feautrier(), spec, a, abund, freq; kw...)
         # without profiles those of the model are computed, unselected
         @test irradiate(Feautrier(), spec, a, model, grid; kw...).up ==
