@@ -39,7 +39,7 @@ Base.count(m::Model, ::Levels) = size(m.popul, 1)
 hasmolecules(m::Model) = !isempty(m.totn)
 isdisk(m::Model) = !isempty(m.zd)
 
-Base.:(==)(a::Model, b::Model) = all(getfield(a, f) == getfield(b, f) for f in fieldnames(Model))
+@compare Model
 Base.isapprox(a::Model, b::Model; kw...) =
     all(isapprox(getfield(a, f), getfield(b, f); kw...) for f in fieldnames(Model))
 

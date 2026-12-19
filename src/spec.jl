@@ -138,9 +138,7 @@ struct DepthGrid{T<:Real}
     values::Vector{T}
 end
 
-for T in (:WindBlanketing, :DepthGrid)
-    @eval Base.:(==)(a::$T, b::$T) = all(getfield(a, f) == getfield(b, f) for f in fieldnames($T))
-end
+@compare WindBlanketing DepthGrid
 
 """
     Spec{T,O}

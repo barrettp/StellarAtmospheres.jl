@@ -275,7 +275,7 @@ A bound-free transition record. `lower` and `upper` are level numbers within the
 the continuum level, `>= 1000` for charge-exchange and inner-shell records). `mode` is the TLUSTY switch for the
 treatment of the radiative rates, `xsection` the photoionization cross-section, `collision` the switch `ICOL` of the
 formula for the collision rate, `linear` the range of the frequency points of the continuum that are linearized
-(empty if none) and `c₀` the collision parameter (`OSC0`). `ν` is an explicitly given threshold frequency (Hz),
+(empty if none) and `σ₀` the cross-section at threshold in cm² that the collision formulas use (`OSC0`). `ν` is an explicitly given threshold frequency (Hz),
 `νcut` the frequency of a pseudo-continuum edge (for |`mode`| 5 or 15), and `tables` any tabulated collision
 rates. The dummy parameter `CPARAM` of the record is discarded.
 """
@@ -286,7 +286,7 @@ struct ContinuumData{I<:Integer,R<:Real}
     xsection::XSection
     collision::I
     linear::UnitRange{I}
-    c₀::R
+    σ₀::R
     ν::Union{Nothing,R}
     νcut::Union{Nothing,R}
     tables::Vector{TabularCollision{R}}
@@ -418,11 +418,8 @@ Base.show(io::IO, a::AtomicData) =
     print(io, "AtomicData(", length(a.levels), " levels, ", length(a.continuum), " continuum and ",
           length(a.lines), " line transitions)")
 
-# value equality for the data records (default `==` would compare the arrays by identity)
-for T in (:LevelData, :TabularCollision, :Peach, :Henry, :Butler, :Detailed, :Tabular, :InnerShell, :ContinuumData,
-          :Damping, :Voigt, :Sampling, :Superline, :LineData, :AtomicData)
-    @eval Base.:(==)(a::$T, b::$T) = all(getfield(a, f) == getfield(b, f) for f in fieldnames($T))
-end
+@compare LevelData TabularCollision Peach Henry Butler Detailed Tabular InnerShell ContinuumData
+@compare Damping Voigt Sampling Superline LineData AtomicData
 
 # frequencies may be given as wavelengths in Angstrom (values below 1e10)
 normalize(x::Real) = x < FREQUENCY_MIN ? constants().LIGHT / x : x

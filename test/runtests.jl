@@ -200,7 +200,7 @@ end
     @test c1.νcut == 2.6e15 && c1.xsection == Peach(1.0, 2.0, 3.0, 4.0)
     @test c2.xsection == Tabular([0.1, 0.2, 0.3], [1.0, 2.0, 3.0]) && isempty(c2.linear)
     @test c2.tables == [TabularCollision(Electron(), [1000.0, 2000.0], [1e-9, 2e-9])]
-    @test c3.c₀ == 9.825e-20 && c3.xsection == Hydrogenic(true)         # an exponent without letter, as Fortran accepts
+    @test c3.σ₀ == 9.825e-20 && c3.xsection == Hydrogenic(true)         # an exponent without letter, as Fortran accepts
     @test length(a.lines) == 7
     l1, l2, l3, l4, l5, l6, l7 = a.lines
     @test l1.profile == Voigt(Damping(-9.0, -1.5, 0.3, 0.0, 1.0)) && !l1.exact
@@ -258,6 +258,14 @@ end
     he1 = read(joinpath(REF, "data", "he1.dat"), AtomicData)
     @test length(he1.levels) >= 14
     @test length(read(joinpath(REF, "data", "he1.dat"), AtomicData; nlevels = 14).levels) == 14
+    # records compare by value, and equal records have the same hash (their arrays are compared and hashed by value too)
+    again = read(joinpath(REF, "data", "he1.dat"), AtomicData)
+    @test again == he1 && isequal(again, he1) && hash(again) == hash(he1) && length(unique([he1, again])) == 1
+    tab() = Tabular([0.0, 1.0], [0.5, 0.2])
+    @test hash(tab()) == hash(tab()) && haskey(Dict(tab() => 1), tab())
+    @test Peach(1.0, 2.0, 3.0, 0.0) != Henry(1.0, 2.0, 3.0, 0.0) && hash(Peach(1.0, 2.0, 3.0, 0.0)) != hash(Henry(1.0, 2.0, 3.0, 0.0))
+    m() = StellarAtmospheres.DepthGrid(1, [1.0, 2.0])
+    @test hash(m()) == hash(m()) && length(Set([m(), m()])) == 1
 end
 
 # Every ion data file of the TLUSTY distribution parses, if the data directory is available:
@@ -364,7 +372,8 @@ end
         ifr0, ifr1 = parse(Int, f(42:48)), parse(Int, f(49:55))
         @test (t.lower, t.upper, t.mode, t.collision) == (parse(Int, f(8:12)), parse(Int, f(13:17)), parse(Int, f(32:36)), parse(Int, f(37:41)))
         # the oscillator strength of a merged superline is recomputed later (ODFHYS)
-        abs(t.mode) == 2 && isline(t) || @test t.f ≈ scan(Float64, f(56:67)) rtol = 2e-3
+        abs(t.mode) == 2 && isline(t) || @test (isline(t) ? t.f : t.σ₀) ≈ scan(Float64, f(56:67)) rtol = 2e-3
+        @test iszero(isline(t) ? t.σ₀ : t.f)
         fr0 = scan(Float64, f(68:79))
         @test t.ν ≈ fr0 rtol = 2e-3 atol = 1e-3
         isline(t) && !isempty(t.points) && @test length(t.points) - 1 == ifr1 - ifr0     # number of frequency points of the line
@@ -641,9 +650,9 @@ end
             tr = a.transitions[itr]
             d = tr.data
             xsection = v == 10 ? (d.xsection isa Helium ? Koester(d.xsection.s) : Helium(Int(d.xsection.exact))) : variants[v]
-            nd = ContinuumData(d.lower, d.upper, d.mode, xsection, d.collision, d.linear, d.c₀, d.ν, d.νcut, d.tables)
+            nd = ContinuumData(d.lower, d.upper, d.mode, xsection, d.collision, d.linear, d.σ₀, d.ν, d.νcut, d.tables)
             trs = copy(a.transitions)
-            trs[itr] = StellarAtmospheres.Transition(tr.ion, tr.lower, tr.upper, tr.mode, tr.f, tr.c₀, tr.collision, tr.ν,
+            trs[itr] = StellarAtmospheres.Transition(tr.ion, tr.lower, tr.upper, tr.mode, tr.f, tr.σ₀, tr.c₀, tr.collision, tr.ν,
                                                      tr.νcut, tr.points, tr.profile, tr.exact, tr.sampling, nd)
             StellarAtmospheres.Atoms(a.ions, a.levels, trs, a.ihydpr, a.irwin, a.irwintable)
         end
