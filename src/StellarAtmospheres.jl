@@ -12,6 +12,7 @@ module StellarAtmospheres
 using Printf: Printf
 
 include("constants.jl")
+include("equality.jl")
 include("elements.jl")
 include("nstpar.jl")
 include("spec.jl")

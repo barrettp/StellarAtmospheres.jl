@@ -55,9 +55,10 @@ end
 
 One transition between explicit levels `lower` and `upper` (global level numbers). `mode` is TLUSTY's
 `INDEXP`: 0 for a transition that is not treated explicitly, and otherwise the sign and type of the treatment
-(line: 1 classical, 2 merged superline, 3 and 4 ODF; continuum: 1, 5, ...). `osc` is the oscillator strength
-(lines) or the cross-section at threshold (continua), `c₀` the collision parameter of a line, `collision` the
-collision code, `ν` the line frequency or threshold frequency in Hz, and `νcut` the pseudo-continuum edge of
+(line: 1 classical, 2 merged superline, 3 and 4 ODF; continuum: 1, 5, ...). `f` is the oscillator strength of a
+line and `σ₀` the cross-section at threshold of a continuum in cm² (each 0 for the other kind; TLUSTY keeps both in
+`OSC0`), `c₀` the collision parameter of a line,
+`collision` the collision code, `ν` the line frequency or threshold frequency in Hz, and `νcut` the pseudo-continuum edge of
 continua of mode 5 or 15. `points` is the range of frequency points of a line (counted among the points that
 lines add; empty if none) or of a continuum that are linearized. `profile` is the [`Profile`](@ref) of a line,
 `exact` its sign, `sampling` the sampling of an active classical line, and `data` the record of the data file.
@@ -68,6 +69,7 @@ struct Transition{T<:Real}
     upper::Int
     mode::Int
     f::T
+    σ₀::T
     c₀::T
     collision::Int
     ν::T
@@ -266,7 +268,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             end
             ifancy15 = c.xsection isa InnerShell
             icol = c.collision
-            osc = c.c₀
+            σ₀ = c.σ₀
             fr0 = 0.0
             if !ifancy15
                 if (ii, jj) in seen
@@ -275,7 +277,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                     push!(seen, (ii, jj))
                 end
                 fr0 = c.ν === nothing ? (energy[ii] - energy[jj] + energy[nki]) / constants().PLANCK : c.ν
-                if c.collision == 0 && (c.xsection isa Hydrogenic || c.xsection isa UserDefined) && c.c₀ == 0
+                if c.collision == 0 && (c.xsection isa Hydrogenic || c.xsection isa UserDefined) && c.σ₀ == 0
                     # TLUSTY keeps SIG0 in a local variable: where it is not recomputed (a merged level has no
                     # threshold, FR0 = 0) the value of the previous transition is used again, and the scaling by
                     # the charge is applied to it once more. The same is done here.
@@ -286,13 +288,13 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                     end
                     zz > 1.9 && (sig0 *= 2)
                     zz > 2.9 && (sig0 *= 1.5)
-                    osc = sig0
+                    σ₀ = sig0
                 end
                 icol == 99 || (icol = classify(icol, c.tables, true))
             else
                 push!(inner, length(transitions) + 1)
             end
-            push!(transitions, Transition(k, ii, jj, c.mode, osc, 0.0, icol, fr0, threshold, c.linear, nothing, false, nothing, c))
+            push!(transitions, Transition(k, ii, jj, c.mode, 0.0, σ₀, 0.0, icol, fr0, threshold, c.linear, nothing, false, nothing, c))
         end
 
         # ---- line transitions
@@ -351,7 +353,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 end
             end
             icol = classify(icol, ld.tables, false)
-            push!(transitions, Transition(k, ii, jj, mode, osc, ld.c₀, icol, fr0, 0.0, pts, prof, exact, sampled, ld))
+            push!(transitions, Transition(k, ii, jj, mode, osc, 0.0, ld.c₀, icol, fr0, 0.0, pts, prof, exact, sampled, ld))
         end
     end
 
@@ -376,8 +378,8 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             jj = nka[atom]
         end
         transitions[idx] = jj == 0 ?
-            Transition(t.ion, t.lower, t.upper, 0, t.f, t.c₀, t.collision, t.ν, t.νcut, t.points, nothing, false, nothing, c) :
-            Transition(t.ion, t.lower, jj, t.mode, t.f, t.c₀, t.collision, cs.et / constants().H_EV, t.νcut, t.points, nothing, false, nothing, c)
+            Transition(t.ion, t.lower, t.upper, 0, t.f, t.σ₀, t.c₀, t.collision, t.ν, t.νcut, t.points, nothing, false, nothing, c) :
+            Transition(t.ion, t.lower, jj, t.mode, t.f, t.σ₀, t.c₀, t.collision, cs.et / constants().H_EV, t.νcut, t.points, nothing, false, nothing, c)
     end
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr
