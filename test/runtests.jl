@@ -193,22 +193,23 @@ end
     """
     synthetic = join(strip.(split(synthetic, '\n')), '\n')
     a = read(IOBuffer(synthetic), AtomicData; nlevels = 3)
-    @test length(a.levels) == 3 && a.levels[2] == LevelData(1.5, 3.0, 2, " lev2 ", 0, 0.0, 0)
+    @test length(a.levels) == 3 && a.levels[2] == LevelData(1.5, 3.0, 2, " lev2 ", nothing, 0)
     @test length(a.continuum) == 3
     c1, c2, c3 = a.continuum
-    @test (c1.lower, c1.upper, c1.mode, c1.ifancy, c1.ifrq0, c1.ifrq1) == (1, 4, 5, 2, 1, 3)
-    @test c1.threshold == 2.6e15 && c1.cross == FitCrossSection(1.0, 2.0, 3.0, 4.0)
-    @test c2.cross == TabulatedCrossSection([0.1, 0.2, 0.3], [1.0, 2.0, 3.0])
-    @test c2.collisions == [CollisionTable(1, [1000.0, 2000.0], [1e-9, 2e-9])]
-    @test c3.osc == 9.825e-20 && c3.cross === nothing         # an exponent without letter, as Fortran accepts
+    @test (c1.lower, c1.upper, c1.mode, c1.linear) == (1, 4, 5, 1:3)
+    @test c1.νcut == 2.6e15 && c1.xsection == Peach(1.0, 2.0, 3.0, 4.0)
+    @test c2.xsection == Tabular([0.1, 0.2, 0.3], [1.0, 2.0, 3.0]) && isempty(c2.linear)
+    @test c2.tables == [TabularCollision(Electron(), [1000.0, 2000.0], [1e-9, 2e-9])]
+    @test c3.c₀ == 9.825e-20 && c3.xsection == Hydrogenic(true)         # an exponent without letter, as Fortran accepts
     @test length(a.lines) == 7
     l1, l2, l3, l4, l5, l6, l7 = a.lines
-    @test l1.profile == LineProfile(true, 1, 3, 4.55, 0.0, Damping(-9.0, -1.5, 0.3, 0.0, 1.0), nothing)
-    @test l2.profile.grid == ([0.0, 3.0], [1.0, 1.0]) && l2.profile.damping === nothing
-    @test l3.superline == Superline((3, 3, 5), (1.5, 15.0, 15.0), 3) && l3.profile === nothing
-    @test (l4.mode, l4.frequency) == (3, 2.997925e18 / 1215.67)
-    @test l5.profile === nothing && l5.superline === nothing
-    @test l7.mode == 0 && length(l7.collisions) == 1 && l7.collisions[1].rate == [1e-5, 2e-5]
+    @test l1.profile == Voigt(Damping(-9.0, -1.5, 0.3, 0.0, 1.0)) && !l1.exact
+    @test l1.sampling == Sampling(true, 1, 3, 4.55, 0.0, nothing)
+    @test l2.profile == Stark() && l2.sampling.grid == ([0.0, 3.0], [1.0, 1.0])
+    @test l3.superline == Superline((3, 3, 5), (1.5, 15.0, 15.0), 3) && l3.sampling === nothing
+    @test (l4.mode, l4.ν) == (3, 2.997925e18 / 1215.67)
+    @test l5.sampling === nothing && l5.superline === nothing
+    @test l7.mode == 0 && length(l7.tables) == 1 && l7.tables[1].Ω == [1e-5, 2e-5]
     @test a.bands == ([1000.0, 2000.0], [500.0]) && isempty(a.trailer)
     # without a limit on the levels nothing is skipped
     all_ = read(IOBuffer(synthetic), AtomicData)
@@ -217,16 +218,16 @@ end
     @test length(read(IOBuffer(synthetic), AtomicData; nlevels = 3, ispodf = 1).lines) == 6
 
     # level conventions
-    @test measure(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 2, 1) ≈ constants().EH / 4
-    @test measure(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 1, 2) ≈ 4constants().EH
-    @test measure(LevelData(13.6, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 13.6 * 1.6018e-12
-    @test measure(LevelData(109737.0, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ 109737.0 * 1.9857e-16
-    @test measure(LevelData(3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) ≈ constants().PLANCK * 3.288e15
-    @test measure(LevelData(-3.288e15, 2.0, 1, "", 0, 0.0, 0), 1, 1) < 0
-    @test measure(LevelData(3.288e15, 2.0, 9, "", -1, 0.0, 0), 9, 1) == 0
-    @test weigh(LevelData(0.0, 0.0, 0, "", 0, 0.0, 0), 3) == 18.0
-    @test quantize(LevelData(0.0, 2.0, 0, "", 0, 0.0, 0), 3) == (3, false)
-    @test quantize(LevelData(0.0, 2.0, -2, "", 0, 0.0, 0), 3) == (2, true)
+    @test measure(LevelData(0.0, 0.0, 0, "", nothing, 0), 2, 1) ≈ constants().EH / 4
+    @test measure(LevelData(0.0, 0.0, 0, "", nothing, 0), 1, 2) ≈ 4constants().EH
+    @test measure(LevelData(13.6, 2.0, 1, "", nothing, 0), 1, 1) ≈ 13.6 * 1.6018e-12
+    @test measure(LevelData(109737.0, 2.0, 1, "", nothing, 0), 1, 1) ≈ 109737.0 * 1.9857e-16
+    @test measure(LevelData(3.288e15, 2.0, 1, "", nothing, 0), 1, 1) ≈ constants().PLANCK * 3.288e15
+    @test measure(LevelData(-3.288e15, 2.0, 1, "", nothing, 0), 1, 1) < 0
+    @test measure(LevelData(3.288e15, 2.0, 9, "", MergedLevel(), 0), 9, 1) == 0
+    @test weigh(LevelData(0.0, 0.0, 0, "", nothing, 0), 3) == 18.0
+    @test quantize(LevelData(0.0, 2.0, 0, "", nothing, 0), 3) == (3, false)
+    @test quantize(LevelData(0.0, 2.0, -2, "", nothing, 0), 3) == (2, true)
 
     # the hydrogen and helium files, against the level table that TLUSTY prints (hhe35nl.6)
     table = Dict{Int,NamedTuple}()
@@ -251,8 +252,8 @@ end
     end
     h = read(joinpath(REF, "data", "h1.dat"), AtomicData; nlevels = 9)
     @test (length(h.continuum), length(h.lines)) == (9, 36)
-    @test h.continuum[1].threshold == 2.6e15 && h.continuum[1].upper == 10
-    @test h.lines[1].profile == LineProfile(true, 3, 27, 1022.0, 0.0, nothing, nothing)
+    @test h.continuum[1].νcut == 2.6e15 && h.continuum[1].upper == 10
+    @test h.lines[1].sampling == Sampling(true, 3, 27, 1022.0, 0.0, nothing)
     @test h.lines[end].mode == 0 && h.lines[end].lower == 8
     he1 = read(joinpath(REF, "data", "he1.dat"), AtomicData)
     @test length(he1.levels) >= 14
@@ -344,8 +345,8 @@ end
     function checklevels(a, table)
         @test length(a.levels) == length(table)
         for (l, row) in zip(a.levels, table)
-            @test abs(l.energy) / constants().PLANCK ≈ row.freq rtol = 1e-7 atol = 1e-3
-            @test l.g == row.g && l.nquant == row.nq && l.ion == row.iel && l.lte == (row.ilt == 1)
+            @test abs(l.E) / constants().PLANCK ≈ row.freq rtol = 1e-7 atol = 1e-3
+            @test l.g == row.g && l.n == row.nq && l.ion == row.iel && l.lte == (row.ilt == 1)
         end
     end
 
@@ -361,12 +362,12 @@ end
         f(r) = strip(line[r])           # fixed columns of the Fortran format, after a carriage-control blank
         t = a.transitions[parse(Int, f(2:7))]
         ifr0, ifr1 = parse(Int, f(42:48)), parse(Int, f(49:55))
-        @test (t.lower, t.upper, t.mode, t.icol) == (parse(Int, f(8:12)), parse(Int, f(13:17)), parse(Int, f(32:36)), parse(Int, f(37:41)))
+        @test (t.lower, t.upper, t.mode, t.collision) == (parse(Int, f(8:12)), parse(Int, f(13:17)), parse(Int, f(32:36)), parse(Int, f(37:41)))
         # the oscillator strength of a merged superline is recomputed later (ODFHYS)
-        abs(t.mode) == 2 && isline(t) || @test t.osc ≈ scan(Float64, f(56:67)) rtol = 2e-3
+        abs(t.mode) == 2 && isline(t) || @test t.f ≈ scan(Float64, f(56:67)) rtol = 2e-3
         fr0 = scan(Float64, f(68:79))
-        @test t.frequency ≈ fr0 rtol = 2e-3 atol = 1e-3
-        isline(t) && t.ifreq0 != 0 && @test t.ifreq1 - t.ifreq0 == ifr1 - ifr0     # number of frequency points of the line
+        @test t.ν ≈ fr0 rtol = 2e-3 atol = 1e-3
+        isline(t) && !isempty(t.points) && @test length(t.points) - 1 == ifr1 - ifr0     # number of frequency points of the line
         rows += 1
     end
     @test rows == 174
@@ -374,11 +375,11 @@ end
 
     # the data of a few transitions
     lyα = a.transitions[10]
-    @test isline(lyα) && (lyα.lower, lyα.upper, lyα.mode, lyα.iprof) == (1, 2, -1, 2)
-    @test lyα.profile == LineProfile(true, 3, 53, -1022.0, 0.75 * 35000.0, nothing, nothing)   # full profile: 2*27-1 points
-    @test a.transitions[1].threshold == 2.6e15 && !isline(a.transitions[1])
-    @test a.levels[9].ifwop == -1 && a.levels[9].energy == 0              # merged level
-    @test a.levels[10].g == 1 && a.levels[10].energy == 0 && a.levels[10].label == " H 2"
+    @test isline(lyα) && (lyα.lower, lyα.upper, lyα.mode, lyα.profile) == (1, 2, -1, Stark())
+    @test lyα.sampling == Sampling(true, 3, 53, -1022.0, 0.75 * 35000.0, nothing)   # full profile: 2*27-1 points
+    @test a.transitions[1].νcut == 2.6e15 && !isline(a.transitions[1])
+    @test a.levels[9].mode isa MergedLevel && a.levels[9].E == 0              # merged level
+    @test a.levels[10].g == 1 && a.levels[10].E == 0 && a.levels[10].label == " H 2"
 
     # the lines are switched off by ILVLIN (the continuum step), the continua stay
     nc = assemble(read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec; dir = REF)
@@ -390,22 +391,22 @@ end
                     read(IOBuffer(replace(read(joinpath(REF, "hhe", "hhe35nl.5"), String), "''" => "'k'")), Spec; dir = tmp))
         build(kw) = (r = deck(kw); assemble(r.spec; dir = REF, r.keywords...))
         w = build("FRLMAX=1.5e15 FRLMIN=1e14")
-        @test all(t -> t.mode == 0 || 1e14 < t.frequency < 1.5e15, filter(isline, w.transitions))
+        @test all(t -> t.mode == 0 || 1e14 < t.ν < 1.5e15, filter(isline, w.transitions))
         @test count(t -> isline(t) && t.mode != 0, w.transitions) < count(t -> isline(t) && t.mode != 0, a.transitions)
         c = build("CUTLYM=912. CUTBAL=3646.")
-        @test c.transitions[1].threshold ≈ 2.997925e18 / 912 && c.transitions[2].threshold ≈ 2.997925e18 / 3646
-        @test c.transitions[3].threshold == a.transitions[3].threshold
+        @test c.transitions[1].νcut ≈ 2.997925e18 / 912 && c.transitions[2].νcut ≈ 2.997925e18 / 3646
+        @test c.transitions[3].νcut == a.transitions[3].νcut
         # hydrogen line profile modes
         @test build("IHYDPR=1").ihydpr == 21
-        @test count(t -> t.iprof == 3, build("IHYDPR=1").transitions) > 0
+        @test count(t -> t.profile isa Lemke, build("IHYDPR=1").transitions) > 0
         @test build("IHYDPR=2").ihydpr == 22
         # with an opacity table every classical line of the other elements that has no profile type becomes Voigt
         he = build("IOPTAB=1")
         hel = [t for t in he.transitions if isline(t) && t.ion != 1 && abs(t.mode) == 1 && t.mode != 0]
-        plain = [t for t in hel if t.data.ifancy == 0]
-        @test !isempty(plain) && all(t -> t.iprof == 1 && t.profile.damping !== nothing && t.profile.intmod == 3, plain)
-        @test all(t -> t.iprof == t.data.ifancy, [t for t in hel if t.data.ifancy != 0])
-        @test all(t -> t.profile.nf >= 9 && t.profile.lcomp, plain)
+        plain = [t for t in hel if t.data.profile isa Doppler]
+        @test !isempty(plain) && all(t -> t.profile isa Voigt && t.profile.damping !== nothing && t.sampling.scheme == 3, plain)
+        @test all(t -> typeof(t.profile) == typeof(t.data.profile), [t for t in hel if !(t.data.profile isa Doppler)])
+        @test all(t -> t.sampling.nν >= 9 && t.sampling.varying, plain)
     end
 
     # white dwarf: hydrogen only, with the Lemke profiles
@@ -430,8 +431,8 @@ if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
         @test length(a.levels) == 112
         for (l, line) in zip(a.levels, eachline(joinpath(REF, "optab", "levels.txt")))
             t = split(line)
-            @test abs(l.energy) / constants().PLANCK ≈ scan(Float64, t[end-9]) rtol = 1e-7 atol = 1e-3
-            @test (l.g, l.nquant, l.ion, l.lte) == (scan(Float64, t[end-8]), parse(Int, t[end-7]), parse(Int, t[end-6]), t[end-2] == "1")
+            @test abs(l.E) / constants().PLANCK ≈ scan(Float64, t[end-9]) rtol = 1e-7 atol = 1e-3
+            @test (l.g, l.n, l.ion, l.lte) == (scan(Float64, t[end-8]), parse(Int, t[end-7]), parse(Int, t[end-6]), t[end-2] == "1")
         end
     end
 end
@@ -581,21 +582,20 @@ end
         @test absorb(Hephot(1, 0, 1), 6e15) ≈ 7.2e-18 rtol = 0.01          # He I ground state near its threshold
         @test absorb(Hephot(1, 0, 1), 1e15) == 0.0                         # below the edge
         @test absorb(Hephot(1, 3, 4), 1e15) > 0                            # hydrogenic for l > 2
-        k = findfirst(t -> !isline(t) && t.data.ifancy == 1 && t.lower == 1, a.transitions)
+        k = findfirst(t -> !isline(t) && t.data.xsection == Hydrogenic(true) && t.lower == 1, a.transitions)
         @test absorb(a, k, 3.0e15) == 0.0                 # no extrapolation below the edge
         @test absorb(a, k, 4.0e15) ≈ 2.815e29 / 4.0e15^3 * correct(Gaunt(1), 4.0e15) rtol = 1e-12
         @test_throws ArgumentError absorb(a, findfirst(isline, a.transitions), 1e15)
         # the fits and their limits
-        @test absorb(Peach(), 0.5, 2.0, 3.0, 0.4) ≈ 3.0 * 0.25 * (0.4 + 0.5 * 0.6) * 1e-18 rtol = 1e-14
-        @test absorb(Henry(), 1.0, 2.0, 3.0, 0.7, 0.2) ≈ 3.0 * (0.2 + 0.7 - 0.4 + 1.0 + 0.2 - 0.7) * 1e-18 rtol = 1e-14
-        @test absorb(Verner(1, 1), 3.3e15) ≈ 6.3e-18 rtol = 0.01          # hydrogen ground state
-        @test absorb(Verner(2, 2), 1.4e16) ≈ 1.6e-18 rtol = 0.2           # He II ground state, 4 times the threshold
-        @test_throws ArgumentError absorb(Verner(15, 1), 1e16)
-        @test correct(Werner(1), 3.3e15) ≈ 0.8 rtol = 0.2
-        @test correct(Werner(4), 1e15) == 1.0
-        @test absorb(Koester(1, 3, 2, 4.0), 3e15) == absorb(Hephot(1, 3, 2), 3e15)   # hydrogenic for l > 2
-        @test_throws ArgumentError absorb(Koester(1, 0, 4, 1.0), 3e15)
-        @test absorb(Helium(8.0, 2, 12), 3e15) == 0.0                   # a switch that SBFHE1 does not know gives zero
+        @test absorb(Peach(2.0, 3.0, 0.4, 0.0), 0.5) ≈ 3.0 * 0.25 * (0.4 + 0.5 * 0.6) * 1e-18 rtol = 1e-14
+        @test absorb(Henry(2.0, 3.0, 0.7, 0.2), 1.0) ≈ 3.0 * (0.2 + 0.7 - 0.4 + 1.0 + 0.2 - 0.7) * 1e-18 rtol = 1e-14
+        @test absorb(Verner(), 1, 1, 3.3e15) ≈ 6.3e-18 rtol = 0.01          # hydrogen ground state
+        @test absorb(Verner(), 2, 2, 1.4e16) ≈ 1.6e-18 rtol = 0.2           # He II ground state, 4 times the threshold
+        @test_throws ArgumentError absorb(Verner(), 15, 1, 1e16)
+        @test correct(Werner(), 1, 3.3e15) ≈ 0.8 rtol = 0.2
+        @test correct(Werner(), 4, 1e15) == 1.0
+        @test absorb(Koester(1), 7.0, 2, 3e15) == absorb(Hephot(1, 3, 2), 3e15)   # hydrogenic for l > 2
+        @test_throws ArgumentError absorb(Koester(1), 1.0, 4, 3e15)
         gf = fit(3e4)
         @test correct(gf, 0.5) ≈ correct(gf, 0.5001) rtol = 1e-3
         @test correct(gf, 10.0) == gf[7]
@@ -625,20 +625,18 @@ end
     end
     @testset "cross-sections against TLUSTY" begin
         # SIGK of TLUSTY for the transitions of this model, as it is, and with the switch and parameters replaced
-        fit(s0, alf, bet, gam) = FitCrossSection(s0, alf, bet, gam)
         variants = Dict(
-            2 => (2, fit(1.5, 6.0, 0.4, 0.0)), 3 => (2, fit(1.5, 6.0, 0.4, 1500.0)), 4 => (2, fit(1.5, 6.0, 0.4, 1.2e15)),
-            5 => (3, fit(2.0, 6.0, 1.1, 0.3)), 6 => (4, fit(-39.5, 2.4, -0.3, 0.0)), 7 => (5, nothing),
-            8 => (6, SixParameterCrossSection((-1.0, -2.5, 0.4, -0.05, 0.003, -0.0002))), 9 => (7, nothing))
+            2 => Peach(1.5, 6.0, 0.4, 0.0), 3 => Peach(1.5, 6.0, 0.4, 1500.0), 4 => Peach(1.5, 6.0, 0.4, 1.2e15),
+            5 => Henry(2.0, 6.0, 1.1, 0.3), 6 => Butler(-39.5, 2.4, -0.3), 7 => Verner(),
+            8 => Detailed((-1.0, -2.5, 0.4, -0.05, 0.003, -0.0002)), 9 => Werner())
         function replaced(itr, v)
             tr = a.transitions[itr]
             d = tr.data
-            ifancy, cross = v == 10 ? (d.ifancy + 10, d.cross) : variants[v]
-            nd = ContinuumData(d.lower, d.upper, d.mode, ifancy, d.icolis, d.ifrq0, d.ifrq1, d.osc, d.cpar,
-                               d.frequency, d.threshold, cross, d.collisions)
+            xsection = v == 10 ? (d.xsection isa Helium ? Koester(d.xsection.s) : Helium(Int(d.xsection.exact))) : variants[v]
+            nd = ContinuumData(d.lower, d.upper, d.mode, xsection, d.collision, d.linear, d.c₀, d.ν, d.νcut, d.tables)
             trs = copy(a.transitions)
-            trs[itr] = StellarAtmospheres.Transition(tr.ion, tr.lower, tr.upper, tr.mode, tr.osc, tr.cpar, tr.icol, tr.frequency,
-                                                     tr.threshold, tr.ifreq0, tr.ifreq1, tr.iprof, tr.profile, nd)
+            trs[itr] = StellarAtmospheres.Transition(tr.ion, tr.lower, tr.upper, tr.mode, tr.f, tr.c₀, tr.collision, tr.ν,
+                                                     tr.νcut, tr.points, tr.profile, tr.exact, tr.sampling, nd)
             StellarAtmospheres.Atoms(a.ions, a.levels, trs, a.ihydpr, a.irwin, a.irwintable)
         end
         lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "crosssection.txt")))

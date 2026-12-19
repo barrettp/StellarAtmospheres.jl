@@ -61,19 +61,19 @@ end
 """
     weigh(atoms, ne, T; bergfc = 1.0, lte = true) -> (wop, wnhint)
 
-Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`ifwop = 1`)
-get the occupation probability of their quantum number, merged and other levels get 1. Levels with `ifwop > 1`
+Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`Occupation`)
+get the occupation probability of their quantum number, merged and other levels get 1. Superlevels
 (iron-peak superlevels, whose probabilities are initialized elsewhere) are not supported unless `lte`.
 """
 function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = true)
     wnhint, a = occupy(ne, T; bergfc)
     wop = ones(length(atoms.levels))
     for (i, l) in enumerate(atoms.levels)
-        l.ifwop == 1 || continue
+        l.mode isa Occupation || continue
         z = atoms.ions[l.ion].iz
-        wop[i] = z == 1 ? wnhint[l.nquant] : occupy(Float64(l.nquant), a, ne, Float64(z); bergfc)
+        wop[i] = z == 1 ? wnhint[l.n] : occupy(Float64(l.n), a, ne, Float64(z); bergfc)
     end
-    any(l -> l.ifwop > 1, atoms.levels) && !lte && throw(ArgumentError("occupation probabilities of ODF levels are not supported yet"))
+    any(l -> l.mode isa Superlevel, atoms.levels) && !lte && throw(ArgumentError("occupation probabilities of ODF levels are not supported yet"))
     wop, wnhint
 end
 
@@ -82,7 +82,7 @@ end
 
 Saha-Boltzmann factors `sbf` of the explicit levels, the upper sums `usum` of each explicit ion (the Saha-Boltzmann
 sum over the levels above the last explicit one), and the statistical weights `g`, which differ from the
-input ones for merged levels (`ifwop < 0`): subroutine `SABOLF`.
+input ones for merged levels (`MergedLevel`): subroutine `SABOLF`.
 """
 function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     K = constants()
@@ -100,9 +100,9 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         cfn = con / g[ion.nnext]
         ssbf = 0.0
         nlst = ion.nlast
-        nl1up = levels[nlst].ifwop >= 0 ? levels[nlst].nquant + 1 : levels[nlst].nquant
+        nl1up = !(levels[nlst].mode isa MergedLevel) ? levels[nlst].n + 1 : levels[nlst].n
         for i in ion.nfirst:ion.nlast
-            if levels[i].ifwop < 0
+            if levels[i].mode isa MergedLevel
                 e = K.EH * qz * qz / tk
                 sum = 0.0
                 for j in nl1up:NLMX
@@ -111,17 +111,17 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
                 end
                 g[i] = sum * 2
             end
-            x = min(levels[i].energy / tk, 110.0)
+            x = min(levels[i].E / tk, 110.0)
             sbf[i] = cfn * g[i] * exp(x)
             ssbf += sbf[i]
         end
-        levels[nlst].ifwop >= 0 || continue
+        levels[nlst].mode isa MergedLevel && continue
         if ion.iz == 0
             continue                                # explicit H⁻ has no upper sum
         elseif ion.iupsum == 0                      # exact: partition function of the ion
             xmx = xmax * sqrt(qz)
             u = partition(ion.atom, ion.iz, T, ne, xmx; irwin = atoms.irwin, table = atoms.irwintable)[1]
-            ee = min(levels[ion.nfirst].energy / tk, 110.0)
+            ee = min(levels[ion.nfirst].E / tk, 110.0)
             cfe = cfn * exp(ee)
             us = cfe * u - ssbf
             xx = (ssbf - sbf[ion.nfirst]) / sbf[ion.nfirst]
@@ -130,7 +130,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         elseif ion.iupsum > 0                       # a fixed number of hydrogenic upper levels
             e = K.EH * qz * qz / tk
             sum = 0.0
-            for j in levels[nlst].nquant+1:ion.iupsum
+            for j in levels[nlst].n+1:ion.iupsum
                 xi = Float64(j * j)
                 sum += xi * exp(e / xi)
             end
@@ -138,7 +138,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         else                                        # occupation probability form
             e = K.EH * qz * qz / tk
             sum = 0.0
-            for j in levels[nlst].nquant+1:NLMX
+            for j in levels[nlst].n+1:NLMX
                 xi = Float64(j * j)
                 sum += xi * exp(e / xi) * wnhint[j]
             end

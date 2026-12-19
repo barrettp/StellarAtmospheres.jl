@@ -90,8 +90,8 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     njc = nfreqc ÷ 5
     dnx = 1 - 1 / njc
 
-    ens = arrange([l.energy for l in levels])
-    frlev = [levels[ens[nlevel-il+1]].energy / constants().PLANCK for il in 1:nlevel]
+    ens = arrange([l.E for l in levels])
+    frlev = [levels[ens[nlevel-il+1]].E / constants().PLANCK for il in 1:nlevel]
     ijfl = zeros(Int, nlevel)
 
     nmax = max(nfread, abs(nend) + 1) + 2nlevel + abs(nend) + 8
@@ -263,7 +263,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     for (k, t) in enumerate(atoms.transitions)
         isline(t) && continue
         ifr0[k] = 1
-        fr01 = abs(t.mode) in (5, 15) ? t.threshold : t.frequency
+        fr01 = abs(t.mode) in (5, 15) ? t.νcut : t.ν
         for ij in 1:nfreqc
             ν[ij] >= fr01 && (ifr1[k] = ij)
         end

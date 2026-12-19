@@ -78,7 +78,7 @@ equilibrium of `ifmol > 0`, elements above zinc, and the Opacity Project fractio
 
 The level populations (`occupy`, `weigh`, `balance`, `populate`) give the Hummer-Mihalas occupation
 probabilities, the Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels;
-they agree with TLUSTY to 1e-12 on the hhe test case. Levels of iron-peak superlevels (`ifwop > 1`) are not handled yet.
+they agree with TLUSTY to 1e-12 on the hhe test case. Levels of iron-peak superlevels (`Superlevel`) are not handled yet.
 
 The continuum opacity (`absorb`, `correct`, `fit`, `average`) gives the absorption,
 emission and scattering coefficients at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and
@@ -87,11 +87,13 @@ bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thom
 The H⁻ bound-free and free-free opacity below 20000 K (`absorb(Anion(), …)`, `iophmi`) agrees with TLUSTY to 2e-13 in the model of
 an 11500 K atmosphere, and the H₂⁺ opacity (`absorb(MolecularIon(), …)`) below 9000 K, with the cool equation of state, agrees to 1e-12 in
 models of a 7000 K atmosphere, radiative and convective. The photoionization cross-sections cover every standard
-switch of the data files: hydrogenic (`ibf` 0, 1 and 7, with `Werner`), Peach (2, `Peach`), Henry (3, `Henry`), Butler
-(4), Verner et al. (5, `Verner`), DETAIL (6), tabulated Opacity Project points (`ibf` > 100), H⁻ and He I, with Koester's
-fits (`Koester`) as well as the Opacity Project fits; they agree with `SIGK` to 3e-14 on 300000 calls. Not yet covered: CH, OH and
+switch of the data files, which the reader turns into subtypes of `XSection`: `Hydrogenic` (`ibf` 0 and 1) and `Werner` (7), `Peach` (2),
+`Henry` (3), `Butler` (4), `Verner` (5), `Detailed` (6), `Tabular` Opacity Project points (`ibf` > 100), H⁻, `Helium` (10, 11, 13) and
+`Koester` (21, 23); they agree with `SIGK` to 3e-14 on 300000 calls. Not yet covered: CH, OH and
 collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell
-cross-sections (`ibf` 15) and the iron superlevels (`ibf` 50 to 99).
+cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`, `ibf` 50 to 99); evaluating one of these, or a user-defined or unknown switch, throws.
+The level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `MergedLevel()`, the line profile `Doppler()`, `Voigt`, `Stark()`,
+`Lemke()` or `Tremblay()`, and the collision target `Electron()`, `Proton()` or `Hydrogen()`.
 
 The continuum frequency grid (`sample`, a `Frequencies` with the frequencies, Simpson weights, edge points and
 the range of each continuum, as `INIFRC` sets up) reproduces TLUSTY's grid of the hhe case exactly. The grids of

@@ -101,33 +101,19 @@ function absorb(state::Hephot, ν::Real)
 end
 
 """
-    Helium(g, n, ibf)
+    absorb(xsection::Helium, g, n, ν) -> σ
 
-A neutral-helium level with statistical weight `g` and principal quantum number `n`. `ibf` is 11 or 13 for a single
-singlet or triplet state, or 10 for a level that averages the states of the same `n` (and the same multiplicity or
-both); 21 or 23 selects the fits of Koester for a single state.
+Photoionization cross-section of a neutral-helium level with statistical weight `g` and principal quantum number `n`
+at frequency `ν` (function `SBFHE1`): a single state of multiplicity `xsection.s` = 1 or 3, or, for `s = 0`, a level
+that averages the states of the same `n` (and the same multiplicity or both).
 """
-struct Helium{T<:Real}
-    g::T
-    n::Int
-    ibf::Int
-end
-
-"""
-    absorb(level::Helium, ν) -> σ
-
-Photoionization cross-section of a neutral-helium level at frequency `ν` (function `SBFHE1`); any value of `ibf`
-that [`Helium`](@ref) does not describe gives zero, as in the Fortran code.
-"""
-function absorb(level::Helium, ν::Real)
-    g, n, ibf = level.g, level.n, level.ibf
+function absorb(xsection::Helium, g::Real, n::Integer, ν::Real)
     gi = floor(Int, g + HELIUM_WEIGHT_TOLERANCE)
-    is = ibf > 20 ? ibf - 20 : ibf - 10
+    is = xsection.s
     if is == 1 || is == 3
         l = ((gi ÷ is) - 1) ÷ 2
-        return ibf < 20 ? absorb(Hephot(is, l, n), ν) : absorb(Koester(is, l, n, g), ν)
+        return absorb(Hephot(is, l, n), ν)
     end
-    is == 0 || return 0.0
     h(s, l) = absorb(Hephot(s, l, n), ν)
     if n == 2
         gi == 4 && return (h(1, 0) + 3.0 * h(1, 1)) / 9.0
@@ -151,67 +137,76 @@ end
 
 Photoionization cross-section in cm² of the bound-free transition number `itr` at frequency `ν` (function
 `SIGK`). With `mode = 0` it is zero longward of the edge, otherwise it is extrapolated, as for the
-pseudo-continuum levels (`|mode| = 5` or 15 in the transition). Covers the hydrogenic expressions
-(`ibf` = 0, 1 and 7), the fits of Peach (2), Henry (3), Butler (4), Verner (5) and DETAIL (6), the tabulated
-cross-sections (`ibf` > 100), the H⁻ cross-section and the He I cross-sections (`ibf` = 10 to 23). The Opacity
-Project fits of `ibf` = 9, which need the file `RBF.DAT`, the inner-shell cross-sections (`ibf` = 15) and the
-iron superlevels (`ibf` = 50 to 99) are not supported yet.
+pseudo-continuum levels (`|mode| = 5` or 15 in the transition). The cross-section is the one that the data file
+selects, an [`XSection`](@ref) of the transition: the hydrogenic expressions, the fits of Peach, Henry, Butler,
+Verner and DETAIL, the tables, Werner's Gaunt factors, the H⁻ cross-section and the He I cross-sections. The Opacity
+Project fits of `OpacityProject`, which need the file `RBF.DAT`, the inner-shell cross-sections and the
+pre-calculated cross-sections of iron superlevels are not supported yet.
 """
 function absorb(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0)
     tr = atoms.transitions[itr]
     isline(tr) && throw(ArgumentError("transition $itr is a line"))
     tr.mode == 0 && return 0.0
-    mode == 0 && ν < tr.frequency && return 0.0
-    ib = tr.data.ifancy
+    mode == 0 && ν < tr.ν && return 0.0
+    xsection = tr.data.xsection
+    xsection isa UserDefined && throw(ArgumentError("user-supplied cross-sections are not supported"))
     level = atoms.levels[tr.lower]
     ion = atoms.ions[level.ion]
-    iq = level.nquant
-    ib < 0 && throw(ArgumentError("user-supplied cross-sections are not supported"))
     ion.iz == 0 && return absorb(AnionBoundFree(), ν)
-    if ion.atom == 2 && ion.iz == 1 && 10 <= ib <= 23
-        return absorb(Helium(level.g, iq, ib), ν)
+    absorb(xsection, atoms, tr, level, ion, ν)
+end
+
+# the cross-section of a transition for each kind of XSection
+function absorb(xsection::Peach, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+    frel = tr.ν / ν
+    if xsection.γ > 0
+        fr00 = xsection.γ < PEACH_WAVELENGTH_LIMIT ? constants().LIGHT_SP / xsection.γ : xsection.γ
+        ν < fr00 && return 0.0
+        frel = fr00 / ν
     end
+    frel > 0 ? absorb(xsection, frel) : 0.0
+end
+
+function absorb(xsection::Henry, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+    frel = tr.ν / ν
+    frel > 0 ? absorb(xsection, frel) : 0.0
+end
+
+absorb(xsection::Butler, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
+    absorb(xsection, log(tr.ν / ν))
+
+absorb(xsection::Detailed, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
+    absorb(xsection, log(tr.ν / ν))
+
+absorb(xsection::Tabular, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
+    absorb(xsection, log10(ν / tr.ν))
+
+function absorb(xsection::Verner, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+    tr.lower == ion.nfirst || throw(ArgumentError("the Verner fits only cover ground states"))
+    absorb(xsection, ion.atom, ion.iz, ν)
+end
+
+function absorb(xsection::Werner, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+    ch = Float64(ion.iz * ion.iz)
+    constants().SIH0 / (ν * ν * ν) * ch * ch / level.n^5 * correct(xsection, level.n, ν / ch)
+end
+
+absorb(xsection::Union{Helium,Koester}, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
+    absorb(xsection, level.g, level.n, ν)
+
+absorb(::OpacityProject, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
+    throw(ArgumentError("the Opacity Project fits (ibf = 9) need the file RBF.DAT, which is not supported yet"))
+
+absorb(xsection::XSection, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
+    throw(ArgumentError("the cross-section $(typeof(xsection)) is not supported yet"))
+
+function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
     K = constants()
     ch = Float64(ion.iz * ion.iz)
-    cs = tr.data.cross
-    if ib == 2
-        frel = tr.frequency / ν
-        if cs.gam > 0
-            fr00 = cs.gam < PEACH_WAVELENGTH_LIMIT ? K.LIGHT_SP / cs.gam : cs.gam
-            ν < fr00 && return 0.0
-            frel = fr00 / ν
-        end
-        return frel > 0 ? absorb(Peach(), frel, cs.s0, cs.alf, cs.bet) : 0.0
-    elseif ib == 3
-        frel = tr.frequency / ν
-        return frel > 0 ? absorb(Henry(), frel, cs.s0, cs.alf, cs.bet, cs.gam) : 0.0
-    elseif ib == 4
-        xl = log(tr.frequency / ν)
-        return exp(cs.s0 + xl * (cs.alf + xl * cs.bet))
-    elseif ib == 5
-        tr.lower == ion.nfirst || throw(ArgumentError("the Verner fits only cover ground states"))
-        return absorb(Verner(ion.atom, ion.iz), ν)
-    elseif ib == 6
-        xl = log(tr.frequency / ν)
-        xl2 = xl * xl
-        xl3 = xl2 * xl
-        c = cs.c
-        sl = c[1] + xl * c[2] + xl2 * c[3] + xl3 * c[4]
-        sl = sl + xl2 * xl2 * c[5] + xl3 * xl2 * c[6]
-        return exp(sl)
-    elseif ib == 7
-        return K.SIH0 / (ν * ν * ν) * ch * ch / iq^5 * correct(Werner(iq), ν / ch)
-    elseif ib > 100
-        x = log10(ν / tr.frequency)
-        x >= cs.x[1] || return 0.0
-        return MEGABARN * exp(K.LN10 * interpolate(x, cs.x, cs.c))
-    elseif ib == 9
-        throw(ArgumentError("the Opacity Project fits (ibf = 9) need the file RBF.DAT, which is not supported yet"))
-    end
-    ib in (0, 1) || throw(ArgumentError("cross-section switch ibf = $ib is not supported yet"))
+    iq = level.n
     σ = K.SIH0 / ν / ν / ν * ch * ch / iq^5
-    if ib == 1
-        frd = tr.frequency
+    if xsection.exact
+        frd = tr.ν
         fr0l = PSEUDO_CONTINUUM_WIDTH * frd
         if ν >= frd
             σ *= correct(Gaunt(iq), ν / ch)
@@ -220,12 +215,12 @@ function absorb(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0)
             σ *= (ν - fr0l) / (frd - fr0l) * (gau0 - 1.0) + 1.0
         end
     end
-    if level.atom == 1 && tr.lower > 2 && ib <= 1 && ν < tr.frequency
+    if level.atom == 1 && tr.lower > 2 && ν < tr.ν
         # the pseudo-continuum of the hydrogen levels above n = 2 decays to zero at its lower edge. TLUSTY has not
         # yet set `N0HN` when it tabulates the cross-sections, and it takes the edge from the transition whose
         # number equals the level number.
-        fr1 = atoms.transitions[tr.lower].threshold
-        frdec = min(fr1 * PSEUDO_CONTINUUM_DECAY, tr.frequency)
+        fr1 = atoms.transitions[tr.lower].νcut
+        frdec = min(fr1 * PSEUDO_CONTINUUM_DECAY, tr.ν)
         fr1 < ν < frdec && (σ *= (ν - fr1) / (frdec - fr1))
     end
     σ
@@ -292,17 +287,17 @@ end
     merge(atoms, T, wnhint, g) -> (levels, table)
 
 The table `SGMSUM[n, merged level]` of the sums of the photoionization cross-sections of the dissolved hydrogenic
-levels that a merged level (`ifwop < 0`) stands for, as `OPACF0` sets it up at each depth. The cross-section of
+levels that a merged level (`MergedLevel`) stands for, as `OPACF0` sets it up at each depth. The cross-section of
 the merged level at frequency `ν` is `SGMSUM[ISU] / ν³` with `ISU = trunc(sqrt(Z² ν₁ / ν)) + 1`.
 """
 function Base.merge(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVector)
     K = constants()
     ph2, ehb = K.SIH0 * 2.0, K.EH_K_SP
-    merged = [i for (i, l) in enumerate(atoms.levels) if l.ifwop < 0]
+    merged = [i for (i, l) in enumerate(atoms.levels) if l.mode isa MergedLevel]
     sgm = zeros(NLMX, length(merged))
     for (m, ii) in enumerate(merged)
         ch = Float64(atoms.ions[atoms.levels[ii].ion].iz)^2
-        ii0 = atoms.levels[ii-1].nquant + 1
+        ii0 = atoms.levels[ii-1].n + 1
         ex = ehb * ch * (1 / T)
         s = [exp(ex / (i * i)) * wnhint[i] / Float64(i)^3 for i in ii0:NLMX]
         sums = reverse(cumsum(reverse(s)))
@@ -369,7 +364,7 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
         ii, jj = tr.lower, tr.upper
         ion = atoms.ions[levels[ii].ion]
         corr = 1.0
-        ion.nnext != jj && (corr = g[ion.nnext] / g[jj] * exp((levels[ion.nnext].energy - levels[jj].energy) * tk1))
+        ion.nnext != jj && (corr = g[ion.nnext] / g[jj] * exp((levels[ion.nnext].E - levels[jj].E) * tk1))
         abtra[k] = pop[ii]
         emtra[k] = pop[jj] * ne * sbf[ii] * wop[ii] * corr
     end
@@ -383,14 +378,14 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
             ii = tr.lower
             isik = abs(tr.mode) in (5, 15) ? 1 : 0
             σ = Float64(Float32(absorb(atoms, k, fr, isik)))
-            fr < tr.threshold && (σ = 0.0)
-            if levels[ii].ifwop < 0
+            fr < tr.νcut && (σ = 0.0)
+            if levels[ii].mode isa MergedLevel
                 isu = trunc(Int, sqrt(frch(ii) * frinv)) + 1
                 isu <= NLMX || throw(ArgumentError("frequency $fr is too low for the merged level $ii"))
                 σ = sgm[isu, imrg[ii]] * fr3inv
             end
             σ <= 0 && continue
-            abs(tr.mode) in (5, 15) && (σ *= dissolve(fr, tr.frequency, atoms.ions[levels[ii].ion].iz, ne, T; bergfc))
+            abs(tr.mode) in (5, 15) && (σ *= dissolve(fr, tr.ν, atoms.ions[levels[ii].ion].iz, ne, T; bergfc))
             a += σ * abtra[k]
             e += σ * emtra[k]
         end
@@ -400,7 +395,7 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
             it in (1, 2) || throw(ArgumentError("free-free mode $it is not supported yet"))
             ch2 = Float64(ion.iz * ion.iz)
             sff3 = pop[ion.nnext] * ch2 * (sgff0 / sqrt(T) * ne)
-            ff = ffedge ? eh_over_h * ch2 / (levels[ion.nlast].nquant + 1)^2 : 0.0
+            ff = ffedge ? eh_over_h * ch2 / (levels[ion.nlast].n + 1)^2 : 0.0
             sf2 = exp(ff * hkt1)
             fr < ff && (sf2 = 1 / xkf)
             if it == 2

@@ -37,8 +37,10 @@ include("model.jl")
 
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
 export LevelChange, WindBlanketing, DepthGrid
-export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
-export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
+export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
+export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
+export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile
+export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
 export Chemistry, compose, partition, balance, neutralize
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
