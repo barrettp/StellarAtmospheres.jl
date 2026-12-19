@@ -44,12 +44,14 @@ end
 | a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
 | the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
 
-The atomic model and the frequency grid keep the behaviour they were built with. Coefficients and parameters that TLUSTY
-writes as single-precision literals are data, and keep that precision in both.
+The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
+Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
 
 ## Status
 
-Phase 1 of the port (input side) is complete: the specification of a run, the explicit atomic model, and the model container.
+The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
+as is the LTE-grey starting model of a star without molecules. Radiative transfer and the iterations to a converged
+model are not implemented yet.
 
 ```julia
 using StellarAtmospheres
@@ -112,6 +114,8 @@ The continuum opacity (`absorb`, `correct`, `fit`, `average`) gives the absorpti
 emission and scattering coefficients at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and
 `MEANOP` do for the LTE-grey model. On the hhe case they agree with TLUSTY to 2e-12: hydrogenic and He I
 bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh scattering and He⁻.
+The bound-free cross-sections, except those of merged levels, do not depend on depth: `tabulate(atoms, ν)` computes them
+once, and `absorb(atoms, table, T, …)` uses the table, as `solve` does at all its depth points.
 The H⁻ bound-free and free-free opacity below 20000 K (`absorb(Anion(), …)`, `iophmi`) agrees with TLUSTY to 2e-13 in the model of
 an 11500 K atmosphere, and the H₂⁺ opacity (`absorb(MolecularIon(), …)`) below 9000 K, with the cool equation of state, agrees to 1e-12 in
 models of a 7000 K atmosphere, radiative and convective. The photoionization cross-sections cover every standard

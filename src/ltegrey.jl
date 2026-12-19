@@ -153,12 +153,14 @@ function solve(spec::Spec{T}, atoms::Atoms, abund::Abundances, freq::Frequencies
     pgs = zeros(nd)
     abrosd = zeros(nd)
 
+    crosssections = tabulate(atoms, freq.ν)     # the same at all depths
+
     # Rosseland opacity per gram of one depth point from the LTE populations (OPACF0 and MEANOP)
     function rosseland(id, Tm, ne, rho)
         wop, wn = weigh(atoms, ne, Tm; bergfc = bergfc)
         sbf, _, g = balance(atoms, ne, Tm, wn)
         pop = populate(atoms, abund, id, ne, Tm, rho / abund.wmm[id]; bergfc = bergfc, popzer = popzero)
-        c = absorb(atoms, freq.ν, Tm, ne, pop, wop, wn, g, sbf; ffedge = ifmoff > 0, bergfc = bergfc,
+        c = absorb(atoms, crosssections, Tm, ne, pop, wop, wn, g, sbf; ffedge = ifmoff > 0, bergfc = bergfc,
                       irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
                       ioph2p = star.teff > 15000 ? 0 : h2plus)
         ross, _ = average(freq.ν, freq.w, c, Tm)

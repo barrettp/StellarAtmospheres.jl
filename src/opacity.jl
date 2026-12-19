@@ -305,6 +305,46 @@ function Base.merge(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVe
 end
 
 """
+    CrossSections{T}
+
+The bound-free cross-sections that do not depend on depth, at the frequencies `ν` (the array `BFCS` of TLUSTY):
+`σ[ij, j]` in cm² is that of the continuum `atoms.transitions[transitions[j]]` at `ν[ij]`, zero below its
+pseudo-continuum edge. The column of a merged level is zero, since its cross-section depends on the depth.
+[`tabulate`](@ref) computes them.
+"""
+struct CrossSections{T<:Real}
+    ν::Vector{T}
+    transitions::Vector{Int}
+    σ::Matrix{T}
+end
+
+Base.show(io::IO, x::CrossSections) =
+    print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
+
+"""
+    tabulate(atoms, ν) -> CrossSections
+
+The cross-sections of the continua of `atoms` at the frequencies `ν`, computed once for all depth points of a model.
+They keep the physical constants and the behaviour that are in effect when they are computed.
+"""
+function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
+    T = promote_type(R, float(eltype(ν)))
+    b = behaviour()
+    transitions = [k for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
+    σ = zeros(T, length(ν), length(transitions))
+    for (j, k) in enumerate(transitions)
+        tr = atoms.transitions[k]
+        atoms.levels[tr.lower].mode isa MergedLevel && continue
+        pseudo = abs(tr.mode) in (5, 15) ? 1 : 0
+        for (ij, fr) in enumerate(ν)
+            s = store(b, absorb(atoms, k, fr, pseudo))
+            σ[ij, j] = fr < tr.νcut ? zero(T) : s
+        end
+    end
+    CrossSections{T}(collect(T, ν), transitions, σ)
+end
+
+"""
     Continuum{T}
 
 Absorption `abso`, emission `emis` and scattering `scat` coefficients, per cm³, at the frequencies of one
@@ -317,9 +357,11 @@ struct Continuum{T<:Real}
 end
 
 """
+    absorb(atoms, table, T, ne, pop, wop, wnhint, g, sbf) -> Continuum
     absorb(atoms, ν, T, ne, pop, wop, wnhint, g, sbf) -> Continuum
 
-Continuum opacity and emissivity at frequencies `ν` for temperature `T`, electron density `ne`, level
+Continuum opacity and emissivity at the frequencies of `table` = [`tabulate`](@ref)`(atoms, ν)`, or at frequencies
+`ν`, which computes the table in each call, for temperature `T`, electron density `ne`, level
 populations `pop` and the outputs `wop`, `wnhint`, `g` and `sbf` of [`weigh`](@ref) and [`balance`](@ref): the
 bound-free (with the dissolved fraction of the pseudo-continua and the merged levels), free-free and Thomson parts
 of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
@@ -327,12 +369,17 @@ H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) 
 free-free, `absorb(Anion(), …)`, below 20000 K only), `ioph2p` (H₂⁺, `absorb(MolecularIon(), …)`, below 9000 K). `ffedge = true` is
 `ifmoff > 0`. Not included: molecules, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
 """
-function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+       wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
+    absorb(atoms, tabulate(atoms, ν), T, ne, pop, wop, wnhint, g, sbf; kw...)
+
+function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
                    wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
                    bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
                    iophem::Integer = 0, ioph2p::Integer = 0)
     K = constants()
     hk, c14, sgff0, thomson = K.HK, K.LIGHT_UM, K.FF0, K.THOMSON
+    ν = table.ν
     n = length(ν)
     t1 = 1 / T
     hkt1 = hk * t1
@@ -353,16 +400,16 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
     frch(ii) = ryd_over_z * Float64(atoms.ions[levels[ii].ion].iz)^2
     # bound-free
-    bf = [(k, tr) for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
-    abtra = Dict{Int,Float64}()
-    emtra = Dict{Int,Float64}()
-    for (k, tr) in bf
+    abtra = zeros(length(table.transitions))       # the populations of each continuum of the table
+    emtra = zeros(length(table.transitions))
+    for (j, k) in enumerate(table.transitions)
+        tr = atoms.transitions[k]
         ii, jj = tr.lower, tr.upper
         ion = atoms.ions[levels[ii].ion]
         corr = 1.0
         ion.nnext != jj && (corr = g[ion.nnext] / g[jj] * exp((levels[ion.nnext].E - levels[jj].E) * tk1))
-        abtra[k] = pop[ii]
-        emtra[k] = pop[jj] * ne * sbf[ii] * wop[ii] * corr
+        abtra[j] = pop[ii]
+        emtra[j] = pop[jj] * ne * sbf[ii] * wop[ii] * corr
     end
     for ij in 1:n
         fr = ν[ij]
@@ -370,11 +417,10 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
         fr3inv = frinv * frinv * frinv
         xkf = exp(-hkt1 * fr)
         a, e = abso[ij], 0.0
-        for (k, tr) in bf
+        for (j, k) in enumerate(table.transitions)
+            tr = atoms.transitions[k]
             ii = tr.lower
-            isik = abs(tr.mode) in (5, 15) ? 1 : 0
-            σ = store(b, absorb(atoms, k, fr, isik))
-            fr < tr.νcut && (σ = 0.0)
+            σ = table.σ[ij, j]
             if levels[ii].mode isa MergedLevel
                 isu = trunc(Int, sqrt(frch(ii) * frinv)) + 1
                 isu <= MAXLEVEL || throw(ArgumentError("frequency $fr is too low for the merged level $ii"))
@@ -382,8 +428,8 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
             end
             σ <= 0 && continue
             abs(tr.mode) in (5, 15) && (σ *= dissolve(fr, tr.ν, atoms.ions[levels[ii].ion].iz, ne, T; bergfc))
-            a += σ * abtra[k]
-            e += σ * emtra[k]
+            a += σ * abtra[j]
+            e += σ * emtra[j]
         end
         # free-free
         for (kion, ion) in enumerate(atoms.ions)
