@@ -18,26 +18,22 @@ Pkg.add(url = "https://github.com/barrettp/StellarAtmospheres.jl")
 
 ## Example
 
-A non-LTE model of a hydrogen-helium atmosphere, from the data of the tests:
+A non-LTE model of a hydrogen-helium atmosphere with its lines, from the data of the tests:
 
 ```julia
 using StellarAtmospheres
 
 dir = joinpath(pkgdir(StellarAtmospheres), "test", "reference")
-spec, kw = read(joinpath(dir, "hhe", "hhe35nc.5"), Spec)    # a TLUSTY input file and its keywords
-atoms = assemble(spec; dir, kw...)
-abund = compose(spec; dir, kw...)
-freq = sample(spec, atoms; kw...)
+spec, kw = read(joinpath(dir, "hhe", "hhe35nl.5"), Spec)    # a TLUSTY input file and its keywords
 
-result = converge(Feautrier(), spec, atoms, abund, freq; kw...)
+result = converge(Feautrier(), spec; dir, kw...)            # LTE, then continua, then lines: about a minute
 result.model                                                # the converged model
 ```
 
 ## Status
 
-On the hydrogen-helium test case, models in LTE, and in non-LTE with continua, converge and agree with TLUSTY. Non-LTE
-lines have their opacity, rates and linearized equations, but iterating to a model with them is not implemented yet.
-Nor are convection in the linearized equations, accretion disks and spectrum synthesis.
+On the hydrogen-helium test case, models in LTE, in non-LTE with continua and in non-LTE with lines converge and agree
+with TLUSTY. Convection in the linearized equations, accretion disks and spectrum synthesis are not implemented yet.
 
 ## Documentation
 

@@ -64,4 +64,9 @@ digits of its log. Its model agrees with TLUSTY's to 5e-6 in temperature and den
 chain from the grey model, with its own LTE stage of 11 iterations, agrees as well. With a cutoff `popzero` that empties
 levels, the first 30 iterations follow TLUSTY's.
 
-A converged model with lines has not been compared.
+The run with all 137 lines takes 28 iterations as in TLUSTY, with the same largest changes to the three digits of its
+log. From the specification alone, `converge` runs the three stages in 11, 20 and 28 iterations, and the model with
+lines agrees with TLUSTY's to 6e-6 in temperature and densities and 1e-4 in the populations.
+
+In LTE with these lines, from a saved model, the first three iterations agree to 1.3e-6; TLUSTY's own iterations
+diverge on that input.

@@ -83,19 +83,50 @@ function extrapolate(x₀::AbstractArray, x₁::AbstractArray, x₂::AbstractArr
     @. (1 - a - b) * x₀ + a * x₁ + b * x₂
 end
 
-# the iterations do not follow TLUSTY yet with lines out of detailed balance
-function restrict(spec::Spec, atoms::Atoms)
-    spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
-        throw(ArgumentError("iterating a model with lines that are not in detailed balance is not implemented yet"))
+# whether no line is out of detailed balance
+isbalanced(atoms::Atoms) = all(t -> !isline(t) || t.mode == 0, atoms.transitions)
+
+# the specification with every line in detailed balance, as the stages before the one with lines have it
+balance(s::Spec{T,O}) where {T,O} =
+    Spec{T,O}(s.object, s.lte, s.ltgrey, s.keywordfile, s.nfread, s.iabset, s.pfmode, s.abundances,
+              [IonSpec(i.atom, i.charge, i.nlevels, i.ilast, max(i.ilvlin, i.nlevels + 1), i.nonstd, i.label, i.file,
+                       i.extra, i.lte) for i in s.ions], s.changes, s.blanketing, s.grid)
+
+# The profiles that later models take over from the first: TLUSTY computes those of the classical lines once, from the
+# model that the iterations start with (ICOMP in OPAINI). By default each model has its own.
+freeze(::Corrected, profiles) = nothing
+freeze(::Tlusty208, profiles) = profiles
+
+# the grid and the line profiles of the iterations that start from `model`: those that TLUSTY selects before its first
+# iteration (LINSEL), unless `profiles` gives them for the grid as it is
+arrange(profiles::LineProfiles, method, spec, atoms, abund, model, freq; kw...) = freq, profiles
+
+function arrange(::Nothing, method, spec, atoms, abund, model, freq; kw...)
+    any(!isempty, freq.span) || return freq, nothing
+    grid, profiles = select(method, spec, atoms, model, freq,
+                            tabulate(spec, atoms, abund, model, freq; kw...); kw...)
+    grid, freeze(behaviour(), profiles)
 end
 
 """
     converge(Feautrier(), spec, atoms, abund, model, freq) -> Convergence
     converge(Feautrier(), spec, atoms, abund, freq) -> Convergence
+    converge(Feautrier(), spec) -> Convergence
 
 Iterate complete linearization from the `model`, until no variable changes by more than a fraction `Δmax` or `niter`
 iterations are done. Without a model the iterations start from the LTE-grey one; out of LTE (`spec.lte = false`) with
 `spec.ltgrey = false` they start from the converged LTE model instead, which is made first and returned as `start`.
+
+`converge(Feautrier(), spec; dir)` makes the atoms, the abundances and the frequencies itself, with the data files in
+`dir`, and takes all the stages that the specification asks for. Lines out of detailed balance with `spec.ltgrey =
+false` take three: LTE, then non-LTE with the lines in detailed balance, then non-LTE with the lines. The result is that
+of the last one, and `start` leads back to the earlier ones. The keywords apply to every stage. With `atoms` and `freq`
+given, such lines cannot have the stages before theirs, which need other frequencies.
+
+`freq` is the grid as [`sample`](@ref) gives it: before the first iteration the weak lines are dropped or trimmed
+([`select`](@ref), with its keywords `strength1` and `strength2`). Given `profiles` are those of `freq` as it is, and
+all iterations keep them. Otherwise every model has its own profiles; with [`Tlusty208`](@ref) all have those of the
+starting model.
 
 In LTE the `model` of the result has the variables of the last iteration. Out of LTE every iteration first brings the
 populations into statistical equilibrium with the radiation, `nλ` times (`nλtemp` times once no temperature changes by
@@ -107,9 +138,8 @@ after its absolute value; zero: never), `ngstart` and `ngstep` (the first iterat
 0 for none, and the interval to the next ones), `popzero` and, for the grey model, those of `solve(spec, …)`. Out of LTE
 also those of [`irradiate`](@ref) and [`populate`](@ref), `zeroiter` (the iterations that choose the negligible levels)
 and `popzch` (level groups below this fraction of the atoms of their element do not count in the convergence). `ksng`,
-`ncorrection` and `ngformal` must keep their default behaviour. Out of LTE the lines must be in detailed balance: the
-iterations with other lines are not implemented yet, though [`linearize`](@ref) and [`solve`](@ref) take them. With
-[`Tlusty208`](@ref) no iteration after the 18th is complete because of the extrapolation schedule.
+`ncorrection` and `ngformal` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is
+complete because of the extrapolation schedule.
 """
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model{T},
                   freq::Frequencies;
@@ -117,10 +147,10 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   ngstep::Integer = 4, ksng::Integer = 0, ncorrection::Integer = -1, overrelax::Real = 1.0,
                   limitglobal::Real = 10.0, limittemp::Real = 1.25, limitdensity::Real = 10.0, popzero::Real = 1e-20,
                   popzch::Real = 1e-15, zeroiter::Integer = 1, nλ::Integer = 2, Δmaxtemp::Real = 0.01,
-                  nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0, kw...) where {T}
+                  nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0,
+                  profiles::Union{Nothing,LineProfiles} = nothing, kw...) where {T}
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
-    restrict(spec, atoms)
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))
     ncorrection <= 1 || throw(ArgumentError("the correction of the electron density (ielcor) is not implemented"))
     spec.lte || zeroiter >= 1 ||
@@ -129,6 +159,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ, nλtemp = $nλtemp"))
     spec.lte || ngformal <= 0 || max(nλ, nλtemp) < ngformal ||
         throw(ArgumentError("the acceleration of the Λ iterations (iacpp) is not implemented"))
+    grid, held = arrange(profiles, method, spec, atoms, abund, model, freq; bergfc, kw...)
     b = behaviour()
     s = track(spec, T)
     history = Iteration{T}[]
@@ -142,11 +173,12 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
     # what iteration i does: whether it reuses the matrix, still empties populations and still chooses the levels
     plan(i) = (reused = matrix !== nothing && isreused(b, i; kantorovich, ngstart, ngstep);
                (; reused, kept = !reused && (ngstart == 0 || i < ngstart), zeroing = i <= zeroiter))
-    relax(model, p, loops) = relax!(s, method, spec, atoms, abund, model, freq; kw..., loops, p..., popzero, bergfc)
+    relax(model, p, loops) =
+        relax!(s, method, spec, atoms, abund, model, grid; kw..., profiles = held, loops, p..., popzero, bergfc)
     # reused: TLUSTY then takes the opacities of the formal solutions, whose electron scattering is Thomson's, and not
     # those of the derivatives (ALISK2 in place of ALIST2)
     linear(model, p, reused) =
-        linearize(method, spec, atoms, abund, model, freq; kw..., bergfc, forms,
+        linearize(method, spec, atoms, abund, model, grid; kw..., profiles = held, bergfc, forms,
                   scattering = reused ? Corrected() : b, configure(s; p.kept, p.zeroing, popzero)...)
     remake(model, ψ, l) = rebuild(s, model, atoms, abund, ψ, length(l.equilibrium.points) + 1, groups; limitdensity,
                                   bergfc, popzero)
@@ -155,7 +187,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         p = plan(i)
         extrapolated = isaccelerated(i; ngstart, ngstep) && length(past) >= 3
         model = relax(model, p, loops)
-        i == 1 && (forms = divide(s, method, spec, atoms, abund, freq; kw..., bergfc))
+        i == 1 && (forms = divide(s, method, spec, atoms, abund, grid; kw..., profiles = held, bergfc))
         if extrapolated
             # TLUSTY extrapolates from the variables of the formal solutions, before it forms the sums
             l = linear(model, p, true)
@@ -183,15 +215,25 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
     # out of LTE the populations of the final model are those of its own radiation
     all(h -> isfinite(h.change), history) && (model = relax(model, plan(length(history) + 1), 1))
 
-    radiation = solve(method, spec, atoms, model, freq; bergfc, kw...)
+    radiation = solve(method, spec, atoms, model, grid; kw..., profiles = held, abund, bergfc)
     Convergence(model, radiation, history, converged)
 end
 
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...)
-    restrict(spec, atoms)               # before the LTE iterations that would precede the refusal
+    spec.lte || spec.ltgrey || isbalanced(atoms) ||
+        throw(ArgumentError("lines out of detailed balance need the stages before theirs, with other atoms and " *
+                            "frequencies: use converge(Feautrier(), spec; dir)"))
     spec.lte || spec.ltgrey || return resume(converge(method, thermalize(spec), atoms, abund, freq; kw...),
                                              method, spec, atoms, abund, freq; kw...)
     converge(method, spec, atoms, abund, solve(spec, atoms, abund, freq; kw...), freq; kw...)
+end
+
+function converge(method::Feautrier, spec::Spec; kw...)
+    atoms = assemble(spec; kw...)
+    abund = compose(spec; kw...)
+    freq = sample(spec, atoms; kw...)
+    (spec.lte || spec.ltgrey || isbalanced(atoms)) && return converge(method, spec, atoms, abund, freq; kw...)
+    resume(converge(method, balance(spec); kw...), method, spec, atoms, abund, freq; kw...)
 end
 
 # the iterations from the model of earlier ones, which are kept with their result
