@@ -12,6 +12,7 @@ module StellarAtmospheres
 using Printf: Printf
 
 include("constants.jl")
+include("behaviour.jl")
 include("equality.jl")
 include("elements.jl")
 include("nstpar.jl")
@@ -47,6 +48,7 @@ export integrate, approximate, interpolate, solve
 export ionize, evaluate, differentiate, mix, energize
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!
+export Behaviour, Tlusty208, Corrected, behaviour, behaviour!
 export Level, Transition, Atoms, assemble, isline
 export measure, quantize
 

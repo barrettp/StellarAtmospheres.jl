@@ -19,11 +19,33 @@ end
 Constants(PhysicalConstants.CODATA2018)       # another CODATA set
 ```
 
-The set also says whether to reproduce TLUSTY where it departs from its own tables. TLUSTY reads the partition function
-of Ca III for Sc II, which `Constants(:tlusty)` does too (`SCII_AS_CAIII`); with a CODATA set, Sc II has its own table. The
-two differ widely: at 5000 K the partition function is 1 in TLUSTY and 23 from the table of Sc II.
-
 All other numbers of the code (fit coefficients, tolerances, iteration limits) are uppercase constants named in the file that uses them.
+
+## Behaviour where TLUSTY slips
+
+Apart from the constants, `behaviour()` says what the code does where TLUSTY 208 departs from what it evidently means to
+compute: `Corrected()`, the default, or `Tlusty208()`, which reproduces the program. The tests compare with TLUSTY under
+`Tlusty208()` and `Constants(:tlusty)`.
+
+```julia
+behaviour(Tlusty208()) do                     # a scoped change; `behaviour!(Tlusty208())` changes it for good
+    constants(Constants(:tlusty)) do
+        solve(spec, assemble(spec), compose(spec), freq)
+    end
+end
+```
+
+| `Tlusty208()` | `Corrected()` |
+| --- | --- |
+| Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
+| cross-sections and scattering and molecular opacities are rounded to single precision | double precision |
+| the middle Simpson weight of the frequency grid uses the single-precision `4./3.` | double precision |
+| the lower pressure point of the convective derivatives is displaced by `dift` | by `difp` |
+| a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
+| the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
+
+The atomic model and the frequency grid keep the behaviour they were built with. Coefficients and parameters that TLUSTY
+writes as single-precision literals are data, and keep that precision in both.
 
 ## Status
 

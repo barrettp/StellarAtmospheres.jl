@@ -75,20 +75,24 @@ function evaluate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0
     (; ne, anerel, rho = c.wmy[id] * ah * constants().HMASS, energy, entropy)
 end
 
+# the displacement of the lower pressure point; `TRMDER` of TLUSTY has that of the temperature
+displace(::Corrected, dift::Real, difp::Real) = difp
+displace(::Tlusty208, dift::Real, difp::Real) = dift
+
 """
     differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
 
 The thermodynamic derivatives that the convective flux needs, by finite differences of [`evaluate`](@ref)
 (`TRMDER`): returns `(; heatcp, dlrdlt, grdadb, rho, anerel)`, the specific heat at constant pressure,
 `∂ln ρ/∂ln T` at constant total pressure, the adiabatic gradient and the density. `ifentr > 0` takes the
-adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy. Note that, as in TLUSTY, the lower
-pressure point of the difference quotient is displaced by `dift`, not by `difp`.
+adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy. With the behaviour
+[`Tlusty208`](@ref) the lower pressure point of the difference quotient is displaced by `dift`, not by `difp`.
 """
 function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
                    difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0)
     P = pg
     tt = (T * (1 + dift), T * (1 - dift), T, T, T)
-    pp = (P, P, P * (1 + difp), P * (1 - dift), P)
+    pp = (P, P, P * (1 + difp), P * (1 - displace(behaviour(), dift, difp)), P)
     rhon = zeros(5)
     ener = zeros(5)
     entr = zeros(5)

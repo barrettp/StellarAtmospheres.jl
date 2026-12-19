@@ -54,20 +54,18 @@ const PARTITIONS = [include("partition/$(e.name).jl") for e in ELEMENTS[1:30]]
 
 const SCANDIUM, CALCIUM = 21, 20
 
-# The table that the standard evaluation reads for an ion. `PARTF` of TLUSTY reads that of Ca III for Sc II, which
-# the constants of TLUSTY reproduce; otherwise Sc II has its own table.
-function select(atom::Integer, stage::Integer, K::Constants)
-    K.SCII_AS_CAIII && atom == SCANDIUM && stage == 2 && return PARTITIONS[CALCIUM].stages[3]
-    PARTITIONS[atom].stages[stage]
-end
+# the table that the standard evaluation reads for an ion; `PARTF` of TLUSTY reads that of Ca III for Sc II
+select(::Corrected, atom::Integer, stage::Integer) = PARTITIONS[atom].stages[stage]
+select(::Tlusty208, atom::Integer, stage::Integer) =
+    atom == SCANDIUM && stage == 2 ? PARTITIONS[CALCIUM].stages[3] : PARTITIONS[atom].stages[stage]
 
 """
     partition(atom, stage, T, ne, xmax; irwin = 0) -> (u, dudT, dudne)
 
 The partition function `u` of an ion, with its derivatives with respect to temperature and electron density.
 `atom` is the atomic number, `stage` the ionization stage (1 for the neutral), and `xmax` the principal
-quantum number of the last bound level that is counted. With the constants of TLUSTY, Sc II has the partition
-function that TLUSTY computes for it, from the table of Ca III.
+quantum number of the last bound level that is counted. With the behaviour [`Tlusty208`](@ref), Sc II has the
+partition function that TLUSTY computes for it, from the table of Ca III.
 """
 function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Integer = 0,
                    table::Union{Nothing,IrwinTable} = nothing)
@@ -90,7 +88,7 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
     end
     atom <= 30 || throw(ArgumentError("partition functions of elements above zinc are not supported yet"))
     K = constants()
-    data = select(atom, stage, K)
+    data = select(behaviour(), atom, stage)
     g₀ = Float64(data.g₀)
     isempty(data.series) && return (g₀, 0.0, 0.0)
 

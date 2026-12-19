@@ -91,7 +91,7 @@ Saha equation of the ion, `ne ah 1.0353e-16 T^-3/2 exp(8762.9 / T) σ`.
 """
 function absorb(::Anion, ν::Real, T::Real, ne::Real, ah::Real)
     sb00 = constants().SAHA / 2 * (1 / T / sqrt(T)) * exp(HMINUS_OPACITY_K / T) * ah * ne
-    sb00 * Float64(Float32(absorb(AnionBoundFree(), ν))) + absorb(AnionFreeFree(), ah, ν, T) * ne
+    sb00 * store(behaviour(), absorb(AnionBoundFree(), ν)) + absorb(AnionFreeFree(), ah, ν, T) * ne
 end
 
 """
@@ -103,8 +103,9 @@ protons per cm³, with the fits of Bates (1951) after Kurucz. It only acts below
 function absorb(::MolecularIon, ν::Real, T::Real, ah::Real, ahp::Real)
     x = ν * FREQUENCY_UNIT
     K = constants()
-    cs1 = Float64(Float32(evaluate(H2PLUS_CS1, x) * K.EV_H2PLUS / K.BOLTZMANN))
-    cs0 = Float64(Float32(evaluate(H2PLUS_CS0, log(ν))))
+    b = behaviour()
+    cs1 = store(b, evaluate(H2PLUS_CS1, x) * K.EV_H2PLUS / K.BOLTZMANN)
+    cs0 = store(b, evaluate(H2PLUS_CS0, log(ν)))
     x2 = -cs1 / T + cs0
     x2 > -150 && ν < H2PLUS_NU_MAX && T <= H2PLUS_T_MAX ? ah * exp(x2) * ahp : 0.0
 end

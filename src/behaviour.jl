@@ -1,0 +1,74 @@
+# Where TLUSTY 208 departs from what it evidently means to compute, the code can do either. Which one is a setting of
+# its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
+# Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
+# `rescale` (atoms.jl), `edge` (opacity.jl) and `displace` (convection.jl), and `store` below.
+
+"""
+    Behaviour
+
+What the code does where TLUSTY 208 departs from its evident intention: [`Tlusty208`](@ref) or [`Corrected`](@ref).
+"""
+abstract type Behaviour end
+
+"""
+    Tlusty208()
+
+Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding error (together with
+`Constants(:tlusty)`, which has its values of the physical constants):
+
+- the partition function of Sc II is taken from the table of Ca III;
+- cross-sections and scattering and molecular opacities are rounded to single precision, as TLUSTY stores them;
+- the middle Simpson weight of the frequency grid uses the single-precision `4./3.`;
+- the lower pressure point of the convective derivatives is displaced by `dift`, not by `difp`;
+- a continuum without a threshold takes the cross-section of the one before it, scaled for the charge a second time;
+- the pseudo-continuum of hydrogen ends at an edge that is read with a level number where a transition number is meant,
+  from the third level on.
+"""
+struct Tlusty208 <: Behaviour end
+
+"""
+    Corrected()
+
+The default. Sc II has its own table; values keep double precision; the pressure points are displaced by `difp`; the
+charge scaling is applied once to a cross-section at threshold, so that a continuum without a threshold takes that of
+the one before it unchanged; and the pseudo-continuum of a hydrogen level above the third ends at the edge of its own
+transition.
+"""
+struct Corrected <: Behaviour end
+
+const CURRENT_BEHAVIOUR = Ref{Behaviour}(Corrected())
+
+"""
+    behaviour() -> Behaviour
+
+The behaviour the code has where TLUSTY departs from its intention: [`Corrected`](@ref) unless changed with
+[`behaviour!`](@ref) or `behaviour(f, b)`.
+"""
+behaviour() = CURRENT_BEHAVIOUR[]
+
+"""
+    behaviour!(b::Behaviour) -> b
+
+Make `b` the behaviour of the code, e.g. `behaviour!(Tlusty208())`. This is global state; use `behaviour(f, b)` for a
+temporary change. What is built from an input (the atomic model, the frequency grid) keeps the behaviour it was built with.
+"""
+behaviour!(b::Behaviour) = (CURRENT_BEHAVIOUR[] = b)
+
+"""
+    behaviour(f, b::Behaviour)
+
+Call `f()` with `b` as the behaviour of the code and restore the previous one afterwards.
+"""
+function behaviour(f, b::Behaviour)
+    old = CURRENT_BEHAVIOUR[]
+    CURRENT_BEHAVIOUR[] = b
+    try
+        f()
+    finally
+        CURRENT_BEHAVIOUR[] = old
+    end
+end
+
+"The value of `x` after TLUSTY has kept it in a single-precision array; unchanged if the behaviour is `Corrected()`."
+store(::Tlusty208, x::Real) = degrade(x)
+store(::Corrected, x::Real) = x

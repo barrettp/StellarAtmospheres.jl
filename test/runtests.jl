@@ -5,8 +5,11 @@ using PhysicalConstants
 
 const REF = joinpath(@__DIR__, "reference")
 
-# the reference results come from TLUSTY, which has its own values of the physical constants
+const DEFAULT_BEHAVIOUR = behaviour()
+
+# the reference results come from TLUSTY, which has its own values of the physical constants and some slips of its own
 constants!(Constants(:tlusty))
+behaviour!(Tlusty208())
 
 @testset "Constants" begin
     K, T = Constants(), Constants(:tlusty)
@@ -15,7 +18,7 @@ constants!(Constants(:tlusty))
     @test_throws ErrorException constants(() -> error("fails"), K)
     @test constants() == T
     @test Constants(K; PLANCK = 1.0).PLANCK == 1.0 && Constants(K; PLANCK = 1.0).BOLTZMANN == K.BOLTZMANN
-    for f in filter(f -> fieldtype(Constants, f) == Float64, fieldnames(Constants))   # the Fortran values are rounded: they agree with CODATA to 5e-4
+    for f in fieldnames(Constants)       # the Fortran values are rounded: they agree with CODATA to 5e-4
         @test getfield(T, f) ≈ getfield(K, f) rtol = 5e-4
     end
     # relations between the fields that hold for CODATA
@@ -479,13 +482,6 @@ end
         @test partition(6, 8, 3e4, 1e14, 50.0) == (1.0, 0.0, 0.0)                # stage above the atomic number
         @test partition(8, 6, 15000.0, 1e14, 50.0)[1] == 2.0                     # O VI below 18000 K
         @test partition(26, 5, 3e4, 1e14, 50.0)[1] ≈ partition(Iron(), 5, 3e4, 1e14)[1]          # Fe V from the tables of Fischel and Sparks
-        # PARTF of TLUSTY reads the table of Ca III for Sc II; with other constants Sc II has its own
-        @test constants().SCII_AS_CAIII && !Constants().SCII_AS_CAIII
-        @test S.select(21, 2, constants()) === S.PARTITIONS[20].stages[3]
-        own = S.select(21, 2, Constants())
-        @test own === S.PARTITIONS[21].stages[2] && own.g₀ == 3
-        @test constants(() -> partition(21, 2, 3000.0, 1e14, 50.0)[1], Constants()) > 3 >
-              partition(21, 2, 3000.0, 1e14, 50.0)[1]
         @test_throws ArgumentError partition(1, 1, 12000.0, 1e14, 50.0; irwin = 1)
         @test_throws ArgumentError partition(40, 1, 3e4, 1e14, 50.0)
     end
@@ -857,5 +853,60 @@ end
         @test_throws ArgumentError solve(spec, a, abund, f; depthmode = 1)       # needs the depth record
         @test_throws ArgumentError solve(spec, a, abund, f; table = 1)
         @test_throws ArgumentError solve(spec, a, abund, f; Trad = 2e4)
+    end
+end
+
+# where TLUSTY departs from its intention the code does either; the tests above reproduce TLUSTY
+@testset "Behaviour" begin
+    S = StellarAtmospheres
+    corrected(g) = behaviour(g, Corrected())
+    @testset "setting" begin
+        @test DEFAULT_BEHAVIOUR == Corrected() && behaviour() == Tlusty208()
+        @test corrected(behaviour) == Corrected() && behaviour() == Tlusty208()           # a scoped change is undone
+        @test_throws ErrorException behaviour(() -> error("fails"), Corrected())
+        @test behaviour() == Tlusty208()
+        @test constants(behaviour, Constants()) == Tlusty208()                           # independent of the constants
+        @test S.store(Tlusty208(), 1 / 3) == Float64(1.0f0 / 3) && S.store(Corrected(), 1 / 3) === 1 / 3
+    end
+    @testset "Sc II" begin
+        @test S.select(Tlusty208(), 21, 2) === S.PARTITIONS[20].stages[3]
+        @test S.select(Corrected(), 21, 2) === S.PARTITIONS[21].stages[2] && S.PARTITIONS[21].stages[2].g₀ == 3
+        @test corrected(() -> partition(21, 2, 3000.0, 1e14, 50.0)[1]) > 3 > partition(21, 2, 3000.0, 1e14, 50.0)[1]
+    end
+    @testset "convective derivatives" begin
+        cc = compose(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec).spec; dir = REF)
+        ∇(difp) = differentiate(cc, 52, 12000.0, 5e3, 1e-3; difp).grdadb
+        @test corrected(() -> ∇(0.01)) == ∇(0.01)                                      # the same for difp = dift
+        @test corrected(() -> ∇(0.03)) ≈ ∇(0.01) rtol = 1e-3
+        @test !isapprox(∇(0.03), ∇(0.01); rtol = 0.1)                                  # TLUSTY's quotient is off
+    end
+    @testset "cross-section of a continuum without a threshold" begin
+        # He II with the last of its 14 levels made a merged level, which has no threshold of its own
+        mktempdir() do dir
+            cp(joinpath(REF, "data"), joinpath(dir, "data"))
+            file = joinpath(dir, "data", "he2.dat")
+            chmod(file, 0o644)
+            write(file, replace(read(file, String), "' (N=14) '  1 0." => "' (N=14) ' -1 0."))
+            spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+            below_merged(a) = (m = only(i for (i, l) in enumerate(a.levels) if l.mode isa MergedLevel && l.atom == 2);
+                               [t.σ₀ for t in a.transitions if !isline(t) && t.lower in (m - 1, m)])
+            old, new = below_merged(assemble(spec; dir)), corrected(() -> below_merged(assemble(spec; dir)))
+            @test old[1] == new[1] > 0
+            @test new[2] == new[1] && old[2] == 2 * old[1]
+        end
+    end
+    @testset "hydrogen pseudo-continuum" begin
+        a = assemble(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec; dir = REF)
+        t = a.transitions[3]                                       # the continuum of H I n = 3, with an edge below it
+        @test (t.lower, abs(t.mode)) == (3, 5) && 0 < t.νcut < t.ν
+        ν = 1.1 * t.νcut                                           # where the decay of TLUSTY is under way
+        @test absorb(a, 3, ν, 1) / corrected(() -> absorb(a, 3, ν, 1)) ≈ (ν - t.νcut) / (min(1.25t.νcut, t.ν) - t.νcut)
+    end
+    @testset "Simpson weights" begin
+        spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+        a = assemble(spec; dir = REF)
+        old, new = sample(spec, a), corrected(() -> sample(spec, a))
+        @test old.ν == new.ν && old.w != new.w
+        @test old.w ≈ new.w rtol = 1e-7
     end
 end

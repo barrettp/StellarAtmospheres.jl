@@ -45,8 +45,6 @@ than one field, one for each use; they are equal for CODATA. Fields, with the TL
   coefficient of θ = `THETA`/T, e/(k ln 10) in K (`5.0404e3`), `SIH0` the coefficient of the hydrogenic
   photoionization cross-section (`2.815e29`) and `FF0` that of the hydrogenic free-free absorption (`3.694e8`).
 - `LN10` ln 10 (single, `2.3025851`) and `LN10_PF`, the value in the partition functions (`2.30258029299405`, a misprint).
-- `SCII_AS_CAIII`, not a number: whether Sc II takes the partition-function table of Ca III, as in TLUSTY (`true`);
-  otherwise it has its own table (`false`).
 """
 struct Constants
     PLANCK::Float64
@@ -83,7 +81,6 @@ struct Constants
     CONFF::Float64
     LN10::Float64
     LN10_PF::Float64
-    SCII_AS_CAIII::Bool
 end
 
 Constants(values::NamedTuple) = Constants((values[name] for name in fieldnames(Constants))...)
@@ -114,8 +111,7 @@ function Constants(codata::Module = CODATA2022)
         SAHA = (h_cgs^2 / (2π * m_cgs * k_cgs))^1.5 / 2, THETA = ev / (k_cgs * ln10),
         SIH0 = 64π^4 * m_cgs * e2^5 / (3 * sqrt(3.0) * c_cgs * h_cgs^6),
         FF0 = 4 * e2^3 / (3 * h_cgs * c_cgs * m_cgs) * sqrt(2π / (3 * k_cgs * m_cgs)),
-        CONFF = 5040.0 * k_cgs, LN10 = ln10, LN10_PF = ln10,
-        SCII_AS_CAIII = false))
+        CONFF = 5040.0 * k_cgs, LN10 = ln10, LN10_PF = ln10))
 end
 
 """
@@ -136,8 +132,7 @@ function Constants(set::Symbol)
         SQRT_RYD = 5.734152e7, BN = 1.4743e-2, THOMSON = 6.6516e-25, SIGMA_SB = 5.67e-5, SIG4P = 4.5114062e-6,
         RADCON = 1.891204931e-15, PI4H = 1.8966e27, PCK = 4.19168946e-10, FOURPI = Float64(12.5664f0),
         HMASS = 1.67333e-24, SAHA = 2.0706e-16, THETA = 5.0404e3, SIH0 = 2.815e29, FF0 = 3.694e8,
-        CONFF = Float64(5040f0 * 1.380658f-16), LN10 = Float64(2.3025851f0), LN10_PF = Float64(2.30258029299405f0),
-        SCII_AS_CAIII = true))
+        CONFF = Float64(5040f0 * 1.380658f-16), LN10 = Float64(2.3025851f0), LN10_PF = Float64(2.30258029299405f0)))
 end
 
 const CURRENT_CONSTANTS = Ref(Constants())
