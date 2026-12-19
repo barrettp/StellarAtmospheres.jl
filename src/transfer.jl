@@ -269,27 +269,36 @@ The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `
 keywords are ignored. Only the values of TLUSTY's formal solution by default are implemented: `scheme = 0`,
 `lowerbc` 1, 2 or 3, `λcorrection = 3`, a diagonal operator (`ali ≤ 5`) and no external radiation (`Trad = 0`).
 """
-function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; nμ::Integer = 3,
+function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; kw...)
+    first(trace(method, spec, atoms, tabulate(atoms, freq.ν), model; kw...))
+end
+
+# the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with
+function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections, model::Model; nμ::Integer = 3,
                scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3, ali::Integer = 5, Trad::Real = 0.0,
                bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1,
                rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
 
-    nν, nd = length(freq), length(model.dm)
+    χ, η, σ = opacify(atoms, table, model; sources...)
+    solve(method, Angles(nμ), table.ν, model.dm, model.temp, model.dens, χ, η, σ), χ
+end
+
+# the extinction, thermal emissivity and scattering coefficient of a model, matrices (frequency, depth)
+function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real = 1.0, sources...)
+    nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
-    table = tabulate(atoms, freq.ν)
     thomson = constants().THOMSON
     for id in 1:nd
         T, ne = model.temp[id], model.elec[id]
-        wop, wn = weigh(atoms, ne, T; bergfc = bergfc)
+        wop, wn = weigh(atoms, ne, T; bergfc)
         sbf, _, g = balance(atoms, ne, T, wn)
-        c = absorb(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; sources...)
+        c = absorb(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; bergfc, sources...)
         # OPACF0 has only Thomson scattering in the extinction; the transfer equation needs all scattering (OPACF1)
         χ[:, id] .= c.abso .+ (c.scat .- ne * thomson)
         η[:, id] .= c.emis
         σ[:, id] .= c.scat
     end
-
-    solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ)
+    χ, η, σ
 end

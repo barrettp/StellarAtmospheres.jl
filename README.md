@@ -58,8 +58,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
-iterations of complete linearization to a converged LTE model without convection. Of non-LTE, only the collisional
-rates are implemented.
+iterations of complete linearization to a converged LTE model without convection. Of non-LTE, the collisional rates,
+the radiative rates of the continua and the statistical equilibrium are implemented.
 
 ```julia
 using StellarAtmospheres
@@ -169,7 +169,7 @@ derivatives with respect to the temperature, the electron density and the popula
 Rosseland depth that divides the two forms. `linearize(atoms)` gives those levels and `linearize(atoms, freq)` the
 frequencies whose mean intensities stay linearization variables. The derivatives of the opacity at one depth are
 `differentiate(atoms, table, T, …)`, a `Gradient`; `relate` gives how the other level populations follow the linearized
-ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The radiative rates, the
+ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The
 linearization of non-LTE levels, the tridiagonal operator and the derivatives of line opacities are not implemented.
 
 `linearize(Feautrier(), spec, atoms, abund, model, freq)` assembles the linearized equations, as `MATGEN` does: a
@@ -202,6 +202,19 @@ rates.up, rates.down                # per particle in the lower and in the upper
 model atoms use (including the Berrington-Kingston fits and the averaged levels of He I). On the hhe case all rates
 agree with TLUSTY to 4e-13. Other ions, the special formulas of negative collision codes, tabulated rates and the
 hydrogen options `hcollisions` = 1 and 2 are not ported.
+
+```julia
+radiative = irradiate(Feautrier(), spec, atoms, model, freq)    # radiative rates, (transition, depth)
+pop = populate(atoms, abund, model, radiative)                  # statistical equilibrium, (level, depth)
+```
+
+`irradiate` solves the transfer equation for the populations of the model and gives the radiative rates that are
+preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = 0`.
+`populate` solves the rate equations of each element with the conservation of its atoms, as `STEQEQ` does, and leaves
+out the ions that are negligible at a depth. Passing the rates of the iteration before to `irradiate` (`previous`)
+repeats TLUSTY's lambda iteration. On the hhe case the rates and populations of two such iterations from the LTE model
+agree with TLUSTY to 1e-7, the accuracy of its radiation field. The radiative rates of lines that are not in detailed
+balance, levels forced to LTE and the other choices of reference level (`refmode`) are not implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
