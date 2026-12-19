@@ -118,12 +118,12 @@ function switch(βD::Real, z::Integer, previous::Real)
 end
 
 # the approximate Stark profile in β (STARKA); `factor` is 2 if ions and electrons both act in the wings
-function approximate(::Stark, β::Real, βD::Real, a::Real, crossover::Real, factor::Real)
+function approximate(::Stark, β::Real, βD::Real, a::Real, crossover::Real, factor::Real, norm::Real = 1 / SQRT_PI)
     w = STARK_WING
     wing() = w.factor * factor * exp(w.exponent * log(β))
     if a > STARK_DOPPLER.exponent
         x = β * (1 / βD)
-        return x <= crossover ? exp(-x * x) * (1 / βD) * (1 / SQRT_PI) : wing()
+        return x <= crossover ? exp(-x * x) * (1 / βD) * norm : wing()
     end
     β <= w.lower && return w.core
     β < w.upper || return wing()
@@ -222,15 +222,16 @@ end
 
 Base.view(p::LineProfiles, id::Integer) = LineView(p, Int(id))
 
-# the profiles of the line k at its own points `ν`, matrix (point, depth): depth by depth with LINPRO if the data file
-# makes the profile depend on depth, otherwise the profile that LINSET set up for the standard temperature
-function shape(atoms::Atoms, k::Integer, ν::AbstractVector, abund::Abundances, model::Model, standard, ξ::Real,
-               crossover::Base.RefValue)
+# The profile of the line k at its own points `ν`, matrix (point, depth): depth by depth with LINPRO if the data file
+# makes the profile depend on depth, otherwise the profile that LINSET set up for the standard temperature. `run` has
+# the abundances, the model, the standard electron density, Teff, ξ, the running crossover and bergfc.
+function shape(::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
     t = atoms.transitions[k]
     lower, upper = atoms.levels[t.lower], atoms.levels[t.upper]
     ion = atoms.ions[t.ion]
     line = (; ν₀ = t.ν, f = t.f, n = lower.n, m = upper.n, z = ion.iz)
     mass = ELEMENTS[ion.atom].weight * constants().HMASS
+    (; abund, model, ξ, crossover) = run
     nd = length(model.dm)
     φ = zeros(length(ν), nd)
     if t.sampling.varying
@@ -245,36 +246,30 @@ function shape(atoms::Atoms, k::Integer, ν::AbstractVector, abund::Abundances, 
     else
         T_std = t.sampling.T_std
         Γ = damp(t.profile, atoms, upper, t.ν, T_std, 0.0, 0.0, 0.0)     # before there is a model
-        gas = (; ne = standard.ne, Γ, σ = OSCILLATOR_SIGMA, crossover)
+        gas = (; run.ne, Γ, σ = OSCILLATOR_SIGMA, crossover)
         # the Stark profiles are computed again with the model, at Teff
-        φ .= shape(t.profile, ν, broaden(t.ν, t.profile isa Stark ? standard.teff : T_std, mass, ξ), line, gas)
+        φ .= shape(t.profile, ν, broaden(t.ν, t.profile isa Stark ? run.teff : T_std, mass, ξ), line, gas)
     end
     # the ends of a line are zero unless the data file asks for the exact values
     t.exact || (t.profile isa Stark && !t.sampling.varying) || (φ[[1, end], :] .= 0)
     φ
 end
 
-"""
-    tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = 0) -> LineProfiles
+# the value of the profile φ (point, depth) of a line with points `own` at the grid point ij, interpolated in frequency
+# between the two points that bracket it
+function interpolate!(σ::AbstractVector, freq::Frequencies, own::AbstractUnitRange, φ::AbstractMatrix, ij::Integer)
+    ij in own && return σ .= view(φ, ij - first(own) + 1, :)
+    ν = view(freq.ν, own)                           # in decreasing order
+    i = max(searchsortedfirst(ν, freq.ν[ij]; rev = true), 2)
+    a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
+    σ .= a .* view(φ, i - 1, :) .+ (1 - a) .* view(φ, i, :)
+end
 
-The profiles of the explicit lines of `model` at the points of `freq`, each at its own points and, interpolated in
-frequency, at the points of others within it. TLUSTY computes them once, from the model that the iterations start with.
-`ξ` is the microturbulent velocity, as in [`sample`](@ref). The profiles are those of Doppler, Voigt and the approximate
-Stark broadening; the merged superlines of hydrogen (`|mode| = 2`) are not included yet, and tabulated Stark profiles and
-quasi-molecular satellites (`quasi > 0`) are not implemented.
-"""
-function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
-                  quasi::Integer = 0, kw...)
-    spec.object isa Star || throw(ArgumentError("the line profiles of accretion disks are not implemented"))
-    quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
-    nd = length(model.dm)
-    ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
-    teff = spec.object.teff
-    id = findlast(<(teff), model.temp)                  # the standard depth, the last one cooler than Teff (IDSTD)
-    standard = (; teff, ne = id === nothing ? 1e14 : model.elec[id])
-    lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k]) && abs(t.mode) != 2]
-    crossover = Ref(0.0)
+# the entry of the j-th line at the grid point ij
+locate(p::LineProfiles, ij::Integer, j::Integer) = p.start[ij] - 1 + findfirst(==(j), view(p.line, p.start[ij]:p.start[ij+1]-1))
 
+# the entries at all the points of the grid, of the lines with profiles φ at their own points
+function overlap(freq::Frequencies, lines::AbstractVector{<:Integer}, φ::AbstractVector{<:AbstractMatrix}, nd::Integer)
     n = length(freq)
     count = zeros(Int, n)
     for k in lines, ij in view(freq.order, freq.span[k])
@@ -284,26 +279,52 @@ function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, fre
     next = start[1:n]
     line = zeros(Int, start[end] - 1)
     σ = zeros(length(line), nd)
-    b = behaviour()
-    for (j, k) in enumerate(lines)
-        own = freq.range[k]
-        ν = view(freq.ν, own)                           # in decreasing order
-        φ = store.(Ref(b), shape(atoms, k, ν, abund, model, standard, ξ₀, crossover))     # PRFLIN is single precision
-        for ij in view(freq.order, freq.span[k])
-            e = next[ij]
-            next[ij] += 1
-            line[e] = j
-            if ij in own
-                σ[e, :] .= view(φ, ij - first(own) + 1, :)
-            else
-                # between the two points of the line that bracket the frequency
-                i = max(searchsortedfirst(ν, freq.ν[ij]; rev = true), 2)
-                a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
-                σ[e, :] .= a .* view(φ, i - 1, :) .+ (1 - a) .* view(φ, i, :)
-            end
-        end
+    for (j, k) in enumerate(lines), ij in view(freq.order, freq.span[k])
+        e = next[ij]
+        next[ij] += 1
+        line[e] = j
+        interpolate!(view(σ, e, :), freq, freq.range[k], φ[j], ij)
     end
-    LineProfiles(lines, start, line, σ)
+    LineProfiles(collect(Int, lines), start, line, σ)
+end
+
+# the profiles at some of the points of the grid
+function Base.getindex(p::LineProfiles, points::AbstractVector{<:Integer})
+    entries = [e for ij in points for e in p.start[ij]:p.start[ij+1]-1]
+    start = cumsum([1; [p.start[ij+1] - p.start[ij] for ij in points]])
+    LineProfiles(p.transitions, start, p.line[entries], p.σ[entries, :])
+end
+
+"""
+    tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = 0, bergfc = 1) -> LineProfiles
+
+The profiles of the explicit lines of `model` at the points of `freq`, each at its own points and, interpolated in
+frequency, at the points of others within it. TLUSTY computes those of the classical lines once, from the model that the
+iterations start with, and those of the merged superlines again as the temperature changes. `ξ` is the microturbulent
+velocity, as in [`sample`](@ref), and `bergfc` that of the occupation probabilities. The classical profiles are those of
+Doppler, Voigt and the approximate Stark broadening; tabulated Stark profiles and quasi-molecular satellites
+(`quasi > 0`) are not implemented. The merged superlines of hydrogen have opacity distribution functions, which are zero
+under `Tlusty208()`.
+"""
+function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
+                  quasi::Integer = 0, bergfc::Real = 1.0, kw...)
+    spec.object isa Star || throw(ArgumentError("the line profiles of accretion disks are not implemented"))
+    quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
+    ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
+    teff = spec.object.teff
+    id = findlast(<(teff), model.temp)                  # the standard depth, the last one cooler than Teff (IDSTD)
+    run = (; abund, model, teff, ne = id === nothing ? 1e14 : model.elec[id], ξ = ξ₀, crossover = Ref(0.0), bergfc)
+    lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k])]
+    superline(k) = atoms.transitions[k].data.superline
+    φ = Vector{Matrix{Float64}}(undef, length(lines))
+    b = behaviour()
+    # the superlines first, as in TLUSTY: the crossover of one Stark profile can pass to the next
+    for j in sortperm(lines; by = k -> superline(k) === nothing)
+        k = lines[j]
+        ν = view(freq.ν, freq.range[k])
+        φ[j] = store.(Ref(b), shape(superline(k), atoms, k, ν, run))        # PRFLIN is single precision
+    end
+    overlap(freq, lines, φ, length(model.dm))
 end
 
 """

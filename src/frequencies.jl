@@ -188,11 +188,16 @@ repeats(::Corrected) = false
 
 # The quadrature weights of the grid (`SRTFRQ`): half the distance between the two neighbours in frequency, with
 # Simpson's correction from both ends as far as the first line or ionization edge
-function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, order::AbstractVector, continuum::Integer)
+function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, order::AbstractVector, continuum::Integer,
+                  kept::AbstractVector{Bool} = trues(length(order)))
     b = behaviour()
     n = length(order)
-    for p in 1:n
-        w[order[p]] = (ν[order[max(p - 1, 1)]] - ν[order[min(p + 1, n)]]) / 2
+    points = [p for p in 1:n if kept[order[p]]]           # the trapezoidal rule over the points that are kept
+    fill!(w, 0)
+    for (i, p) in enumerate(points)
+        above = p == 1 ? 1 : points[i-1]
+        below = p == n ? n : points[i+1]
+        w[order[p]] = (ν[order[above]] - ν[order[below]]) / 2
     end
     fth = store(b, 4 / 3)
     sixth = 1 / 6

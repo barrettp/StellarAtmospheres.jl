@@ -823,7 +823,7 @@ end
         end
     end
     @testset "against TLUSTY" begin
-        @test length(profiles.transitions) == 134                  # the three merged superlines are left out
+        @test length(profiles.transitions) == 137
         P = row("P")
         @test length(P) == 804
         @test all(isapprox(profiles.σ[entry(profiles, Int(k), Int(ij)), Int(id)], φ; rtol = 2e-7, atol = 1e-37)
@@ -859,11 +859,53 @@ end
     @testset "behaviour" begin
         behaviour(Corrected()) do
             c = tabulate(spec, a, abund, model, freq; kw...)
-            # only He II lines differ by more than rounding, where TLUSTY keeps a stale core-to-wing crossover
+            # apart from the superlines, only He II lines differ by more than rounding, where TLUSTY keeps a stale
+            # core-to-wing crossover
             differ = [e for e in eachindex(c.line) if !isapprox(c.σ[e, :], profiles.σ[e, :]; rtol = 1e-6)]
-            lines = unique(c.transitions[c.line[differ]])
+            lines = filter(k -> a.transitions[k].data.superline === nothing, unique(c.transitions[c.line[differ]]))
             @test !isempty(lines) && all(k -> a.ions[a.transitions[k].ion].label == "He 2", lines)
         end
+    end
+    chosen = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "selection.txt")))
+    values(tag) = [parse.(Float64, split(l)[2:end]) for l in chosen if startswith(l, tag * " ")]
+    @testset "merged superlines" begin
+        superlines = [k for k in profiles.transitions if a.transitions[k].data.superline !== nothing]
+        @test length(superlines) == 3
+        # TLUSTY never stores their distribution functions, which the default behaviour does
+        stored(p, k) = [p.σ[entry(p, k, ij), id] for ij in freq.range[k], id in 1:nd]
+        @test all(k -> maximum(stored(profiles, k)) < 2e-35, superlines)
+        fixed = behaviour(() -> tabulate(spec, a, abund, model, freq; kw...), Corrected())
+        S = values("S")
+        @test length(S) == 144
+        # the mesh ends just below the series limit here, and at it in TLUSTY, whose 0.999999999 is single precision
+        @test all(isapprox(fixed.σ[entry(fixed, Int(k), Int(ij)), Int(id)], φ; rtol = 1e-4, atol = 1e-34)
+                  for (k, ij, id, φ) in S)
+        @test all(k -> issorted(stored(fixed, k)[1:end-1, 35]), superlines)     # a distribution function
+    end
+    @testset "line selection" begin
+        expected(i0, i1) = i0 == 0 ? (1:0) : Int(i0):Int(i1)
+        selected, kept = select(Feautrier(), spec, a, model, freq, profiles; kw...)
+        @test all(selected.range[Int(k)] == expected(i0, i1) for (k, i0, i1) in values("L"))
+        @test length(kept.transitions) == 137 && count(selected.range .!= freq.range) == 8
+        changed = Dict(Int(ij) => w for (ij, w) in values("W"))
+        @test all(isapprox(selected.w[ij], get(changed, ij, freq.w[ij]); rtol = 1e-12) for ij in eachindex(freq.w))
+        @test count(==(0), selected.w) == 48
+        @test sum(diff(kept.start)) == sum(length(selected.span[k]) for k in kept.transitions) == length(kept.line)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1,
+                                            rayleighHe = 1, h2plus = 1)
+        χ, _, _ = StellarAtmospheres.opacify(a, tabulate(a, selected), model; profiles = kept, sources...)
+        J = solve(Feautrier(), spec, a, model, selected; profiles = kept, kw...).J
+        O = values("O")
+        @test length(O) == 96
+        @test all(isapprox(χ[Int(ij), Int(id)], x; rtol = 1e-7) for (ij, id, x, _) in O)
+        @test all(isapprox(J[Int(ij), Int(id)], x; rtol = 1e-7) for (ij, id, _, x) in O)
+        # raised thresholds, so that lines are dropped too
+        selected, kept = select(Feautrier(), spec, a, model, freq, profiles; strength1 = 0.15, strength2 = 0.4, kw...)
+        @test all(selected.range[Int(k)] == expected(i0, i1) for (k, i0, i1) in values("l"))
+        @test length(kept.transitions) == 137 - 51
+        total, zeros_ = only(values("m"))
+        @test sum(selected.w) ≈ total rtol = 1e-12
+        @test count(==(0), selected.w) == zeros_
     end
     @testset "unsupported cases" begin
         @test_throws ArgumentError tabulate(spec, a, abund, model, freq; quasi = 1)
