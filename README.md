@@ -44,6 +44,8 @@ end
 | a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
 | the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
 | the linearized equations (`integrate`, `differentiate`) have a Klein-Nishina correction of the electron scattering, which the formal solutions of the lambda iterations do not | Thomson scattering in both |
+| the hydrostatic equilibrium at the surface leaves out how the radiative force changes with the density (`linearize`), because `BHE` never sets two of its switches | included |
+| the test for negligible mean intensities (`radzer`) takes the k-th frequency of the whole grid for the k-th linearized one | the frequency of that point |
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
@@ -51,9 +53,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 ## Status
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
-as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the sums
-over frequency of the linearized equations. The linearized equations themselves and the iterations to a converged model
-are not implemented yet.
+as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
+linearized equations of one iteration with their solution. The iterations to a converged model are not implemented yet.
 
 ```julia
 using StellarAtmospheres
@@ -165,6 +166,15 @@ frequencies whose mean intensities stay linearization variables. The derivatives
 `differentiate(atoms, table, T, …)`, a `Gradient`; `relate` gives how the other level populations follow the linearized
 ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The radiative rates, the
 linearization of non-LTE levels, the tridiagonal operator and the derivatives of line opacities are not implemented.
+
+`linearize(Feautrier(), spec, atoms, abund, model, freq)` assembles the linearized equations, as `MATGEN` does: a
+`Linearization` with a `BlockTridiagonal` matrix, the right-hand side and the values of the variables, which are at each
+depth the mean intensities at the linearized frequencies, the total particle density, the temperature, the electron
+density and the linearized populations. `solve` of it returns a `Correction`: the solution, the relative changes and the
+new variables, limited as in `SOLVE`. On the hhe case the blocks agree with TLUSTY to 2e-9 in the first iteration. The
+system is ill conditioned at small optical depths, so that the two solutions differ by up to 1e-5 of the variables,
+though each solves its own blocks to 5e-10. Convection, microturbulence and the iteration with its acceleration are not
+implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine

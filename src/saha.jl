@@ -21,13 +21,14 @@ const ELECTRON_TOLERANCE = 1e-3                                  # relative chan
 const ELECTRON_ITERATIONS = 10
 
 """
-    ionize(abundances, id, T, ne) -> (q, qref, pfhyd, rr)
+    ionize(abundances, id, T, ne; explicit = true) -> (q, qref, pfhyd, rr)
 
 [`balance`](@ref) that also returns `rr[i, j]`, the number of atoms of element `i` in the neutral (`j = 1`) and
 once ionized (`j = 2`) stage per atom of the reference element (`RR` of `STATE`). Stages that `STATE` does
-not set at this temperature, because they are more than four stages below the dominant one, are `NaN`.
+not set at this temperature, because they are more than four stages below the dominant one, are `NaN`. With
+`explicit = false` the elements with explicit levels are left out, as in the linearized charge conservation.
 """
-function ionize(c::Abundances, id::Integer, T::Real, ne::Real)
+function ionize(c::Abundances, id::Integer, T::Real, ne::Real; explicit::Bool = true)
     K = constants()
     th0, xmx0, fi0, trha = K.THETA, HM_XMAX, 3.6113e1, 1.5
     thl0 = K.LN10
@@ -39,7 +40,7 @@ function ionize(c::Abundances, id::Integer, T::Real, ne::Real)
     pfhyd = 2.0
     rr = zeros(length(c), 2)
     for i in 1:length(c)
-        c.mode[i] == 0 && continue
+        (c.mode[i] == 0 || (!explicit && c.mode[i] == 2)) && continue
         ion = c.stage[i]
         um = partition(i, 1, T, ne, xmx; irwin = c.irwin, table = c.irwintable)[1]
         i == 1 && (pfhyd = max(um, 2.0))

@@ -1038,6 +1038,88 @@ end
     end
 end
 
+@testset "Linearized equations" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    read_lines(file) = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", file)))
+    M = [parse.(Float64, split(l)[2:end]) for l in read_lines("equilibrium.txt") if startswith(l, "M ")]
+    nd = length(M)
+    m, temp, ρ, ne = (getindex.(M, k) for k in 2:5)
+    pop = reduce(hcat, [populate(a, abund, id, ne[id], temp[id], ρ[id] / abund.wmm[id]) for id in 1:nd])
+    model = Model{Float64}(m, temp, ne, ρ, ρ ./ abund.wmm[1:nd] .+ ne, zeros(nd), pop)
+    lines = split.(read_lines("linearization.txt"))
+    # the lines of the back substitution come from the bottom up
+    columns(tag) = reduce(hcat, [parse.(Float64, l[3:end]) for l in reverse(lines) if l[1] == tag])
+
+    # the largest difference from TLUSTY's blocks, each column multiplied by the value of its variable and each
+    # difference divided by the largest such element of the row
+    function deviation(l, case)
+        worst = 0.0
+        for (tag, mine) in (("A", l.matrix.A), ("B", l.matrix.B), ("C", l.matrix.C))
+            theirs = Dict{NTuple{3,Int},Float64}()
+            for r in lines
+                r[1] == tag && r[2] == case || continue
+                theirs[Tuple(parse.(Int, r[3:5]))] = parse(Float64, r[6])
+            end
+            for (d, i) in unique((k[1], k[2]) for k in keys(theirs))
+                ψ = l.ψ[:, d + (tag == "C") - (tag == "A")]
+                scale = maximum(abs(get(theirs, (d, i, j), 0.0) * ψ[j]) for j in axes(mine, 2))
+                for j in axes(mine, 2)
+                    worst = max(worst, abs(mine[i, j, d] - get(theirs, (d, i, j), 0.0)) * abs(ψ[j]) / scale)
+                end
+            end
+        end
+        worst
+    end
+
+    l = linearize(Feautrier(), spec, a, abund, model, freq; kw...)
+    @testset "against TLUSTY" begin
+        @test size(l.rhs) == (17, nd)
+        @test deviation(l, "1") < 1e-8
+        other = linearize(Feautrier(), spec, a, abund, model, freq; kw..., τdiv = 1e-30, lowerbc = 1, radzero = 1e-3)
+        @test deviation(other, "2") < 1e-8
+
+        # the system is ill conditioned at small optical depths, where the two sets of blocks, which differ by 1e-9,
+        # have solutions that differ by 1e-5 of the variables
+        c = solve(l)
+        @test maximum(abs.(c.δ .- columns("X")) ./ abs.(l.ψ)) < 3e-5
+        @test all(isapprox.(c.ψ, columns("Z"); rtol = 3e-5))
+        @test c.change == c.δ ./ l.ψ
+
+        # from the model of the start of the run
+        start = linearize(Feautrier(), spec, a, abund, solve(spec, a, abund, freq; kw...), freq; kw...)
+        @test deviation(start, "1") < 1e-5
+        @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 1e5)
+    end
+    @testset "limits of the changes" begin
+        c, tight = solve(l), solve(l; limittemp = 1.01, limitdensity = 1.02, limitglobal = 1.5)
+        @test tight.δ == c.δ
+        ratio = tight.ψ ./ l.ψ
+        within(r, f) = all(1 / f - 1e-12 .<= r .<= f + 1e-12)
+        @test within(ratio[11, :], 1.01) && within(ratio[[10, 12], :], 1.02) && within(ratio, 1.5)
+        @test solve(l; overrelax = 0.0).ψ[13:17, :] == l.ψ[13:17, :]
+    end
+    @testset "solution of the blocks" begin
+        blocks = BlockTridiagonal([Float64((i + 2j + 3d) % 7) for i in 1:3, j in 1:3, d in 1:5],
+                                  [Float64((i + j + d) % 5) + 20 * (i == j) for i in 1:3, j in 1:3, d in 1:5],
+                                  [Float64((2i + j + d) % 3) for i in 1:3, j in 1:3, d in 1:5])
+        x = [Float64(i - d) for i in 1:3, d in 1:5]
+        @test blocks \ (blocks * x) ≈ x
+        @test_throws DimensionMismatch blocks \ zeros(3, 4)
+        @test_throws DimensionMismatch BlockTridiagonal(zeros(2, 2, 3), zeros(2, 2, 3), zeros(2, 2, 4))
+    end
+    @testset "density term at the surface" begin
+        corrected = behaviour(Corrected()) do
+            linearize(Feautrier(), spec, a, abund, model, freq; kw...)
+        end
+        total = constants().BOLTZMANN * temp[1] / m[1]
+        @test l.matrix.B[10, 10, 1] == total                        # TLUSTY leaves the term out
+        @test corrected.matrix.B[10, 10, 1] < total
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())

@@ -76,10 +76,7 @@ function derive!(dS, dS₋, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, Λ, q₀, d�
 
     fill!(dS₋, 0)
     h = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
-    K = constants()
-    # the derivative of the Planck function with respect to the temperature
-    slope(id) = planck(ν, T[id]) / (1 - exp(-K.HK * ν / T[id])) * K.HK * ν / T[id]^2
-    ∂B = slope(nd) * h
+    ∂B = differentiate(planck, ν, T[nd]) * h
     if lowerbc == 1
         dS[TEMPERATURE_ROW, nd] += ∂B
         return dS
@@ -98,10 +95,45 @@ function derive!(dS, dS₋, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, Λ, q₀, d�
         for x in axes(dS₋, 1)
             dS₋[x] = -E * dχ[x, nd-1]
         end
-        dS₋[TEMPERATURE_ROW] -= slope(nd - 1) * h * h * 2 / 3
+        dS₋[TEMPERATURE_ROW] -= differentiate(planck, ν, T[nd-1]) * h * h * 2 / 3
         dS₋[ELECTRON_ROW] -= E * χ[nd-1] * wmm[nd-1] / ρ[nd-1]
     end
     dS
+end
+
+# the opacities of a model at all frequencies and depths, matrices (frequency, depth), and their derivatives with
+# respect to the linearization variables, arrays (variable, depth, frequency)
+struct Opacities{T<:Real}
+    χ::Matrix{T}                    # extinction
+    η::Matrix{T}                    # thermal emissivity
+    σ::Matrix{T}                    # scattering coefficient
+    dχ::Array{T,3}
+    dη::Array{T,3}
+    σₑ::Vector{T}                   # electron scattering cross-section at each frequency
+end
+
+function differentiate(atoms::Atoms, freq::Frequencies, model::Model; bergfc::Real = 1.0,
+                       levels::AbstractVector{<:Integer} = linearize(atoms), kw...)
+    nν, nd, nx = length(freq), length(model.dm), FIXED_ROWS + length(levels)
+    table = tabulate(atoms, freq.ν)
+    b = behaviour()
+    σₑ = [scatter(b, ν) for ν in freq.ν]
+    χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
+    dχ, dη = zeros(nx, nd, nν), zeros(nx, nd, nν)
+    for id in 1:nd
+        T, ne = model.temp[id], model.elec[id]
+        wop, wn = weigh(atoms, ne, T; bergfc)
+        sbf, _, g = balance(atoms, ne, T, wn)
+        c, gradient = differentiate(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; levels, kw...)
+        χ[:, id] .= c.abso .+ (c.scat .- ne .* σₑ)
+        η[:, id] .= c.emis
+        σ[:, id] .= c.scat
+        for ij in 1:nν, x in 1:nx
+            dχ[x, id, ij] = gradient.χ[x, ij]
+            dη[x, id, ij] = gradient.η[x, ij]
+        end
+    end
+    Opacities(χ, η, σ, dχ, dη, σₑ)
 end
 
 # add the frequency with weight w, at which the electron scattering cross-section is σₑ, to the sums
@@ -183,11 +215,17 @@ integral form, `idlst`, at least 1). Other keywords are ignored; `ndre`, `ifalih
 `radiationpressure` must keep their default values.
 """
 function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
-                   nμ::Integer = 3, scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3,
-                   ali::Integer = 5, Trad::Real = 0.0, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
-                   heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
-                   τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
-                   refmode::Integer = 1, radiationpressure::Integer = 1, kw...)
+                   kw...)
+    last(prepare(method, spec, atoms, abund, model, freq; kw...))
+end
+
+# the opacities of the model and the sums over its frequencies
+function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
+                 nμ::Integer = 3, scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3,
+                 ali::Integer = 5, Trad::Real = 0.0, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
+                 heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
+                 τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
+                 refmode::Integer = 1, radiationpressure::Integer = 1, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     spec.lte || throw(ArgumentError("only the linearization of an LTE model is implemented"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
@@ -200,25 +238,8 @@ function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
     levels, points = linearize(atoms), linearize(atoms, freq)
     nx = FIXED_ROWS + length(levels)
-    table = tabulate(atoms, freq.ν)
-    b = behaviour()
-    σₑ = [scatter(b, ν) for ν in freq.ν]
-    χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
-    dχ, dη = zeros(nx, nd, nν), zeros(nx, nd, nν)
-    for id in 1:nd
-        T, ne = model.temp[id], model.elec[id]
-        wop, wn = weigh(atoms, ne, T; bergfc)
-        sbf, _, g = balance(atoms, ne, T, wn)
-        c, gradient = differentiate(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf;
-                                    levels, sources...)
-        χ[:, id] .= c.abso .+ (c.scat .- ne .* σₑ)
-        η[:, id] .= c.emis
-        σ[:, id] .= c.scat
-        for ij in 1:nν, x in 1:nx
-            dχ[x, id, ij] = gradient.χ[x, ij]
-            dη[x, id, ij] = gradient.η[x, ij]
-        end
-    end
+    o = differentiate(atoms, freq, model; bergfc, levels, sources...)
+    (; χ, η, σ, dχ, dη, σₑ) = o
     radiation = solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ)
 
     # the Rosseland optical depth, and with it the depths of the two forms of the radiative equilibrium (ROSSTD); TLUSTY
@@ -252,5 +273,5 @@ function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
         e.density[1, id] *= abund.wmm[id] / model.dens[id]^2
         id > 1 && (e.density[2, id] *= abund.wmm[id-1] / model.dens[id-1]^2)
     end
-    e
+    o, e
 end

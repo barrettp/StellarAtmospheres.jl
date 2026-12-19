@@ -89,6 +89,12 @@ function planck(ν::Real, T::Real)
     K.BN * ν15 * ν15 * ν15 / (exp(K.HK * ν / T) - 1)
 end
 
+# the derivative of the Planck function with respect to the temperature
+function differentiate(::typeof(planck), ν::Real, T::Real)
+    K = constants()
+    planck(ν, T) / (1 - exp(-K.HK * ν / T)) * K.HK * ν / T^2
+end
+
 """
     solve(Feautrier(), angles, ν, m, T, ρ, χ, η, σ) -> Radiation
 
