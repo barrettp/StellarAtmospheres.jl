@@ -279,9 +279,11 @@ end
 # the line profiles that a solution needs: those given, or else those of the model if the grid has lines
 supply(profiles::LineProfiles, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; kw...) = profiles
 
-function supply(::Nothing, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; kw...)
+function supply(::Nothing, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies;
+                abund::Union{Nothing,Abundances} = nothing, kw...)
     any(!isempty, freq.span) || return nothing
-    tabulate(spec, atoms, compose(spec; kw..., nd = length(model.dm)), model, freq; kw...)
+    composed = abund === nothing ? compose(spec; kw..., nd = length(model.dm)) : abund
+    tabulate(spec, atoms, composed, model, freq; kw...)
 end
 
 # the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with

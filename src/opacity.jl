@@ -506,7 +506,7 @@ function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop
         end
         a += ab0
         e += ab0
-        a, e = emit(lines, populations, ij, a, e)
+        a, e = emit(tally, atoms, lines, populations, ij, a, e)
         if irsct != 0 && ah != 0
             scat[ij] = ah * table.rayleigh[ij, 1] + scat[ij]
         end

@@ -1789,6 +1789,87 @@ end
         @test populations < 1e-6
     end
 
+    @testset "sums of the linearization" begin
+        m, basis, previous = model, model, nothing
+        for iteration in 1:2
+            previous = irradiate(Feautrier(), spec, a, m, freq; previous, profiles, kw...)
+            basis, m = m, with(m, populate(a, abund, m, previous; kw...))
+        end
+        o, e = S.prepare(Feautrier(), spec, a, abund, m, freq; previous, reference = basis.popul, profiles, kw...)
+        k, ng = e.kinetics, length(e.levels)
+        lines = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "sums.txt"))))
+        theirs(tag) = (l for l in lines if l[1] == tag)
+        numbers(l, first_ = 5) = parse.(Float64, l[first_:end])
+        relative(x, y) = y == 0 ? abs(x) : abs(x / y - 1)
+        depths = (10, 35)
+
+        errors, listed, radiative = Float64[], Set{Tuple{Int,Int}}(), 0
+        for l in theirs("RATE")
+            id, i, j = parse.(Int, l[2:4])
+            t = pairs[(i, j)]
+            push!(listed, (t, id))
+            isline(a.transitions[t]) && (radiative += 1)
+            append!(errors, relative.((k.rates.up[t, id], k.rates.down[t, id], k.slope[t, id]), numbers(l)))
+        end
+        @test radiative == 2 * 137
+        @test maximum(errors) < 1e-6            # the two lambda iterations amplify the round-off of lines
+        @test all(iszero(k.rates.up[t, id]) for t in axes(k.rates.up, 1), id in depths if (t, id) ∉ listed)
+
+        B, J, rows = zeros(2 + ng, ng, length(m.dm)), zeros(length(e.points), ng, length(m.dm)),
+                     zeros(2 + ng, 5, length(m.dm))
+        for l in theirs("APT")
+            id, g = parse.(Int, l[2:3])
+            B[1:2, g, id] .= numbers(l)
+        end
+        for l in theirs("APP")
+            id, v, g = parse.(Int, l[2:4])
+            B[2+v, g, id] = only(numbers(l))
+        end
+        for l in theirs("J")
+            id, ij, g = parse.(Int, l[2:4])
+            J[findfirst(==(ij), e.points), g, id] = only(numbers(l))
+        end
+        for l in theirs("REP")
+            id, g = parse.(Int, l[2:3])
+            rows[2+g, :, id] .= numbers(l)
+        end
+        blocks = (e.integral.B, e.differential.B, e.differential.A, e.hydrostatic.B, e.hydrostatic.A)
+        for id in depths
+            for v in (1:1, 2:2, 3:2+ng)           # the rate equations: by T, by ne and by the populations
+                @test isapprox(k.B[v, :, id], B[v, :, id]; rtol = 1e-5)
+            end
+            @test isapprox(k.J[:, :, id], J[:, :, id]; rtol = 1e-7)     # and by the linearized mean intensities
+            for (c, block) in enumerate(blocks)   # the other equations, by the populations
+                @test isapprox(block[3:end, id], rows[3:end, c, id]; rtol = 1e-6)
+            end
+        end
+
+        # the columns of the temperature and the electron density, and the sums themselves
+        sums = Dict("INT" => (e.integral.value, (e.integral.B, 1), (e.integral.B, 2)),
+                    "DIF" => (e.differential.value, (e.differential.B, 1), (e.differential.B, 2),
+                              (e.differential.A, 1), (e.differential.A, 2), (e.density, 1), (e.density, 2)),
+                    "HYD" => (e.hydrostatic.value, (e.hydrostatic.B, 1), (e.hydrostatic.B, 2), (e.hydrostatic.A, 1),
+                              (e.hydrostatic.A, 2)))
+        for (tag, mine) in sums, l in theirs(tag)
+            id = parse(Int, l[2])
+            for (c, y) in enumerate(numbers(l))
+                x = mine[c] isa Tuple ? mine[c][1][mine[c][2], id] : mine[c][id]
+                @test isapprox(x, y; rtol = 1e-5, atol = 1e-12)
+            end
+        end
+
+        # the opacities of single frequencies and their derivatives
+        for l in theirs("OPAC")
+            ij, id = parse.(Int, l[2:3])
+            v = numbers(l, 4)
+            @test isapprox([o.χ[ij, id], o.η[ij, id], o.σ[ij, id]], v[1:3]; rtol = 1e-7)
+            @test isapprox(o.dχ[1:2, id, ij], v[[4, 6]]; rtol = 1e-4)
+            @test isapprox(o.dη[1:2, id, ij], v[[5, 7]]; rtol = 1e-4)
+            @test isapprox(o.dχ[3:end, id, ij], v[8:7+ng]; rtol = 1e-7)
+            @test isapprox(o.dη[3:end, id, ij], v[8+ng:7+2ng]; rtol = 1e-7)
+        end
+    end
+
     @testset "what the rates hold" begin
         R = irradiate(Feautrier(), spec, a, model, freq; profiles, kw...)
         lines = findall(isline, a.transitions)
@@ -1796,8 +1877,11 @@ end
         @test radiative == sort(profiles.transitions)
         @test all(iszero, R.up[setdiff(lines, radiative), :])          # collisions only
         @test all(!iszero, R.up[radiative, 35])
-        # the linearized equations do not have these lines yet
-        @test_throws ArgumentError integrate(Feautrier(), spec, a, abund, model, freq; kw...)
+        # the sums of the linearization take these lines, and compute their profiles unless given; its equations,
+        # whose solutions are not yet checked, do not
+        @test integrate(Feautrier(), spec, a, abund, model, grid; kw...).hydrostatic.value ==
+              integrate(Feautrier(), spec, a, abund, model, grid; profiles = all_, kw...).hydrostatic.value
+        @test_throws ArgumentError S.linearize(Feautrier(), spec, a, abund, model, freq; kw...)
         # without profiles those of the model are computed, unselected
         @test irradiate(Feautrier(), spec, a, model, grid; kw...).up ==
               irradiate(Feautrier(), spec, a, model, grid; profiles = all_, kw...).up

@@ -196,6 +196,16 @@ function tally!(s::Tally, ij::Integer, tr::Transition, σ::Real, emission::Real)
     nothing
 end
 
+# a line: its absorption is proportional to the population of the lower level and its emission to that of the upper
+# one. The temperature dependence of the profile is neglected, which leaves that of the factor exp(hν₀/kT) in the
+# emission.
+function tally!(s::Tally, ij::Integer, ::LineView, tr::Transition, absorption::Real, emission::Real)
+    s.η[TEMPERATURE_ROW, ij] -= emission * tr.ν * constants().HK / s.temp^2
+    s.pop[tr.upper] != 0 && (s.η[FIXED_ROWS+tr.upper, ij] += emission / s.pop[tr.upper])
+    s.pop[tr.lower] != 0 && (s.χ[FIXED_ROWS+tr.lower, ij] += absorption / s.pop[tr.lower])
+    nothing
+end
+
 # free-free absorption of an ion, proportional to the electron density and the population of the next ion
 function tally!(s::Tally, ij::Integer, ion::IonLevels, off::Real, decay::Real)
     for d in (s.χ, s.η)
@@ -221,10 +231,11 @@ end
     differentiate(atoms, table, T, ne, pop, wop, wnhint, g, sbf; levels = linearize(atoms), kw...)
         -> (Continuum, Gradient)
 
-The continuum opacity and emissivity that [`absorb`](@ref) gives for the same arguments, and their derivatives with
-respect to the linearization variables (subroutine `OPACFD`). With the behaviour [`Tlusty208`](@ref) the electron
+The opacity and emissivity that [`absorb`](@ref) gives for the same arguments, those of the continua and, with its
+keyword `lines`, of the lines, and their derivatives with respect to the linearization variables (subroutine
+`OPACFD`). With the behaviour [`Tlusty208`](@ref) the electron
 scattering, in `abso` and `scat`, has the Klein-Nishina correction of first order, which `OPACFD` applies. As there,
-the temperature dependence of the Gaunt factors, of the occupation probabilities and of the additional sources of
+the temperature dependence of the Gaunt factors, of the line profiles, of the occupation probabilities and of the additional sources of
 `OPADD` is neglected, and so are the derivatives of the scattering coefficient other than that of the Thomson
 scattering. The keyword `scattering`, a [`Behaviour`](@ref), gives the electron scattering in place of the current
 behaviour.

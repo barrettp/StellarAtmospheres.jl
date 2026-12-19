@@ -63,30 +63,29 @@ function respond!(s::Kinetics, (dS, Λ)::Tuple, g::Integer, id::Integer, net::Re
     nothing
 end
 
-# the derivative by the mean intensity of the net rate upward of the continuum j of the table, at a frequency of weight
-# w₀ and Boltzmann factor x
-slope(d, j::Integer, x::Real, σ::Real, w₀::Real) = (d.abtra[j] - d.emtra[j] * x) * σ * w₀
+# the derivative by the mean intensity of the net rate upward of a transition with the cross-section σ and the
+# populations abtra and emtra that absorb and emit in it, at a frequency of weight w₀ and Boltzmann factor x
+slope(σ::Real, abtra::Real, emtra::Real, x::Real, w₀::Real) = (abtra - emtra * x) * σ * w₀
 
 # Add the frequency `ij` with weight w, where the mean intensity is J at each depth, to the sums. `response` is (dS, Λ)
 # at a frequency of the approximate lambda operator and `nothing` at a linearized one, and `index` the group of each
 # level. The downward rates still lack the factor of `invert!`.
 function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, surveys,
-              response; bergfc::Real, index::AbstractVector{<:Integer})
+              response; bergfc::Real, index::AbstractVector{<:Integer}, profiles::Union{Nothing,LineProfiles} = nothing)
     K = constants()
     ν = table.ν[ij]
     w₀ = w * K.PI4H / ν                              # weight of the integral of 4πJ/hν
     B = K.BN * (ν * FREQUENCY_UNIT)^3                # 2hν³/c²
     for (id, d) in enumerate(surveys)
         x = exp(-K.HK * (1 / d.T) * ν)
-        for (j, k) in enumerate(table.transitions)
-            σ = section(atoms, table, ij, j, d.dissolved, d.ne, d.T; bergfc)
+        probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, abtra, emtra
             t = atoms.transitions[k]
-            (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && continue
+            (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return
             down = σ * w₀ * (J[id] + B) * x
             s.rates.up[k, id] += σ * w₀ * J[id]
             s.rates.down[k, id] += down
             s.slope[k, id] += down * ν * K.HK / d.T^2
-            net = slope(d, j, x, σ, w₀)
+            net = slope(σ, abtra, emtra, x, w₀)
             for (level, sense) in ((t.lower, 1), (t.upper, -1))
                 d.replaced[level] || respond!(s, response, index[level], id, sense * net)
             end
@@ -98,17 +97,16 @@ end
 # Add the derivatives of the rate equations with respect to the mean intensity at the linearized point `point`, the
 # frequency `ij` with weight w (BPOPE). This follows `neglect!`, whose levels these derivatives leave out.
 function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, surveys, point::Integer;
-              bergfc::Real, index::AbstractVector{<:Integer})
+              bergfc::Real, index::AbstractVector{<:Integer}, profiles::Union{Nothing,LineProfiles} = nothing)
     K = constants()
     ν = table.ν[ij]
     w₀ = w * K.PI4H / ν
     for (id, d) in enumerate(surveys)
         x = exp(-K.HK * (1 / d.T) * ν)
-        for (j, k) in enumerate(table.transitions)
-            σ = section(atoms, table, ij, j, d.dissolved, d.ne, d.T; bergfc)
+        probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, abtra, emtra
             t = atoms.transitions[k]
-            (σ <= 0 || s.zeroed[t.lower, id] || s.zeroed[t.upper, id]) && continue
-            net = slope(d, j, x, σ, w₀)
+            (σ <= 0 || s.zeroed[t.lower, id] || s.zeroed[t.upper, id]) && return
+            net = slope(σ, abtra, emtra, x, w₀)
             for (level, sense) in ((t.lower, 1), (t.upper, -1))
                 s.replaced[level, id] || (s.J[point, index[level], id] += sense * net)
             end
@@ -117,10 +115,9 @@ function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::R
     s
 end
 
-# give the downward rates of the continua the ratio of the two coefficients of each transition
+# give the downward rates the ratio of the two coefficients of each transition
 function invert!(s::Kinetics, atoms::Atoms, surveys)
     for (id, d) in enumerate(surveys), (k, t) in enumerate(atoms.transitions)
-        isline(t) && continue
         factor = invert(atoms, t, d.T, d.ne, d.sbf, d.g)
         s.rates.down[k, id] *= factor
         s.slope[k, id] *= factor

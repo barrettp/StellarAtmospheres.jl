@@ -5,12 +5,12 @@
 crowd(::Corrected, n, w) = n * w
 crowd(::Tlusty208, n, w) = n
 
-# what the rates of the transitions at depth `id` need: the populations that absorb and emit in each continuum, the
-# merged levels, the levels of negligible ions, judged by the `previous` rates if any (REFLEV in OPAINI), and the
-# reference level of each element, which the populations `reference` choose
+# what the rates of the transitions at depth `id` need: the populations that absorb and emit in each continuum and in
+# the lines of the `profiles`, the merged levels, the levels of negligible ions, judged by the `previous` rates if any
+# (REFLEV in OPAINI), and the reference level of each element, which the populations `reference` choose
 function survey(atoms::Atoms, table::CrossSections, model::Model, id::Integer; bergfc::Real, popzero2::Real,
                 previous::Union{Nothing,Rates}, reference::AbstractMatrix = model.popul,
-                zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing)
+                zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, profiles::Union{Nothing,LineProfiles} = nothing)
     T, ne = model.temp[id], model.elec[id]
     pop = view(model.popul, :, id)
     wop, wnhint = weigh(atoms, ne, T; bergfc)
@@ -20,6 +20,7 @@ for (j, k) in enumerate(table.transitions)                     # for the derivat
     abtra[j] = crowd(behaviour(), abtra[j], wop[atoms.transitions[k].upper])
 end
 dissolved = merge(atoms, T, wnhint, g)
+    lines = profiles === nothing ? nothing : emitters(atoms, view(profiles, id), T, pop, wop, g)
     nk = length(atoms.transitions)
     rates = previous === nothing ? Rates(zeros(nk), zeros(nk)) :
             Rates(view(previous.up, :, id), view(previous.down, :, id))
@@ -30,7 +31,7 @@ dissolved = merge(atoms, T, wnhint, g)
         left[span] .= zeroed === nothing ? neglect(atoms, chain, ref, ne, sbf, rates; popzero2) : view(zeroed, span, id)
         replaced[ref] = true            # its rate equation gives way to the conservation of the atoms
     end
-    (; T, ne, wop, sbf, g, abtra, emtra, dissolved, zeroed = left, replaced)
+    (; T, ne, wop, sbf, g, abtra, emtra, lines, dissolved, zeroed = left, replaced)
 end
 
 # the contributions of one frequency, of quadrature weight w₀, to the rates up and down of a transition with the
@@ -43,9 +44,25 @@ function contribute(σ::Real, J::Real, Λ::Real, B::Real, x::Real, abtra::Real, 
     σ * w₀ * received, σ * w₀ * (received + spontaneous) * x
 end
 
-# the lines of the profiles that act at the point ij
-acting(::Nothing, ij::Integer) = 1:0
-acting(p::LineProfiles, ij::Integer) = p.start[ij]:p.start[ij+1]-1
+# Call f(k, σ, abtra, emtra) for each transition at the point ij and the depth id, of the survey d: with its number, its
+# cross-section there and the populations that absorb and emit in it. The continua come first, then the lines that act
+# at the point.
+function probe(f::F, atoms::Atoms, table::CrossSections, profiles::Union{Nothing,LineProfiles}, ij::Integer,
+               id::Integer, d; bergfc::Real) where {F}
+    for (j, k) in enumerate(table.transitions)
+        f(k, section(atoms, table, ij, j, d.dissolved, d.ne, d.T; bergfc), d.abtra[j], d.emtra[j])
+    end
+    shine(f, profiles, ij, id, d.lines)
+end
+
+shine(f::F, ::Nothing, ij::Integer, id::Integer, ::Nothing) where {F} = nothing
+
+function shine(f::F, profiles::LineProfiles, ij::Integer, id::Integer, (abtra, emtra)::Tuple) where {F}
+    for e in profiles.start[ij]:profiles.start[ij+1]-1
+        j = profiles.line[e]
+        f(profiles.transitions[j], profiles.σ[e, id], abtra[j], emtra[j])
+    end
+end
 
 """
     irradiate(Feautrier(), spec, atoms, model, freq) -> Rates
@@ -82,10 +99,8 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
     nk, nd = length(atoms.transitions), length(model.dm)
     up, down = zeros(nk, nd), zeros(nk, nd)
     for id in 1:nd
-        d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed)
-        (; T, ne, wop, sbf, g, abtra, emtra, dissolved) = d
-        lines = profiles === nothing ? nothing :
-                emitters(atoms, view(profiles, id), T, view(model.popul, :, id), wop, g)
+        d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed, profiles)
+        (; T, ne, sbf, g) = d
         hkt1 = hk * (1 / T)
         for ij in eachindex(freq.ν)
             ν = freq.ν[ij]
@@ -94,20 +109,12 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
             x = exp(-hkt1 * ν)
             B = bn * (ν * FREQUENCY_UNIT)^3             # 2hν³/c²
             Λ = precond == 0 ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
-            function gather!(k, σ, absorbing, emitting)
+            probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, absorbing, emitting
                 t = atoms.transitions[k]
-                (d.zeroed[t.lower] || d.zeroed[t.upper]) && return
+                (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return
                 upward, downward = contribute(σ, J, Λ, B, x, absorbing, emitting, w₀)
                 up[k, id] += upward
                 down[k, id] += downward
-            end
-            for (j, k) in enumerate(table.transitions)
-                σ = section(atoms, table, ij, j, dissolved, ne, T; bergfc)
-                σ > 0 && gather!(k, σ, abtra[j], emtra[j])
-            end
-            for e in acting(profiles, ij)
-                j = profiles.line[e]
-                gather!(profiles.transitions[j], profiles.σ[e, id], lines[1][j], lines[2][j])
             end
         end
         for (k, t) in enumerate(atoms.transitions)
