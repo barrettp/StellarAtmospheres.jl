@@ -424,6 +424,8 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
                    radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
                    popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
+    spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
+        throw(ArgumentError("the linearized equations of lines that are not in detailed balance are not implemented yet"))
     o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)

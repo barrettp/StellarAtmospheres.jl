@@ -67,8 +67,9 @@ The input side of the port is complete (the specification of a run, the explicit
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
 iterations of complete linearization to a converged model without convection, in LTE and in non-LTE with continua.
 The formal solution includes the opacity of explicit lines, chosen as TLUSTY chooses them, and the radiative rates and
-statistical equilibrium include lines that are not in detailed balance. Their linearized equations, and so their
-iterations to a converged model, are not implemented.
+statistical equilibrium include lines that are not in detailed balance. So do the sums over frequency of their
+linearized equations; solving those equations, and so iterating to a converged model, is not implemented. In LTE the
+linearized equations include the opacity of the lines on the grid and its derivatives.
 
 ```julia
 using StellarAtmospheres
@@ -197,8 +198,10 @@ derivatives with respect to the temperature, the electron density and the popula
 Rosseland depth that divides the two forms. `linearize(atoms)` gives those levels and `linearize(atoms, freq)` the
 frequencies whose mean intensities stay linearization variables. The derivatives of the opacity at one depth are
 `differentiate(atoms, table, T, …)`, a `Gradient`; `relate` gives how the other level populations follow the linearized
-ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The tridiagonal operator and
-the derivatives of line opacities are not implemented.
+ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. Lines with points on the grid
+count in all of these, with the profiles of the model unless `profiles` gives them; as in TLUSTY, the derivatives
+neglect how the profiles depend on the temperature and the electron density. The tridiagonal operator is not
+implemented.
 
 `linearize(Feautrier(), spec, atoms, abund, model, freq)` assembles the linearized equations, as `MATGEN` does: a
 `Linearization` with a `BlockTridiagonal` matrix, the right-hand side and the values of the variables, which are at each
@@ -273,6 +276,11 @@ result.kinetics.B              # derivatives of the rate equations, (variable, l
 Here `radiative` are the rates of the last lambda iteration and `previous` the model that it started from, whose
 populations choose the reference level of each element, as in TLUSTY. On the hhe case all these sums agree with TLUSTY
 to 5e-7 or better.
+
+With lines that are not in detailed balance, pass the frequencies and profiles that `select` returns to `integrate`, as
+to `irradiate`. On the hhe case with its 137 lines, from the model that the line iterations start from, the rates of
+the linearization agree with TLUSTY to 2e-7 and the other sums to 1e-5. `linearize` and `converge` do not take such
+lines yet.
 
 ```julia
 spec, kw = read("hhe35nc.5", Spec)     # LTE = F, LTGRAY = F

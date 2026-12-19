@@ -117,9 +117,10 @@ struct Opacities{T<:Real}
 end
 
 function differentiate(atoms::Atoms, freq::Frequencies, model::Model; bergfc::Real = 1.0,
-                       levels::AbstractVector = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
+                       levels::AbstractVector = linearize(atoms), scattering::Behaviour = behaviour(),
+                       bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     nν, nd, nx = length(freq), length(model.dm), FIXED_ROWS + length(levels)
-    table = tabulate(atoms, freq.ν)
+    table = tabulate(atoms, freq; bfinterp)
     σₑ = [scatter(scattering, ν) for ν in freq.ν]
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     dχ, dη = zeros(nx, nd, nν), zeros(nx, nd, nν)
@@ -128,7 +129,7 @@ function differentiate(atoms::Atoms, freq::Frequencies, model::Model; bergfc::Re
         wop, wn = weigh(atoms, ne, T; bergfc)
         sbf, _, g = balance(atoms, ne, T, wn)
         c, gradient = differentiate(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; levels, scattering,
-                                  kw...)
+                                  lines = profiles === nothing ? nothing : view(profiles, id), kw...)
         χ[:, id] .= c.abso .+ (c.scat .- ne .* σₑ)
         η[:, id] .= c.emis
         σ[:, id] .= c.scat
@@ -211,8 +212,7 @@ end
 The sums over frequency of the linearized equilibrium equations of the `model`: its opacities and their derivatives,
 the radiation field, and from them the radiative equilibrium, the radiative force, the Rosseland depth at which the
 form of the radiative equilibrium changes and, unless `spec` is LTE, the radiative rates and their derivatives
-(subroutines `ALIST2`, `ALIFR1` and `ROSSTD` of TLUSTY in its first iteration). A non-LTE model must have its lines in
-detailed balance: the linearized equations do not yet have the lines that [`irradiate`](@ref) gives rates.
+(subroutines `ALIST2`, `ALIFR1` and `ROSSTD` of TLUSTY in its first iteration).
 
 The keywords are those of [`solve`](@ref)`(Feautrier(), spec, …)`, and `τdiv` (the differential form of the radiative
 equilibrium applies below this Rosseland depth) and `lowerboundary` (the number of depths at the bottom without the
@@ -222,6 +222,9 @@ of the current one. For a non-LTE model, `previous`, the rates of the last [`irr
 which ions are negligible, as there, and the populations `reference`, by default those of the model, choose the
 reference level of each element; TLUSTY takes those of the model that `previous` belongs to. Other keywords are
 ignored; `ndre`, `ifalih`, `refmode` and `radiationpressure` must keep their default values.
+
+The lines with points on the grid count in all of these, with the profiles of the model unless `profiles`, a
+[`LineProfiles`](@ref), gives them: those of [`select`](@ref), with its frequencies, for the sums that TLUSTY takes.
 """
 function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    kw...)
@@ -243,10 +246,9 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
                  refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(),
                  previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
-                 reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
+                 reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
+                 bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
-    spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
-        throw(ArgumentError("the linearized equations of lines that are not in detailed balance are not implemented yet"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
     radiationpressure == 1 || throw(ArgumentError("only radiationpressure = 1 is implemented"))
@@ -259,7 +261,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
     levels, points = spec.lte ? linearize(atoms) : lump(atoms), linearize(atoms, freq)
     nx = FIXED_ROWS + length(levels)
-    o = differentiate(atoms, freq, model; bergfc, levels, scattering, sources...)
+    profiles = supply(profiles, spec, atoms, model, freq; abund, bergfc, kw...)
+o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, profiles, sources...)
     (; χ, η, σ, dχ, dη, σₑ) = o
     radiation = solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ)
 
@@ -279,9 +282,9 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
 
     kinetics = spec.lte ? nothing :
                Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd)
-    table = tabulate(atoms, freq.ν)
+    table = tabulate(atoms, freq; bfinterp)
     surveys = spec.lte ? nothing :
-              [survey(atoms, table, model, id; bergfc, popzero2, previous, reference, zeroed) for id in 1:nd]
+              [survey(atoms, table, model, id; bergfc, popzero2, previous, reference, zeroed, profiles) for id in 1:nd]
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
 
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
@@ -290,7 +293,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     for ij in 1:nν
         if insorted(ij, points)                          # linearized frequencies enter the equations themselves
             kinetics === nothing ||
-                add!(kinetics, atoms, table, ij, freq.w[ij], view(radiation.J, ij, :), surveys, nothing; bergfc, index)
+                add!(kinetics, atoms, table, ij, freq.w[ij], view(radiation.J, ij, :), surveys, nothing; bergfc, index,
+     profiles)
             continue
         end
         χν, ην, σν = χ[ij, :], max.(η[ij, :], EMISSIVITY_FLOOR), σ[ij, :]
@@ -298,13 +302,14 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
         ∂χ, ∂η, q₀, fH = view(dχ, :, :, ij), view(dη, :, :, ij), radiation.q₀[ij], radiation.fH[ij]
         derive!(dS, dS₋, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ, q₀, ∂χ, ∂η)
         add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, J, fK, Λ, fH, ∂χ, ∂η, model.elec)
-        kinetics === nothing || add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys, (dS, Λ); bergfc, index)
+        kinetics === nothing ||
+            add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys, (dS, Λ); bergfc, index, profiles)
     end
     if kinetics !== nothing
         invert!(kinetics, atoms, surveys)
         neglect!(kinetics, atoms, surveys; popzero2, zeroed)
         for (point, ij) in enumerate(points)
-            add!(kinetics, atoms, table, ij, freq.w[ij], surveys, point; bergfc, index)
+            add!(kinetics, atoms, table, ij, freq.w[ij], surveys, point; bergfc, index, profiles)
         end
     end
     for id in 1:nd

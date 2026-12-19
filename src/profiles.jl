@@ -365,16 +365,18 @@ end
 
 emitters(atoms::Atoms, ::Nothing, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector) = nothing
 
-# add the lines that act at the point ij to the absorption a and the emission e
-emit(::Nothing, ::Nothing, ij::Integer, a, e) = a, e
+# add the lines that act at the point ij to the absorption a and the emission e, and report each one to the tally
+emit(tally, atoms::Atoms, ::Nothing, ::Nothing, ij::Integer, a, e) = a, e
 
-function emit(lines::LineView, populations, ij::Integer, a, e)
+function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, a, e)
     p, id = lines.profiles, lines.depth
     abtra, emtra = populations
     for entry in p.start[ij]:p.start[ij+1]-1
         j = p.line[entry]
-        a += p.σ[entry, id] * abtra[j]
-        e += p.σ[entry, id] * emtra[j]
+        absorption, emission = p.σ[entry, id] * abtra[j], p.σ[entry, id] * emtra[j]
+        a += absorption
+        e += emission
+        tally!(tally, ij, lines, atoms.transitions[p.transitions[j]], absorption, emission)
     end
     a, e
 end
