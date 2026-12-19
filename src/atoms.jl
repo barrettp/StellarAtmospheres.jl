@@ -115,6 +115,11 @@ function classify(icol::Integer, tables, continuum::Bool)
     end
 end
 
+# Whether the scaling for the charge is applied to the cross-section at threshold, which has been computed (`fresh`)
+# or is left from the previous continuum. `RDATA` of TLUSTY scales it in both cases.
+rescale(::Corrected, fresh::Bool) = fresh
+rescale(::Tlusty208, fresh::Bool) = true
+
 # Oscillator strength of a transition to a merged level: the rest of the series up to MAXLEVEL.
 function fuse(nlow::Integer, njm1::Integer)
     f = 0.0
@@ -279,15 +284,17 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 fr0 = c.ν === nothing ? (energy[ii] - energy[jj] + energy[nki]) / constants().PLANCK : c.ν
                 if c.collision == 0 && (c.xsection isa Hydrogenic || c.xsection isa UserDefined) && c.σ₀ == 0
                     # TLUSTY keeps SIG0 in a local variable: where it is not recomputed (a merged level has no
-                    # threshold, FR0 = 0) the value of the previous transition is used again, and the scaling by
-                    # the charge is applied to it once more. The same is done here.
+                    # threshold, FR0 = 0) the value of the previous transition is used again (see `rescale`)
                     zz = float(ions[levs[ii].ion].iz)
                     xq = nquant(ii)
-                    if fr0 > 0 && xq > 0
+                    fresh = fr0 > 0 && xq > 0
+                    if fresh
                         sig0 = RDATA_SIGMA0 * zz * zz / (fr0 * 1e-16)^3 / xq^5
                     end
-                    zz > 1.9 && (sig0 *= 2)
-                    zz > 2.9 && (sig0 *= 1.5)
+                    if rescale(behaviour(), fresh)
+                        zz > 1.9 && (sig0 *= 2)
+                        zz > 2.9 && (sig0 *= 1.5)
+                    end
                     σ₀ = sig0
                 end
                 icol == 99 || (icol = classify(icol, c.tables, true))

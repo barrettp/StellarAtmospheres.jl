@@ -190,6 +190,13 @@ absorb(::OpacityProject, atoms::Atoms, tr::Transition, level::Level, ion::IonLev
 absorb(xsection::XSection, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
     throw(ArgumentError("the cross-section $(typeof(xsection)) is not supported yet"))
 
+# The lower edge of the pseudo-continuum of a hydrogen continuum, 0 where it does not decay. `SIGK` means the levels
+# above the third of H I and the edge of the transition, `FR0PC(ITR)`. TLUSTY has not yet set `N0HN`, the number of the
+# ground level, when it tabulates the cross-sections, so that the decay starts at the third level; and it reads `FR0PC`
+# with the level number, which gives the edge of another transition.
+edge(::Corrected, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > ion.nfirst + 2 ? tr.νcut : 0.0
+edge(::Tlusty208, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > 2 ? atoms.transitions[tr.lower].νcut : 0.0
+
 function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
     K = constants()
     ch = Float64(ion.iz * ion.iz)
@@ -205,11 +212,9 @@ function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level
             σ *= (ν - fr0l) / (frd - fr0l) * (gau0 - 1.0) + 1.0
         end
     end
-    if level.atom == 1 && tr.lower > 2 && ν < tr.ν
-        # the pseudo-continuum of the hydrogen levels above n = 2 decays to zero at its lower edge. TLUSTY has not
-        # yet set `N0HN` when it tabulates the cross-sections, and it takes the edge from the transition whose
-        # number equals the level number.
-        fr1 = atoms.transitions[tr.lower].νcut
+    if level.atom == 1 && ν < tr.ν
+        # the pseudo-continuum of the higher hydrogen levels decays to zero at its lower edge
+        fr1 = edge(behaviour(), atoms, tr, ion)
         frdec = min(fr1 * PSEUDO_CONTINUUM_DECAY, tr.ν)
         fr1 < ν < frdec && (σ *= (ν - fr1) / (frdec - fr1))
     end
@@ -336,6 +341,7 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
     ryd_over_z = K.RYD_SP
     eh_over_h = K.EH / K.PLANCK
     gf = fit(T)
+    b = behaviour()
     levels = atoms.levels
     abso, emis, scat = fill(ne * thomson, n), zeros(n), fill(ne * thomson, n)
     merged, sgm = merge(atoms, T, wnhint, g)
@@ -367,7 +373,7 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
         for (k, tr) in bf
             ii = tr.lower
             isik = abs(tr.mode) in (5, 15) ? 1 : 0
-            σ = Float64(Float32(absorb(atoms, k, fr, isik)))
+            σ = store(b, absorb(atoms, k, fr, isik))
             fr < tr.νcut && (σ = 0.0)
             if levels[ii].mode isa MergedLevel
                 isu = trunc(Int, sqrt(frch(ii) * frinv)) + 1
@@ -400,7 +406,7 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
         ioph2p > 0 && (ab0 += absorb(MolecularIon(), fr, T, ah, ahp))
         if iophem > 0 && ahe != 0
             # He⁻ free-free, added to both absorption and emission (OPADD)
-            fa, fb, fc = (Float64(Float32(c[1] + (c[2] + c[3] / fr) / fr)) for c in HEMINUS_FF)
+            fa, fb, fc = (store(b, c[1] + (c[2] + c[3] / fr) / fr) for c in HEMINUS_FF)
             ab0 += (fa * T + fb + fc / T) * ne * ahe
         end
         a += ab0
@@ -408,12 +414,12 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
         if irsct != 0 && ah != 0
             frm = min(fr, RAYLEIGH_H_MAX)
             x = (K.LIGHT_SP / frm)^2
-            scat[ij] = ah * Float64(Float32((RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x)) + scat[ij]
+            scat[ij] = ah * store(b, (RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x) + scat[ij]
         end
         if irsche != 0 && ahe != 0
             x = (K.LIGHT_SP / min(fr, RAYLEIGH_HE_MAX))^2
             cs = RAYLEIGH_HE[1] / x / x * (1.0 + (RAYLEIGH_HE[2] + RAYLEIGH_HE[3] / (x - RAYLEIGH_HE[4])) / x)^2
-            scat[ij] += ahe * Float64(Float32(cs))
+            scat[ij] += ahe * store(b, cs)
         end
         abso[ij] = a - e * xkf
         emis[ij] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)

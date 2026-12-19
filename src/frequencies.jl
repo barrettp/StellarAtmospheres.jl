@@ -83,7 +83,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     nlevel = length(levels)
     dfedg = Float64(Float32(0.01))
     third = 1 / 3
-    fth = Float64(Float32(4) / Float32(3))
+    fth = store(behaviour(), 4 / 3)
     nend = ntail
     nfreqc = nfread
     njc = nfreqc ÷ 5
@@ -109,8 +109,8 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         end
     end
 
-    # Simpson weights of an interval of width Δ: TLUSTY's value of the middle point 4Δ/3 carries the single-precision
-    # constant 4./3., as in the tail below, while the end points use the double-precision 1/3
+    # Simpson weights of an interval of width Δ. TLUSTY has the single-precision constant 4./3. for the middle point,
+    # here and in the tail below, and the double-precision 1/3 for the end points
     simpson!(i0, i1, Δ) = for ij in i0:2:i1
         wco[ij] = fth * Δ
         wco[ij-1] += third * Δ
