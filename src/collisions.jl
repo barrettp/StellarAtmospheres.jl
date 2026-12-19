@@ -42,9 +42,9 @@ Rates of the transitions of the explicit atoms at one depth, in s⁻¹: `up[k]` 
 `atoms.transitions[k]`, per particle in the lower level, and `down[k]` of the inverse process, per particle in the
 upper level.
 """
-struct Rates{T<:Real}
-    up::Vector{T}
-    down::Vector{T}
+struct Rates{A<:AbstractArray{<:Real}}
+    up::A
+    down::A
 end
 
 "An ion with rate formulas of its own."
@@ -371,21 +371,19 @@ function collide(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, hcollision
         end
         collide!(q, species, atoms, ion, T, table; wnhint, hcollisions)
     end
-    K = constants()
-    β = K.HK / T
-    b = β / K.PLANCK
     sbf, _, g = balance(atoms, ne, T, wnhint)
     up = q .* ne
-    down = similar(up)
-    for (k, t) in enumerate(atoms.transitions)
-        down[k] = if isline(t)
-            up[k] * exp(t.ν * β) * g[t.lower] / g[t.upper]
-        else
-            next = atoms.ions[atoms.levels[t.lower].ion].nnext
-            corr = next == t.upper ? 1.0 :            # ionization to an excited level of the next ion
-                   g[next] / g[t.upper] * exp((atoms.levels[next].E - atoms.levels[t.upper].E) * b)
-            up[k] * ne * sbf[t.lower] * corr
-        end
-    end
-    Rates(up, down)
+    Rates(up, [up[k] * invert(atoms, t, T, ne, sbf, g) for (k, t) in enumerate(atoms.transitions)])
+end
+
+# the ratio of the downward rate of a transition to its upward coefficient: detailed balance for a line, and for a
+# continuum the Saha-Boltzmann factor of the lower level times the electron density
+function invert(atoms::Atoms, t::Transition, T::Real, ne::Real, sbf::AbstractVector, g::AbstractVector)
+    K = constants()
+    β = K.HK / T
+    isline(t) && return exp(t.ν * β) * g[t.lower] / g[t.upper]
+    next = atoms.ions[atoms.levels[t.lower].ion].nnext
+    corr = next == t.upper ? 1.0 :                    # ionization to an excited level of the next ion
+           g[next] / g[t.upper] * exp((atoms.levels[next].E - atoms.levels[t.upper].E) * (β / K.PLANCK))
+    ne * sbf[t.lower] * corr
 end

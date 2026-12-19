@@ -1242,6 +1242,70 @@ end
     end
 end
 
+@testset "Statistical equilibrium" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nc.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)
+    freq = sample(spec, a; kw...)
+    pairs = Dict((t.lower, t.upper) => k for (k, t) in enumerate(a.transitions))
+    lines = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "statistics.txt"))))
+    with(m, pop) = Model(m.dm, m.temp, m.elec, m.dens; totn = m.totn, zd = m.zd, popul = pop)
+
+    # against TLUSTY: the rates and populations of two successive iterations, started from the LTE model
+    for (case, iterations, options) in (("default", 2, (;)), ("zero", 2, (; popzero = 3e-9, popzero2 = 1e-2)),
+                                        ("plain", 1, (; precond = 0)))
+        m, previous = model, nothing
+        for iteration in 1:iterations
+            R = irradiate(Feautrier(), spec, a, m, freq; previous, options...)
+            pop = populate(a, abund, m, R; options...)
+            theirs = filter(l -> l[1] == case && l[2] == string(iteration), lines)
+            listed, differences = Set{Tuple{Int,Int}}(), Float64[]
+            for l in theirs
+                if l[3] == "R"
+                    id, i, j = parse.(Int, l[4:6])
+                    k = pairs[(i, j)]
+                    push!(listed, (k, id))
+                    push!(differences, abs(R.up[k, id] / parse(Float64, l[7]) - 1),
+                          abs(R.down[k, id] / parse(Float64, l[8]) - 1))
+                else
+                    id, i = parse.(Int, l[4:5])
+                    p = parse(Float64, l[6])
+                    push!(differences, p == 0 ? abs(pop[i, id]) : abs(pop[i, id] / p - 1))
+                end
+            end
+            @test maximum(differences) < 1e-7            # TLUSTY's radiation field is only good to 5e-9
+            depths = unique(last.(listed))
+            @test all(iszero(R.up[k, id]) && iszero(R.down[k, id])
+                      for k in axes(R.up, 1), id in depths if (k, id) ∉ listed)
+            m, previous = with(m, pop), R
+        end
+    end
+
+    R = irradiate(Feautrier(), spec, a, model, freq)
+    pop = populate(a, abund, model, R)
+    @test size(R.up) == size(R.down) == (length(a.transitions), length(model.dm))
+    @test all(>=(0), pop)
+    @test all(iszero, R.up[[k for (k, t) in enumerate(a.transitions) if isline(t)], :])      # detailed balance
+    # the atoms of each element are conserved, those above the explicit levels included
+    for id in (1, 40, 70)
+        ne, T = model.elec[id], model.temp[id]
+        _, wn = StellarAtmospheres.weigh(a, ne, T)
+        _, usum, _ = StellarAtmospheres.balance(a, ne, T, wn)
+        for atom in (1, 2)
+            ions = [(k, i) for (k, i) in enumerate(a.ions) if i.atom == atom]
+            span = first(ions)[2].nfirst:last(ions)[2].nnext
+            total = model.dens[id] / abund.wmm[id] / abund.ytot[id] * abund.abundance[atom, id]
+            @test sum(pop[span, id]) + sum(ne * usum[k] * pop[i.nnext, id] for (k, i) in ions) ≈ total rtol = 1e-10
+        end
+    end
+
+    @test_throws ArgumentError irradiate(Feautrier(), spec, a, model, freq; precond = 2)
+    @test_throws ArgumentError populate(a, abund, model, R; refmode = 0)
+    @test_throws ArgumentError populate(a, abund, model, R; ltedepth = 10)
+    @test_throws DimensionMismatch populate(a, abund, model, Rates(R.up[:, 1:2], R.down[:, 1:2]))
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())

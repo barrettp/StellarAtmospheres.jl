@@ -305,6 +305,43 @@ function Base.merge(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVe
     merged, sgm
 end
 
+# the populations that multiply the cross-section of each continuum of the table, in absorption and in emission
+# (ABTRA and EMTRA of OPAINI)
+function emitters(atoms::Atoms, table, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+                  g::AbstractVector, sbf::AbstractVector)
+    tk1 = constants().HK / T / constants().PLANCK
+    levels = atoms.levels
+    abtra, emtra = zeros(length(table.transitions)), zeros(length(table.transitions))
+    for (j, k) in enumerate(table.transitions)
+        tr = atoms.transitions[k]
+        ii, jj = tr.lower, tr.upper
+        ion = atoms.ions[levels[ii].ion]
+        corr = 1.0
+        ion.nnext != jj && (corr = g[ion.nnext] / g[jj] * exp((levels[ion.nnext].E - levels[jj].E) * tk1))
+        abtra[j] = pop[ii]
+        emtra[j] = pop[jj] * ne * sbf[ii] * wop[ii] * corr
+    end
+    abtra, emtra
+end
+
+# the cross-section at the frequency `table.ν[ij]` of the continuum `j` of the table at one depth: that of the table,
+# reduced to its dissolved fraction for a pseudo-continuum, or that of a merged level, from `dissolved = merge(...)`
+function section(atoms::Atoms, table, ij::Integer, j::Integer, dissolved, ne::Real, T::Real; bergfc::Real = 1.0)
+    tr = atoms.transitions[table.transitions[j]]
+    level = atoms.levels[tr.lower]
+    ν, z = table.ν[ij], atoms.ions[level.ion].iz
+    if level.mode isa MergedLevel
+        merged, sgm = dissolved
+        frinv = 1 / ν
+        isu = trunc(Int, sqrt(constants().RYD_SP * Float64(z)^2 * frinv)) + 1
+        isu <= MAXLEVEL || throw(ArgumentError("frequency $ν is too low for the merged level $(tr.lower)"))
+        return sgm[isu, searchsortedfirst(merged, tr.lower)] * (frinv * frinv * frinv)
+    end
+    σ = table.σ[ij, j]
+    σ > 0 && abs(tr.mode) in (5, 15) && (σ *= dissolve(ν, tr.ν, z, ne, T; bergfc))
+    σ
+end
+
 """
     CrossSections{T}
 
@@ -393,34 +430,20 @@ function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop
     n = length(ν)
     t1 = 1 / T
     hkt1 = hk * t1
-    tk1 = hkt1 / K.PLANCK
     bn = K.BN
-    ryd_over_z = K.RYD_SP
     eh_over_h = K.EH / K.PLANCK
     gf = fit(T)
     b = behaviour()
     levels = atoms.levels
     abso, emis, scat = fill(ne * thomson, n), zeros(n), fill(ne * thomson, n)
-    merged, sgm = merge(atoms, T, wnhint, g)
-    imrg = Dict(ii => m for (m, ii) in enumerate(merged))
+    dissolved = merge(atoms, T, wnhint, g)
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ah = ih === nothing ? 0.0 : pop[atoms.ions[ih].nfirst]      # H I ground state, for Rayleigh scattering
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     ahe = ihe === nothing ? 0.0 : pop[atoms.ions[ihe].nfirst]   # He I ground state
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
-    frch(ii) = ryd_over_z * Float64(atoms.ions[levels[ii].ion].iz)^2
     # bound-free
-    abtra = zeros(length(table.transitions))       # the populations of each continuum of the table
-    emtra = zeros(length(table.transitions))
-    for (j, k) in enumerate(table.transitions)
-        tr = atoms.transitions[k]
-        ii, jj = tr.lower, tr.upper
-        ion = atoms.ions[levels[ii].ion]
-        corr = 1.0
-        ion.nnext != jj && (corr = g[ion.nnext] / g[jj] * exp((levels[ion.nnext].E - levels[jj].E) * tk1))
-        abtra[j] = pop[ii]
-        emtra[j] = pop[jj] * ne * sbf[ii] * wop[ii] * corr
-    end
+    abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
     for ij in 1:n
         fr = ν[ij]
         frinv = 1 / fr
@@ -429,15 +452,8 @@ function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop
         a, e = abso[ij], 0.0
         for (j, k) in enumerate(table.transitions)
             tr = atoms.transitions[k]
-            ii = tr.lower
-            σ = table.σ[ij, j]
-            if levels[ii].mode isa MergedLevel
-                isu = trunc(Int, sqrt(frch(ii) * frinv)) + 1
-                isu <= MAXLEVEL || throw(ArgumentError("frequency $fr is too low for the merged level $ii"))
-                σ = sgm[isu, imrg[ii]] * fr3inv
-            end
+            σ = section(atoms, table, ij, j, dissolved, ne, T; bergfc)
             σ <= 0 && continue
-            abs(tr.mode) in (5, 15) && (σ *= dissolve(fr, tr.ν, atoms.ions[levels[ii].ion].iz, ne, T; bergfc))
             a += σ * abtra[j]
             e += σ * emtra[j]
             tally!(tally, ij, tr, σ, σ * emtra[j])
