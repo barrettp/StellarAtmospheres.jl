@@ -1,0 +1,65 @@
+# Validation
+
+Each part is compared with TLUSTY 208 under `Tlusty208()` and `Constants(:tlusty)`. The figures are the largest relative
+differences. The hhe case is a hydrogen-helium atmosphere with an effective temperature of 35000 K and log g = 4.
+
+## Input, data and equation of state
+
+| Part | Agreement |
+| :--- | :--- |
+| Model files | written byte for byte as TLUSTY writes them |
+| Level populations in LTE | 1e-12 on the hhe case |
+| Continuum opacity | 2e-12 on the hhe case |
+| H⁻ opacity | 2e-13 in the model of an 11500 K atmosphere |
+| H₂⁺ opacity, with the cool equation of state | 1e-12 in models of a 7000 K atmosphere, radiative and convective |
+| Photoionization cross-sections | 3e-14 with `SIGK` on 300000 calls |
+| Collisional rates | 4e-13 on the hhe case |
+
+## Frequency grid and line profiles
+
+The continuum grid of the hhe case reproduces TLUSTY's exactly, and the grid with lines, of 3146 points, its frequencies
+to 1e-15 and its weights to 1e-12.
+
+With the model that the non-LTE line iterations start from, the profiles, extinction, emissivity and mean intensities
+agree to 1e-7, and the lines and weights selected are TLUSTY's, also with thresholds raised so that lines are dropped.
+The superline profiles agree to 1e-4 with those of a TLUSTY whose index is corrected.
+
+## Models and radiation
+
+| Part | Agreement |
+| :--- | :--- |
+| LTE-grey model | 1e-10, the limit set by differences in `exp` and `log` between the two languages |
+| Convective LTE-grey model | about 3e-5 in the column mass and 1e-5 in the temperature |
+| Radiation field | 1e-8 for the model that the LTE stage of the hhe case starts from |
+
+The cubic for the convective gradient is ill conditioned, and two gfortran builds of TLUSTY differ from each other by the
+same amount. The accuracy of the radiation field is that of the method: the Feautrier system is ill conditioned at small
+optical depths, and both programs differ from a high-precision solution by a few times 1e-9.
+
+## Rates and linearized equations
+
+| Part | Agreement |
+| :--- | :--- |
+| Rates and populations of two lambda iterations | 1e-7, the accuracy of the radiation field, both with the lines in detailed balance, from the LTE model, and with all 137 of them |
+| Derivatives of the opacity, LTE | 6e-13 |
+| Frequency sums, LTE | 3e-8 |
+| Frequency sums, non-LTE continua | 5e-7 |
+| Frequency sums with lines | 2e-7 in the rates, 1e-5 in the other sums |
+| Linearized blocks of the first iteration, LTE | 2e-9 |
+| Linearized blocks of the first iteration, non-LTE | agree, apart from elements and right-hand sides that are only rounding; the corrected variables to 3e-5 |
+
+The linearized system is ill conditioned at small optical depths, so that in LTE the two solutions differ by up to 1e-5
+of the variables, though each solves its own blocks to 5e-10.
+
+## Converged models
+
+The LTE run of the hhe case converges in 11 iterations as in TLUSTY, with the same largest changes to the three digits of
+its log, and its model agrees with TLUSTY's in temperature and densities to 8e-7, the precision of the model file, and in
+the populations to 2e-5.
+
+The non-LTE run from TLUSTY's LTE model takes 20 iterations as in TLUSTY, with the same largest changes to the three
+digits of its log. Its model agrees with TLUSTY's to 5e-6 in temperature and densities and 7e-5 in the populations. The
+chain from the grey model, with its own LTE stage of 11 iterations, agrees as well. With a cutoff `popzero` that empties
+levels, the first 30 iterations follow TLUSTY's.
+
+A converged model with lines has not been compared.

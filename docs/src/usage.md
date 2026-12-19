@@ -1,0 +1,254 @@
+# Usage
+
+The examples run in order, on the hydrogen-helium test case that comes with the package.
+
+## The whole chain
+
+```julia
+using StellarAtmospheres
+
+dir = joinpath(pkgdir(StellarAtmospheres), "test", "reference")   # the input, model and atomic data of the tests
+spec, kw = read(joinpath(dir, "hhe", "hhe35nc.5"), Spec)          # LTE = F, LTGRAY = F
+
+atoms = assemble(spec; dir, kw...)    # all explicit levels and transitions, numbered and with TLUSTY's defaults applied
+abund = compose(spec; dir, kw...)     # elements, abundances and highest ionization stages (STATE, MODE = 0)
+freq = sample(spec, atoms; kw...)     # the frequency grid
+
+result = converge(Feautrier(), spec, atoms, abund, freq; kw...)
+result.model                          # the non-LTE model
+result.start.model                    # the LTE model that it started from, made on the way
+result.history                        # the largest relative change of each iteration
+```
+
+For a non-LTE `spec`, `converge` runs the usual chain in memory: the LTE-grey model, the LTE iterations and then the
+non-LTE ones, with no model files between them (see *Iterating to a converged model* below).
+
+## Inputs
+
+A `Spec` says what is computed: the object, whether it is in LTE, its elements and its explicit ions. It is read from a
+TLUSTY standard-input file by a compatibility reader, which also returns the keywords that the file's keyword file sets.
+
+```julia
+spec.object                           # Star(35000.0, 4.0)
+kw                                    # the keywords that the keyword file sets; none here
+tabulate(spec)                        # level numbering of the explicit ions
+read(joinpath(dir, "data", "h1.dat"), AtomicData; nlevels = 9)   # levels and transitions of one ion, as in the file
+```
+
+The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
+are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
+`OPAHST` have no counterpart: their switches are not keywords in version 208.
+
+### Keywords
+
+The functions take the TLUSTY keywords as keyword arguments, by their Julia names, and each function declares only
+the keywords that it uses, with the defaults and the adjustments of subroutine `NSTPAR` applied inside. Keywords that a
+function does not use are ignored, so the keywords of a keyword file can be passed on to every call:
+
+```julia
+parse(Keywords, "IFRYB=1 TAUFIR=1e-8")             # (rybicki = 1, τ₁ = 1.0e-8)
+solve(spec, atoms, abund, freq; kw..., τₙ = 100.0)  # a keyword of the file can be overridden
+```
+
+`KEYWORDS` is the table of the 236 keywords of `NSTPAR`: Fortran keyword, Julia name, type, default and meaning. It is
+used by the reader of keyword files (`parse(Keywords, text)`), which recognizes a Fortran keyword by its leading
+characters, as the Fortran code does.
+
+## Model files
+
+```julia
+model = read(joinpath(dir, "hhe", "hhe35lt.7"), Model)   # a TLUSTY model file
+write("copy.7", model)                                   # byte-identical to the Fortran output
+```
+
+## Equation of state and level populations
+
+```julia
+neutralize(abund, 1, 30000.0, 1e15)          # electron density from the LTE Saha equations (ELDENS)
+populate(atoms, abund, 1, 1e12, 30000.0, 1e15)   # LTE level populations (WNSTOR, SABOLF, STEQEQ)
+```
+
+The equation of state (`compose`, `partition`, `balance`, `neutralize`) covers atmospheres without molecules: above
+9000 K only the ionization of the atoms, below it also H⁻, H₂ and H₂⁺ in the balance of hydrogen (needs the Irwin tables
+of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen through zinc and the Irwin ones below
+16000 K; Fe IV to IX and Ni IV to IX have their own tables (`partition(Iron(), …)`, `partition(Nickel(), …)`).
+
+The level populations (`occupy`, `weigh`, `balance`, `populate`) give the Hummer-Mihalas occupation probabilities, the
+Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels.
+
+## Opacity
+
+The continuum opacity (`absorb`, `correct`, `fit`, `average`) gives the absorption, emission and scattering coefficients
+at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and `MEANOP` do for the LTE-grey model:
+hydrogenic and He I bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh
+scattering, He⁻, H⁻ below 20000 K (`absorb(Anion(), …)`, `iophmi`) and H₂⁺ below 9000 K (`absorb(MolecularIon(), …)`).
+The bound-free cross-sections, except those of merged levels, do not depend on depth: `tabulate(atoms, ν)` computes them
+once, and `absorb(atoms, table, T, …)` uses the table, as `solve` does at all its depth points.
+
+The photoionization cross-sections cover every standard switch of the data files, which the reader turns into subtypes
+of `XSection`: `Hydrogenic` (`ibf` 0 and 1) and `Werner` (7), `Peach` (2), `Henry` (3), `Butler` (4), `Verner` (5),
+`Detailed` (6), `Tabular` Opacity Project points (`ibf` > 100), H⁻, `Helium` (10, 11, 13) and `Koester` (21, 23). The
+level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `MergedLevel()`, the line profile
+`Doppler()`, `Voigt`, `Stark()`, `Lemke()` or `Tremblay()`, and the collision target `Electron()`, `Proton()` or
+`Hydrogen()`.
+
+## Frequency grid
+
+The frequency grid (`sample`, a `Frequencies`) has the continuum points that `INIFRC` sets up and then the points of
+each explicit line: of the classical lines as `LINSET` places them, and of the merged superlines of hydrogen (`ODFHYS`).
+It holds the frequencies, the quadrature weights of `SRTFRQ`, the edge points, the range of each continuum and line,
+the order of the points in frequency and the part of that order that each line covers, which gives the overlaps.
+`linearize(atoms, freq)` includes the line points that the data files select.
+
+## The LTE-grey model
+
+```julia
+grey = solve(spec, atoms, abund, freq; kw...)
+```
+
+`solve(spec, atoms, abund, freq)` computes the LTE-grey starting model of a run (`LTEGR`) in memory and returns a
+`Model` with the LTE level populations: the grey temperature law with the Hopf function (`approximate`, `integrate`),
+the hydrostatic equation integrated by predictor-corrector steps on the Rosseland-depth scale, and the interpolation
+(`interpolate`) to the depth scale of the run.
+
+With `hmix0 > 0` the temperature of the convectively unstable layers is corrected with the mixing-length theory, as
+`CONTMP` does: `evaluate` (energy, entropy and density of the LTE gas, with `energize`), `differentiate` (the
+thermodynamic derivatives of `TRMDER`), `mix` (`CONVEC`) and `solve` (`CUBIC`). Below 16000 K this needs the Irwin
+partition functions, read from `data/irwin_bc.dat` (or `irwin_orig.dat` for `irwtab = 0`) in the `dir` given to
+`compose` and `assemble`.
+
+## Radiative transfer
+
+```julia
+radiation = solve(Feautrier(), spec, atoms, model, freq; kw...)
+```
+
+`solve(Feautrier(), spec, atoms, model, freq)` solves the radiative transfer equation of a model at all the frequencies
+of the grid, from the opacity of its continua and lines, as `RTEFR1` does with its default settings: a `Radiation` with
+the mean intensity, the Eddington factor and the diagonal approximate lambda operator at every frequency and depth, and
+the flux at the surface. The angle points are `Angles(nμ)`.
+
+## Rates and statistical equilibrium
+
+```julia
+rates = collide(atoms, 1e14, 3e4)       # collisional rates of every transition at one depth (nₑ, T), s⁻¹
+rates.up, rates.down                    # per particle in the lower and in the upper level
+
+radiative = irradiate(Feautrier(), spec, atoms, model, freq; kw...)   # radiative rates, (transition, depth)
+pop = populate(atoms, abund, model, radiative; kw...)                 # statistical equilibrium, (level, depth)
+```
+
+`collide` is `COLIS` for H⁻, H I, He I and He II, with the collision codes of the data files that TLUSTY's He and H
+model atoms use (including the Berrington-Kingston fits and the averaged levels of He I).
+
+`irradiate` solves the transfer equation for the populations of the model and gives the radiative rates that are
+preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = 0`.
+`populate` solves the rate equations of each element with the conservation of its atoms, as `STEQEQ` does, and leaves
+out the ions that are negligible at a depth. Passing the rates of the iteration before to `irradiate` (`previous`)
+repeats TLUSTY's lambda iteration.
+
+## The linearized equations
+
+The sums and the equations below start from the populations of the lambda iterations:
+
+```julia
+next = Model(model.dm, model.temp, model.elec, model.dens; totn = model.totn, zd = model.zd, popul = pop)
+sums = integrate(Feautrier(), spec, atoms, abund, next, freq; previous = radiative, reference = model.popul, kw...)
+sums.kinetics.rates             # radiative rates without preconditioning, (transition, depth)
+sums.kinetics.B                 # derivatives of the rate equations, (variable, level group, depth)
+
+equations = linearize(Feautrier(), spec, atoms, abund, next, freq; previous = radiative, reference = model.popul, kw...)
+solve(equations)                # 31 variables at each depth in this case: 9 J, N, T, nₑ and 19 level groups
+```
+
+Here `radiative` are the rates of the last lambda iteration and `model` the one that it started from, whose populations
+choose the reference level of each element, as in TLUSTY.
+
+`integrate(Feautrier(), spec, atoms, abund, model, freq)` sums over the frequencies that the approximate lambda operator
+treats, as `ALIST2` and `ALIFR1` do in TLUSTY's first iteration: an `Equilibrium` with the net cooling of the integral
+form of the radiative equilibrium, the flux of its differential form, the radiative force, their derivatives with
+respect to the temperature, the electron density and the populations of the linearized levels, and the Rosseland depth
+that divides the two forms. `linearize(atoms)` gives those levels and `linearize(atoms, freq)` the frequencies whose
+mean intensities stay linearization variables. The derivatives of the opacity at one depth are
+`differentiate(atoms, table, T, …)`, a `Gradient`; `relate` gives how the other level populations follow the linearized
+ones. Lines with points on the grid count in all of these, with the profiles of the model unless `profiles` gives them;
+as in TLUSTY, the derivatives neglect how the profiles depend on the temperature and the electron density.
+
+For a non-LTE `spec`, `integrate` takes as variables the total populations of the level groups of `lump(atoms)`, which
+are the levels of an ion with the same group code in its data file (19 groups of the 39 levels in the hhe case). The
+result also has `kinetics`, the sums of the rate equations: the radiative rates in the radiation field of the
+linearization, the temperature derivative of the downward ones and the derivatives that come through the approximate
+lambda operator.
+
+`linearize(Feautrier(), spec, atoms, abund, model, freq)` assembles the linearized equations, as `MATGEN` does: a
+`Linearization` with a `BlockTridiagonal` matrix, the right-hand side and the values of the variables, which are at each
+depth the mean intensities at the linearized frequencies, the total particle density, the temperature, the electron
+density and the linearized populations. `solve` of it returns a `Correction`: the solution, the relative changes and the
+new variables, limited as in `SOLVE`. For a non-LTE `spec`, `linearize` takes the total populations of the level groups
+as variables and their rate equations in the place of the Saha-Boltzmann relations, as `BPOP` does. It needs the
+radiative rates and the populations of the lambda iterations before it.
+
+## Iterating to a converged model
+
+`converge` iterates from the LTE-grey model, or from a given one (`converge(Feautrier(), spec, atoms, abund, model,
+freq)`), until no variable changes by more than `Δmax`, on TLUSTY's schedule: after the fourth iteration the matrix is
+reused (Kantorovich), except in the seventh and every fourth one after it, whose variables are first extrapolated from
+the four latest (Ng).
+
+For a non-LTE `spec`, `converge` runs the usual chain in memory: the LTE-grey model, the LTE iterations (unless
+`spec.ltgrey`, which starts from the grey model as TLUSTY does) and then the non-LTE ones, with no model files between
+them. Every iteration brings the populations into statistical equilibrium with the radiation of the model (twice, and
+once when no temperature changes by more than 1 per cent), linearizes, and takes the temperature, densities and group
+totals of the solution, with the levels of a group sharing its total as before. After the first iteration the levels
+that are negligible at every depth are emptied (`PZERT`), and the choice of negligible levels is kept from then on.
+
+## Lines
+
+Lines that are not in detailed balance have points on the frequency grid. Their profiles
+(`tabulate(spec, atoms, abund, model, freq)`, a `LineProfiles`) are those of Doppler, Voigt and approximate Stark
+broadening (`LINPRO`, `LINSET`) and the opacity distribution functions of the merged superlines of hydrogen, sums of the
+Stark components up to level 80 (`ODFFR`, `ODFHYD`). Each line has them at its own points and, interpolated in
+frequency, at the points of the lines that overlap it.
+
+`select(Feautrier(), spec, atoms, model, freq, profiles)` then chooses as `LINSEL` does: a line whose depth in the
+surface flux is below `strength1` is dropped, one below `strength2` loses three points at each end, and the quadrature
+weights and the profiles are returned without those points. As TLUSTY does, `tabulate(atoms, freq)` interpolates the
+cross-sections of the continua and of Rayleigh scattering at the points of lines from the continuum points
+(`bfinterp = 1`; `0` evaluates them there).
+
+```julia
+lspec, lkw = read(joinpath(dir, "hhe", "hhe35nl.5"), Spec)   # the same run with its 137 lines
+latoms = assemble(lspec; dir, lkw...)
+labund = compose(lspec; dir, lkw...)
+grid = sample(lspec, latoms; lkw...)
+
+start = result.model                                         # the non-LTE model with continua
+profiles = tabulate(lspec, latoms, labund, start, grid; lkw...)
+grid, profiles = select(Feautrier(), lspec, latoms, start, grid, profiles; lkw...)
+
+rates = irradiate(Feautrier(), lspec, latoms, start, grid; profiles, lkw...)
+integrate(Feautrier(), lspec, latoms, labund, start, grid; previous = rates, profiles, lkw...)
+```
+
+For the rates and sums that TLUSTY takes, pass the grid and profiles that `select` returns. Without `profiles` those of
+the model are computed, with every point of the grid. Out of LTE, `linearize` and `converge` do not take such lines yet.
+
+## Physical constants and TLUSTY's behaviour
+
+One set of physical constants is in use, `constants()`, and `behaviour()` says what the code does where TLUSTY slips.
+Both can be changed for a block of code or for good:
+
+```julia
+constants()                                   # Constants(CODATA 2022)
+constants(Constants(:tlusty)) do              # a scoped change; `constants!(Constants(:tlusty))` changes it for good
+    solve(spec, atoms, abund, freq)
+end
+
+behaviour(Tlusty208()) do                     # a scoped change; `behaviour!(Tlusty208())` changes it for good
+    constants(Constants(:tlusty)) do
+        solve(spec, assemble(spec; dir), compose(spec; dir), freq)
+    end
+end
+```
+
+[Design](design.md) says what each of them holds.

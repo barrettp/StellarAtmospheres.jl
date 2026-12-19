@@ -1,0 +1,9 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+StellarAtmospheres = "47bcca55-a00c-4959-85d8-5dc898c70d26"
+
+[sources]
+StellarAtmospheres = {path = ".."}
+
+[compat]
+Documenter = "1"
