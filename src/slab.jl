@@ -426,17 +426,9 @@ function solve(spec::Spec{T,<:Disk}, atoms::Atoms, abund::Abundances, freq::Freq
     s = Slab(dm, dens, zd, length(atoms.levels), max((ionization0 - 0.5) / ionization0, GREY_ANEREL_MIN))
 
     step = (; ntemp, Tdisk, κPmin, vturb)
-    below = a.dmvisc^(a.ζ₀ + 1)
     for id in 1:nd
         s.pgs[id] = s.dens[id] * sound
-        x = s.dm[id] / s.dm[nd]
-        if s.dm[id] <= a.dmvisc * s.dm[nd]
-            s.viscd[id] = (1 - a.fractv) * (a.ζ₁ + 1) / a.dmvisc^(a.ζ₁ + 1) * x^a.ζ₁
-            s.θ[id] = (1 - a.fractv) * (s.dm[id] / a.dmvisc / s.dm[nd])^(a.ζ₁ + 1)
-        else
-            s.viscd[id] = a.fractv * (a.ζ₀ + 1) / (1 - below) * x^a.ζ₀
-            s.θ[id] = (1 - a.fractv) + a.fractv * (x^(a.ζ₀ + 1) - below) / (1 - below)
-        end
+        s.θ[id], s.viscd[id] = dissipate(a, s.dm[id] / s.dm[nd], s.dm[id] <= a.dmvisc * s.dm[nd])
         if id == 1
             τ = s.dm[1] * κR₀
             s.τtherm[1] = τ * s.θ[1] / (a.ζ₁ + 2)

@@ -33,6 +33,7 @@ The superline profiles agree to 1e-4 with those of a TLUSTY whose index is corre
 | Radiation field | 1e-8 for the model that the LTE stage of the hhe case starts from |
 | Disk: quantities of the annulus and frequency grid | 1e-10 on the disk case (`d1lt`) |
 | LTE-grey disk model | 1e-10 in the model; all 11 passes of its temperature correction agree to 1e-8 |
+| Linearized blocks of the first iteration of the disk case | 5e-7 of each column's size; the corrected variables to 2e-9 |
 
 The cubic for the convective gradient is ill conditioned, and two gfortran builds of TLUSTY differ from each other by the
 same amount. The accuracy of the radiation field is that of the method: the Feautrier system is ill conditioned at small

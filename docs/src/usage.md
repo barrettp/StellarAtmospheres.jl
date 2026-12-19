@@ -136,8 +136,17 @@ grey.zd                                       # the height of each depth above t
 
 `accrete` follows `INPDIS`, with the estimate of the column mass of `COLUMN` for the viscosity parameter `αvisc`, and
 `solve` follows `LTEGRD`: an isothermal first structure, the hydrostatic equilibrium in pressure and height, and `ntemp`
-corrections of the temperature with the radiation field, which is symmetric about the central plane. The iterations to a
-converged disk model (`converge`) are not implemented yet.
+corrections of the temperature with the radiation field, which is symmetric about the central plane.
+
+`linearize` and `solve` give the first correction of this model, with the height as one more variable:
+
+```julia
+l = linearize(Feautrier(), spec, atoms, abund, grey, freq; kw...)
+l.ψ[end, :]          # the heights above the central plane
+c = solve(l)
+```
+
+The iterations to a converged disk model (`converge`) are not implemented yet.
 
 ## Radiative transfer
 

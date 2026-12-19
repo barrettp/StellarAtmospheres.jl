@@ -151,6 +151,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...) where {T}
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
+    spec.object isa Star || throw(ArgumentError("iterating an accretion disk is not implemented"))
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))
     ncorrection <= 1 || throw(ArgumentError("the correction of the electron density (ielcor) is not implemented"))
     spec.lte || zeroiter >= 1 ||

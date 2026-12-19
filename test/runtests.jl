@@ -1125,6 +1125,81 @@ end
         @test slab.J[1] < 0.6B
         @test slab.H > 0
     end
+    @testset "linearized equations against TLUSTY" begin
+        lines = [split(l) for l in readlines(joinpath(REF, "disk", "linearization.txt")) if !startswith(l, "#")]
+        theirs(tag) = (x for x in lines if x[1] == tag)
+        l = linearize(Feautrier(), spec, a, abund, m, f; kw...)
+        nv, nd, nf = 18, 70, length(l.equilibrium.points)
+        @test size(l.rhs) == (nv, nd) && nf == 9
+        # TLUSTY has the height before the populations, the package after them
+        order = vcat(1:nf+3, nv, nf+4:nv-1)
+        @test l.ψ[end, :] ≈ [parse(Float64, x[3]) for x in theirs("Z")] rtol = 1e-9
+        blocks = Dict(tag => zeros(nv, nv, nd) for tag in ("A", "B", "C"))
+        for (tag, block) in blocks, x in theirs(tag)
+            i, j, id = parse.(Int, x[2:4])
+            block[order[i], order[j], id] = parse(Float64, x[5])
+        end
+        rhs = zeros(nv, nd)
+        for x in theirs("V")
+            i, id = parse.(Int, x[2:3])
+            rhs[order[i], id] = parse(Float64, x[4])
+        end
+        depths = (1, 2, 35, 69, 70)
+        # an element agrees, or what it adds to its equation is nothing next to the largest term of that equation
+        wrong = Tuple{String,Int,Int,Int}[]
+        for id in depths, i in 1:nv
+            columns = (("A", l.matrix.A, max(id - 1, 1)), ("B", l.matrix.B, id), ("C", l.matrix.C, min(id + 1, nd)))
+            present(tag) = !(tag == "A" && id == 1 || tag == "C" && id == nd)
+            largest = maximum(abs(blocks[tag][i, j, id] * l.ψ[j, at]) for (tag, _, at) in columns, j in 1:nv)
+            for (tag, mine, at) in columns, j in 1:nv
+                present(tag) || continue
+                x, y = mine[i, j, id], blocks[tag][i, j, id]
+                isapprox(x, y; rtol = 1e-6) || abs((x - y) * l.ψ[j, at]) <= 1e-8 * largest ||
+                    push!(wrong, (tag, id, i, j))
+            end
+            x, y = l.rhs[i, id], rhs[i, id]
+            isapprox(x, y; rtol = 1e-6) || abs(x - y) <= 1e-6 * largest || push!(wrong, ("V", id, i, 0))
+        end
+        @test isempty(wrong)
+
+        c = solve(l)
+        change, ψ = zeros(nv, nd), zeros(nv, nd)
+        for x in theirs("X")
+            i, id = parse.(Int, x[2:3])
+            change[order[i], id], ψ[order[i], id] = parse(Float64, x[4]), parse(Float64, x[5])
+        end
+        @test c.ψ ≈ ψ rtol = 1e-8
+        @test maximum(abs, c.change) ≈ maximum(abs, change) rtol = 1e-8
+
+        # the terms that TLUSTY leaves out: the densities in the height equation, and in the first iteration the height
+        # at the surface. Later iterations have the latter
+        N, ne, zrow = nf + 1, nf + 3, nv
+        @test all(iszero, l.matrix.B[zrow, [N, ne], 1]) && l.matrix.B[N, zrow, 1] == 0
+        later = linearize(Feautrier(), spec, a, abund, m, f; kw..., iteration = 2)
+        @test later.matrix.B[N, zrow, 1] < 0
+        full = behaviour(() -> linearize(Feautrier(), spec, a, abund, m, f; kw...), Corrected())
+        @test all(!iszero, full.matrix.B[zrow, [N, ne], 1]) && full.matrix.B[N, zrow, 1] < 0
+        @test full.matrix.C[zrow, zrow, 1] == -1 && all(iszero, full.matrix.B[zrow, 1:nf, 1])
+        # nothing lies below the central plane
+        @test all(iszero, full.matrix.C[:, :, nd])
+    end
+    @testset "heights" begin
+        # after `zsymmetry` iterations the heights are the integral of dm / ρ from the central plane
+        l = linearize(Feautrier(), spec, a, abund, m, f; kw..., iteration = 10)
+        z = l.ψ[end, :]
+        @test z[end] == 0
+        @test -diff(z) ≈ diff(m.dm) ./ 2 .* (1 ./ m.dens[1:end-1] .+ 1 ./ m.dens[2:end])
+        @test all(abs.(l.rhs[end, :]) .<= 1e-12 * z[1])
+        # the first iterations take them from the pressure gradient, which the grey model satisfies
+        early = linearize(Feautrier(), spec, a, abund, m, f; kw...).ψ[end, :]
+        @test early ≈ m.zd rtol = 0.05
+        @test maximum(abs, linearize(Feautrier(), spec, a, abund, m, f; kw..., zsymmetry = 0).ψ[end, :] .- z) == 0
+        @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, m, f; kw..., hydrocorr = 1)
+        @test StellarAtmospheres.divert(Corrected(), [40, 30, 20]) == 40
+        @test StellarAtmospheres.divert(Tlusty208(), [40, 30, 20]) == 31
+        @test StellarAtmospheres.divert(Tlusty208(), [40]) == 1
+        @test StellarAtmospheres.divert(Corrected(), Int[]) == StellarAtmospheres.divert(Tlusty208(), Int[]) == 0
+    end
     @testset "corrected behaviour" begin
         @test StellarAtmospheres.foresee(Tlusty208(), spec.object) == 0
         @test StellarAtmospheres.foresee(Corrected(), spec.object) == d.teff
@@ -1143,7 +1218,7 @@ end
             @test_throws ArgumentError solve(spec, a, abund, f; kw..., bad...)
         end
         @test_throws ArgumentError solve(Feautrier(), spec, a, m, f; kw..., zsymmetry = -1)
-        @test_throws ArgumentError converge(Feautrier(), spec; dir = REF, kw...)     # no linearization of disks yet
+        @test_throws ArgumentError converge(Feautrier(), spec; dir = REF, kw...)     # no iterations of disks yet
     end
 end
 
