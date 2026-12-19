@@ -9,6 +9,7 @@ Fortran input files, and the model-atmosphere container [`Model`](@ref).
 """
 module StellarAtmospheres
 
+using LinearAlgebra: lu!, ldiv!, mul!
 using Printf: Printf
 
 include("constants.jl")
@@ -32,6 +33,7 @@ include("frequencies.jl")
 include("convection.jl")
 include("ltegrey.jl")
 include("model.jl")
+include("transfer.jl")
 
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
 export LevelChange, WindBlanketing, DepthGrid
@@ -45,6 +47,7 @@ export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, Anio
 export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections
 export Frequencies, sample
 export integrate, approximate, interpolate, solve
+export Angles, FormalSolver, Feautrier, Radiation
 export ionize, evaluate, differentiate, mix, energize
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!

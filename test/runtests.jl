@@ -881,6 +881,67 @@ end
 end
 
 # where TLUSTY departs from its intention the code does either; the tests above reproduce TLUSTY
+@testset "Radiative transfer" begin
+    @testset "angle points" begin
+        a = Angles()
+        @test a.μ ≈ [0.5 - sqrt(0.15), 0.5, 0.5 + sqrt(0.15)] rtol = 1e-13
+        @test a.w ≈ [5, 8, 5] / 18 rtol = 1e-13
+        for n in (1, 2, 5, 8)            # Gauss-Legendre points integrate polynomials up to degree 2n - 1 exactly
+            a = Angles(n)
+            @test length(a) == n && issorted(a.μ)
+            @test all(sum(a.w .* a.μ .^ k) ≈ 1 / (k + 1) for k in 0:2n-1)
+        end
+        @test_throws ArgumentError Angles(0)
+    end
+    @testset "isothermal atmosphere" begin
+        nd, ν, T = 80, 1e15, 1e4
+        m, temp, ρ = exp10.(range(-6, 2, nd)), fill(T, nd), ones(nd)     # with χ = 1 the optical depth is m
+        B = StellarAtmospheres.planck(ν, T)
+        r = solve(Feautrier(), Angles(), ν, m, temp, ρ, ones(nd), fill(B, nd), zeros(nd))
+        @test r.J[end] ≈ B rtol = 1e-6                                   # thermal at depth
+        @test r.fK[end] ≈ 1 / 3 rtol = 1e-6                              # and isotropic
+        @test 0.4B < r.J[1] < 0.6B && 0.4 < r.fH < 0.6 && r.H > 0         # half a sky at the surface
+        @test all(diff(r.J) .> -1e-12B) && all(0 .< r.Λ .<= 1)              # grows inwards, to rounding
+        scattering = solve(Feautrier(), Angles(), ν, m, temp, ρ, ones(nd), fill(B / 10, nd), fill(0.9, nd))
+        @test scattering.J[1] < r.J[1]
+        @test scattering.J[end] ≈ B rtol = 1e-6
+        @test_throws DimensionMismatch solve(Feautrier(), Angles(), ν, m, temp, ρ, ones(nd - 1), fill(B, nd), zeros(nd))
+    end
+    @testset "against TLUSTY" begin
+        lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "transfer.txt")))
+        rows(tag) = [parse.(Float64, split(l)[2:end]) for l in lines if startswith(l, tag * " ")]
+        M, F, D = rows("M"), rows("F"), rows("D")
+        nd = length(M)
+        m, temp, ρ = [r[2] for r in M], [r[3] for r in M], [r[4] for r in M]
+        @test (nd, length(F), length(D)) == (70, 7, 7 * 70)
+        # the Feautrier system is ill conditioned at small optical depths: TLUSTY's own values are good to about 5e-9
+        close(x, y) = isapprox(x, y; rtol = 1e-7)
+        matches(J, fK, Λ, fH, H, k) = (d = D[(k-1)*nd .+ (1:nd)];
+            all(close.(J, getindex.(d, 5))) && all(close.(fK, getindex.(d, 6))) && all(close.(Λ, getindex.(d, 7))) &&
+            close(fH, F[k][3]) && close(H, F[k][5]))
+        for (k, f) in enumerate(F)                       # the solver, on the opacities that TLUSTY printed
+            d = D[(k-1)*nd .+ (1:nd)]
+            r = solve(Feautrier(), Angles(), f[2], m, temp, ρ, getindex.(d, 2), getindex.(d, 3), getindex.(d, 4))
+            @test matches(r.J, r.fK, r.Λ, r.fH, r.H, k)
+            @test close(r.fHlower, f[4])
+        end
+        spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)        # and from the start of the run
+        a = assemble(spec; dir = REF, kw...)
+        freq = sample(spec, a; kw...)
+        model = solve(spec, a, compose(spec; dir = REF, kw...), freq; kw...)
+        r = solve(Feautrier(), spec, a, model, freq; kw...)
+        @test size(r.J) == size(r.fK) == size(r.Λ) == (length(freq), nd) && length(r.H) == length(freq)
+        for (k, f) in enumerate(F)
+            ij = Int(f[1])
+            @test freq.ν[ij] == f[2]
+            @test matches(r.J[ij, :], r.fK[ij, :], r.Λ[ij, :], r.fH[ij], r.H[ij], k)
+        end
+        for bad in ((; scheme = 5), (; lowerbc = 0), (; λcorrection = 1), (; ali = 6), (; Trad = 1e4))
+            @test_throws ArgumentError solve(Feautrier(), spec, a, model, freq; bad...)
+        end
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())
