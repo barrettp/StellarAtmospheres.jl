@@ -16,3 +16,6 @@ makedocs(;
     ],
     checkdocs = :none,          # there is no API reference yet
 )
+
+# publishes to the gh-pages branch: dev/ from main, a version and stable/ from a tag; does nothing outside CI
+deploydocs(; repo = "github.com/barrettp/StellarAtmospheres.jl", devbranch = "main")
