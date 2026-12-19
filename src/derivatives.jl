@@ -60,6 +60,20 @@ function linearize(atoms::Atoms, freq::Frequencies)
     sort!(unique!(points))
 end
 
+# the ions of each explicit element
+group(atoms::Atoms) = [[i for i in atoms.ions if i.atom == atom] for atom in unique(i.atom for i in atoms.ions)]
+
+# the reference level of the element with the ions `chain`: the ground level of the ion that has the most populated
+# level, or the highest level (REFLEV with modref = 1)
+function refer(chain::AbstractVector{IonLevels}, pop::AbstractVector)
+    span = first(chain).nfirst:last(chain).nnext
+    ref, most = first(span), 0.0
+    for n in span
+        pop[n] >= most && ((ref, most) = (n, pop[n]))
+    end
+    ref == last(span) ? ref : chain[findfirst(i -> i.nfirst <= ref <= i.nlast, chain)].nfirst
+end
+
 """
     relate(atoms, levels, T, ne, pop) -> Matrix
 
@@ -83,8 +97,7 @@ function relate(atoms::Atoms, levels::AbstractVector{<:Integer}, T::Real, ne::Re
     saha(n) = -(SAHA_EXPONENT + atoms.levels[n].E / kT) / T      # ∂ ln(Saha-Boltzmann factor) / ∂T
     stage = zeros(Int, nlevel)        # ionizations from a level to the highest one of its atom
     slope = zeros(nlevel)             # ∂ ln(population / that of the highest level) / ∂T
-    for atom in unique(i.atom for i in atoms.ions)
-        chain = [i for i in atoms.ions if i.atom == atom]
+    for chain in group(atoms)
         span = first(chain).nfirst:last(chain).nnext
         above = 0.0
         for (k, ion) in enumerate(reverse(chain))
@@ -95,11 +108,7 @@ function relate(atoms::Atoms, levels::AbstractVector{<:Integer}, T::Real, ne::Re
         end
         stage[last(span)], slope[last(span)] = 0, 0.0
 
-        ref, most = first(span), 0.0
-        for n in span
-            pop[n] >= most && ((ref, most) = (n, pop[n]))
-        end
-        ref == last(span) || (ref = chain[findfirst(i -> i.nfirst <= ref <= i.nlast, chain)].nfirst)
+        ref = refer(chain, pop)
         pop[ref] > 0 || continue
         for n in span
             haskey(row, n) && continue

@@ -78,11 +78,12 @@ function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = 
 end
 
 """
-    balance(atoms, ne, T, wnhint) -> (sbf, usum, g)
+    balance(atoms, ne, T, wnhint) -> (sbf, usum, g, dusumdT, dusumdne)
 
 Saha-Boltzmann factors `sbf` of the explicit levels, the upper sums `usum` of each explicit ion (the Saha-Boltzmann
 sum over the levels above the last explicit one), and the statistical weights `g`, which differ from the
-input ones for merged levels (`MergedLevel`): subroutine `SABOLF`.
+input ones for merged levels (`MergedLevel`), and the derivatives of the upper sums with respect to the temperature
+and the electron density: subroutine `SABOLF`.
 """
 function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     K = constants()
@@ -95,10 +96,11 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     g = [l.g for l in levels]
     sbf = zeros(length(levels))
     usum = zeros(length(atoms.ions))
+    dusumdT, dusumdne = zeros(length(atoms.ions)), zeros(length(atoms.ions))
     for (k, ion) in enumerate(atoms.ions)
         qz = Float64(ion.iz)
         cfn = con / g[ion.nnext]
-        ssbf = 0.0
+        ssbf = dssbf = 0.0                          # the sum of the factors and its temperature derivative
         nlst = ion.nlast
         nl1up = !(levels[nlst].mode isa MergedLevel) ? levels[nlst].n + 1 : levels[nlst].n
         for i in ion.nfirst:ion.nlast
@@ -114,38 +116,50 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
             x = min(levels[i].E / tk, 110.0)
             sbf[i] = cfn * g[i] * exp(x)
             ssbf += sbf[i]
+            dssbf -= sbf[i] * (uh + levels[i].E / tk) / T
         end
         levels[nlst].mode isa MergedLevel && continue
         if ion.iz == 0
             continue                                # explicit H⁻ has no upper sum
         elseif ion.iupsum == 0                      # exact: partition function of the ion
             xmx = xmax * sqrt(qz)
-            u = partition(ion.atom, ion.iz, T, ne, xmx; irwin = atoms.irwin, table = atoms.irwintable)[1]
+            u, du, dun = partition(ion.atom, ion.iz, T, ne, xmx; irwin = atoms.irwin, table = atoms.irwintable)
             ee = min(levels[ion.nfirst].E / tk, 110.0)
             cfe = cfn * exp(ee)
             us = cfe * u - ssbf
             xx = (ssbf - sbf[ion.nfirst]) / sbf[ion.nfirst]
-            (us < 0 || ee >= 109 || xx < 1e-7) && (us = 0.0)
+            if us < 0 || ee >= 109 || xx < 1e-7
+                us = 0.0
+            else
+                dusumdT[k] = cfe * (du - u / T * (uh + ee)) - dssbf
+                dusumdne[k] = cfe * dun
+            end
             usum[k] = us
         elseif ion.iupsum > 0                       # a fixed number of hydrogenic upper levels
             e = K.EH * qz * qz / tk
-            sum = 0.0
+            sum = dsum = 0.0
             for j in levels[nlst].n+1:ion.iupsum
                 xi = Float64(j * j)
-                sum += xi * exp(e / xi)
+                f = xi * exp(e / xi)
+                sum += f
+                dsum -= f * (uh + e / xi) / T
             end
             usum[k] = sum * con * 2
+            dusumdT[k] = dsum * con * 2
         else                                        # occupation probability form
             e = K.EH * qz * qz / tk
-            sum = 0.0
+            sum = dsum = 0.0
             for j in levels[nlst].n+1:MAXLEVEL
                 xi = Float64(j * j)
-                sum += xi * exp(e / xi) * wnhint[j]
+                f = xi * exp(e / xi) * wnhint[j]
+                sum += f
+                dsum -= f * (uh + e / xi) / T
             end
             usum[k] = sum * con * 2
+            dusumdT[k] = dsum * con * 2
         end
     end
-    sbf, usum, g
+    sbf, usum, g, dusumdT, dusumdne
 end
 
 """

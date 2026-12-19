@@ -36,6 +36,8 @@ include("model.jl")
 include("transfer.jl")
 include("derivatives.jl")
 include("equilibrium.jl")
+include("tridiagonal.jl")
+include("linearization.jl")
 
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
 export LevelChange, WindBlanketing, DepthGrid
@@ -51,6 +53,7 @@ export Frequencies, sample
 export integrate, approximate, interpolate, solve
 export Angles, FormalSolver, Feautrier, Radiation
 export Gradient, linearize, relate, Linearized, Equilibrium
+export BlockTridiagonal, Linearization, Correction
 export ionize, evaluate, differentiate, mix, energize
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!
