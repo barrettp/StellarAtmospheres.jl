@@ -386,6 +386,7 @@ included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the 
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
+    spec.lte || throw(ArgumentError("only the linearized equations of an LTE model are implemented"))
     o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)

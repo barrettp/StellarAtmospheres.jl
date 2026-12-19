@@ -1,6 +1,7 @@
 # The sums over the frequencies that the approximate lambda operator treats: the radiative equilibrium in its integral
 # and differential forms, the radiative force of the hydrostatic equilibrium, and their derivatives, after ALIFR1 and
-# ALIST2 of TLUSTY with the default settings (`ifali = 5`, `ilmcor = 3`, `irder = 3`).
+# ALIST2 of TLUSTY with the default settings (`ifali = 5`, `ilmcor = 3`, `irder = 3`). The sums of the rate equations of a
+# non-LTE model are in kinetics.jl.
 
 const EMISSIVITY_FLOOR = degrade(1e-35)   # ALIFR1 keeps the emissivity above this value
 
@@ -34,12 +35,14 @@ What [`integrate`](@ref) gives for a model, summed over the frequencies that the
   above (rows 1 and 2; `REDX`, `REDXM`)
 - `τ`: the Rosseland optical depth
 - `reint`, `redif`: the weights of the two forms of the radiative equilibrium at each depth
-- `levels`, `points`: the linearized levels and frequency points ([`linearize`](@ref))
+- `levels`, `points`: the linearized levels of an LTE model or level groups of a non-LTE one ([`linearize`](@ref),
+  [`lump`](@ref)) and the linearized frequency points
+- `kinetics`: the [`Kinetics`](@ref), the sums of the rate equations of a non-LTE model, or `nothing` for an LTE one
 - `radiation`: the [`Radiation`](@ref) field at all frequencies
 
 The sums of a form of the radiative equilibrium are zero at the depths where its weight is zero.
 """
-struct Equilibrium{T<:Real,R<:Radiation}
+struct Equilibrium{T<:Real,R<:Radiation,L<:AbstractVector,K}
     integral::Linearized{T}
     differential::Linearized{T}
     hydrostatic::Linearized{T}
@@ -47,9 +50,10 @@ struct Equilibrium{T<:Real,R<:Radiation}
     τ::Vector{T}
     reint::Vector{T}
     redif::Vector{T}
-    levels::Vector{Int}
+    levels::L
     points::Vector{Int}
     radiation::R
+    kinetics::K
 end
 
 Base.show(io::IO, e::Equilibrium) =
@@ -113,7 +117,7 @@ struct Opacities{T<:Real}
 end
 
 function differentiate(atoms::Atoms, freq::Frequencies, model::Model; bergfc::Real = 1.0,
-                       levels::AbstractVector{<:Integer} = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
+                       levels::AbstractVector = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
     nν, nd, nx = length(freq), length(model.dm), FIXED_ROWS + length(levels)
     table = tabulate(atoms, freq.ν)
     σₑ = [scatter(scattering, ν) for ν in freq.ν]
@@ -204,17 +208,20 @@ end
 """
     integrate(Feautrier(), spec, atoms, abund, model, freq) -> Equilibrium
 
-The sums over frequency of the linearized equilibrium equations of the LTE `model`: its opacities and their
-derivatives, the radiation field, and from them the radiative equilibrium, the radiative force and the Rosseland
-depth at which the form of the radiative equilibrium changes (subroutines `ALIST2`, `ALIFR1` and `ROSSTD` of TLUSTY in
-its first iteration).
+The sums over frequency of the linearized equilibrium equations of the `model`: its opacities and their derivatives,
+the radiation field, and from them the radiative equilibrium, the radiative force, the Rosseland depth at which the
+form of the radiative equilibrium changes and, unless `spec` is LTE, the radiative rates and their derivatives
+(subroutines `ALIST2`, `ALIFR1` and `ROSSTD` of TLUSTY in its first iteration). A non-LTE model must have its lines in
+detailed balance, as for [`irradiate`](@ref).
 
 The keywords are those of [`solve`](@ref)`(Feautrier(), spec, …)`, and `τdiv` (the differential form of the radiative
 equilibrium applies below this Rosseland depth) and `lowerboundary` (the number of depths at the bottom without the
 integral form, `idlst`, at least 1). `forms`, a pair of weights per depth of the integral and the differential form,
 replaces this choice, and `scattering`, a [`Behaviour`](@ref), gives the electron scattering of the opacities in place
-of the current one. Other keywords are ignored; `ndre`, `ifalih`, `refmode` and
-`radiationpressure` must keep their default values.
+of the current one. For a non-LTE model, `previous`, the rates of the last [`irradiate`](@ref), and `popzero2` decide
+which ions are negligible, as there, and the populations `reference`, by default those of the model, choose the
+reference level of each element; TLUSTY takes those of the model that `previous` belongs to. Other keywords are
+ignored; `ndre`, `ifalih`, `refmode` and `radiationpressure` must keep their default values.
 """
 function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    kw...)
@@ -234,18 +241,23 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  ali::Integer = 5, Trad::Real = 0.0, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
                  heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
                  τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
-                 refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(), kw...)
+                 refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(),
+                 previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
+                 reference::AbstractMatrix = model.popul, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
-    spec.lte || throw(ArgumentError("only the linearization of an LTE model is implemented"))
+    spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
+        throw(ArgumentError("the radiative rates of lines are not implemented yet"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
     radiationpressure == 1 || throw(ArgumentError("only radiationpressure = 1 is implemented"))
     lowerboundary >= 1 || throw(ArgumentError("the integral form at the lowest depth is not implemented"))
+    size(reference) == size(model.popul) ||
+        throw(DimensionMismatch("the reference populations must have the size of those of the model"))
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
 
     nν, nd = length(freq), length(model.dm)
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
-    levels, points = linearize(atoms), linearize(atoms, freq)
+    levels, points = spec.lte ? linearize(atoms) : lump(atoms), linearize(atoms, freq)
     nx = FIXED_ROWS + length(levels)
     o = differentiate(atoms, freq, model; bergfc, levels, scattering, sources...)
     (; χ, η, σ, dχ, dη, σₑ) = o
@@ -265,17 +277,29 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     end
     reint, redif = forms === nothing ? divide(τ, τdiv, lowerboundary) : forms
 
+    kinetics = spec.lte ? nothing : Kinetics(length(atoms.transitions), nx, length(levels), nd)
+    table = tabulate(atoms, freq.ν)
+    surveys = spec.lte ? nothing : [survey(atoms, table, model, id; bergfc, popzero2, previous, reference) for id in 1:nd]
+    index = spec.lte ? nothing : assign(levels, length(atoms.levels))
+
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
-                    levels, points, radiation)
+                    levels, points, radiation, kinetics)
     dS, dS₋ = zeros(nx, nd), zeros(nx)
     for ij in 1:nν
-        insorted(ij, points) && continue                 # linearized frequencies enter the equations themselves
+        if insorted(ij, points)                          # linearized frequencies enter the equations themselves
+            kinetics === nothing ||
+                add!(kinetics, atoms, table, ij, freq.w[ij], view(radiation.J, ij, :), surveys; bergfc)
+            continue
+        end
         χν, ην, σν = χ[ij, :], max.(η[ij, :], EMISSIVITY_FLOOR), σ[ij, :]
         J, fK, Λ = radiation.J[ij, :], radiation.fK[ij, :], radiation.Λ[ij, :]
         ∂χ, ∂η, q₀, fH = view(dχ, :, :, ij), view(dη, :, :, ij), radiation.q₀[ij], radiation.fH[ij]
         derive!(dS, dS₋, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ, q₀, ∂χ, ∂η)
         add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, J, fK, Λ, fH, ∂χ, ∂η, model.elec)
+        kinetics === nothing ||
+            add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys; bergfc, response = (; dS, Λ, index))
     end
+    kinetics === nothing || invert!(kinetics, atoms, surveys)
     for id in 1:nd
         e.density[1, id] *= abund.wmm[id] / model.dens[id]^2
         id > 1 && (e.density[2, id] *= abund.wmm[id-1] / model.dens[id-1]^2)
