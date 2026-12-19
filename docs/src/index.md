@@ -11,11 +11,11 @@ spectrum-synthesis program Synspec.
 | LTE-grey starting model of a star without molecules, with convection | works |
 | Solution of the transfer equation, with the opacity of continua and lines | works |
 | Complete linearization to a converged model, LTE and non-LTE with continua, without convection | works |
-| Non-LTE lines: opacity, line selection, radiative rates, statistical equilibrium and the sums over frequency of the linearized equations | works |
-| Non-LTE lines: solving the linearized equations, and so iterating to a converged model | not implemented |
+| Non-LTE lines: opacity, line selection, radiative rates, statistical equilibrium, and the linearized equations and their solution | works |
+| Non-LTE lines: iterating to a converged model | not implemented |
 | Accretion disks and spectrum synthesis | not implemented |
 
-In LTE the linearized equations include the opacity of the lines on the grid and its derivatives.
+The linearized equations include the opacity of the lines on the grid and its derivatives.
 
 ## Pages
 

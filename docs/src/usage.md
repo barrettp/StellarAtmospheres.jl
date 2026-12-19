@@ -231,7 +231,8 @@ integrate(Feautrier(), lspec, latoms, labund, start, grid; previous = rates, pro
 ```
 
 For the rates and sums that TLUSTY takes, pass the grid and profiles that `select` returns. Without `profiles` those of
-the model are computed, with every point of the grid. Out of LTE, `linearize` and `converge` do not take such lines yet.
+the model are computed, with every point of the grid. `linearize` takes `profiles` in the same way. Out of LTE,
+`converge` does not take such lines yet.
 
 ## Physical constants and TLUSTY's behaviour
 

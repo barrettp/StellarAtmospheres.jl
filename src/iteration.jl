@@ -83,6 +83,12 @@ function extrapolate(x₀::AbstractArray, x₁::AbstractArray, x₂::AbstractArr
     @. (1 - a - b) * x₀ + a * x₁ + b * x₂
 end
 
+# the iterations do not follow TLUSTY yet with lines out of detailed balance
+function restrict(spec::Spec, atoms::Atoms)
+    spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
+        throw(ArgumentError("iterating a model with lines that are not in detailed balance is not implemented yet"))
+end
+
 """
     converge(Feautrier(), spec, atoms, abund, model, freq) -> Convergence
     converge(Feautrier(), spec, atoms, abund, freq) -> Convergence
@@ -101,8 +107,9 @@ after its absolute value; zero: never), `ngstart` and `ngstep` (the first iterat
 0 for none, and the interval to the next ones), `popzero` and, for the grey model, those of `solve(spec, …)`. Out of LTE
 also those of [`irradiate`](@ref) and [`populate`](@ref), `zeroiter` (the iterations that choose the negligible levels)
 and `popzch` (level groups below this fraction of the atoms of their element do not count in the convergence). `ksng`,
-`ncorrection` and `ngformal` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is
-complete because of the extrapolation schedule.
+`ncorrection` and `ngformal` must keep their default behaviour. Out of LTE the lines must be in detailed balance: the
+iterations with other lines are not implemented yet, though [`linearize`](@ref) and [`solve`](@ref) take them. With
+[`Tlusty208`](@ref) no iteration after the 18th is complete because of the extrapolation schedule.
 """
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model{T},
                   freq::Frequencies;
@@ -113,6 +120,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0, kw...) where {T}
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
+    restrict(spec, atoms)
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))
     ncorrection <= 1 || throw(ArgumentError("the correction of the electron density (ielcor) is not implemented"))
     spec.lte || zeroiter >= 1 ||
@@ -180,6 +188,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
 end
 
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...)
+    restrict(spec, atoms)               # before the LTE iterations that would precede the refusal
     spec.lte || spec.ltgrey || return resume(converge(method, thermalize(spec), atoms, abund, freq; kw...),
                                              method, spec, atoms, abund, freq; kw...)
     converge(method, spec, atoms, abund, solve(spec, atoms, abund, freq; kw...), freq; kw...)
