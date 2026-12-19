@@ -42,7 +42,7 @@ Parse the contents of a TLUSTY keyword file, e.g. `"IFRYB=1, IACC=40"`, into the
 their Julia names: `(rybicki = 1, kantorovich = 40)`. Words alternate between keyword and value; separators are
 blanks, commas, `=`, `*`, `/` and parentheses. A word that is not a keyword is skipped together with the value that
 follows it, as in the Fortran code, and a keyword that occurs twice has its last value. The result can be passed
-to the functions that take keyword arguments, `solve(spec, atoms, chem, freq; parse(Keywords, text)...)`; they ignore
+to the functions that take keyword arguments, `solve(spec, atoms, abund, freq; parse(Keywords, text)...)`; they ignore
 the keywords that they do not use. The table of keywords, with the defaults, is [`KEYWORDS`](@ref).
 """
 function Base.parse(::Type{Keywords}, text::AbstractString)

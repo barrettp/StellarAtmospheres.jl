@@ -14,10 +14,14 @@ hard-wires, in the single precision that its literals have, and the tests use it
 ```julia
 constants()                                   # Constants(CODATA 2022)
 constants(Constants(:tlusty)) do                        # a scoped change; `constants!(Constants(:tlusty))` changes it for good
-    solve(spec, atoms, chem, freq)
+    solve(spec, atoms, abund, freq)
 end
 Constants(PhysicalConstants.CODATA2018)       # another CODATA set
 ```
+
+The set also says whether to reproduce TLUSTY where it departs from its own tables. TLUSTY reads the partition function
+of Ca III for Sc II, which `Constants(:tlusty)` does too (`SCII_AS_CAIII`); with a CODATA set, Sc II has its own table. The
+two differ widely: at 5000 K the partition function is 1 in TLUSTY and 23 from the table of Sc II.
 
 All other numbers of the code (fit coefficients, tolerances, iteration limits) are uppercase constants named in the file that uses them.
 
@@ -28,16 +32,16 @@ Phase 1 of the port (input side) is complete: the specification of a run, the ex
 ```julia
 using StellarAtmospheres
 
-spec, kw = read("hhe35nl.5", Spec)    # a TLUSTY standard-input deck (compatibility reader) and its keywords
+spec, kw = read("hhe35nl.5", Spec)    # a TLUSTY standard-input file (compatibility reader) and its keywords
 spec.object                           # Star(35000.0, 4.0)
 tabulate(spec)                          # level numbering of the explicit ions
 kw                                    # (τ₁ = 1.0e-8, nd = 50, …): the keywords that the keyword file sets
 parse(Keywords, "IFRYB=1 TAUFIR=1e-8")     # the same from text: (rybicki = 1, τ₁ = 1.0e-8)
 data = read("data/h1.dat", AtomicData; nlevels = 9)   # levels and transitions of one ion, as in the file
 model_atoms = assemble(spec; dir = ".", kw...)  # all explicit levels and transitions, numbered and with TLUSTY's defaults applied
-chem = compose(spec; kw...)         # elements, abundances and highest ionization stages (STATE, MODE = 0)
-neutralize(chem, 1, 30000.0, 1e15)     # electron density from the LTE Saha equations (ELDENS)
-populate(model_atoms, chem, 1, 1e12, 30000.0, 1e15)  # LTE level populations (WNSTOR, SABOLF, STEQEQ)
+abund = compose(spec; kw...)         # elements, abundances and highest ionization stages (STATE, MODE = 0)
+neutralize(abund, 1, 30000.0, 1e15)     # electron density from the LTE Saha equations (ELDENS)
+populate(model_atoms, abund, 1, 1e12, 30000.0, 1e15)  # LTE level populations (WNSTOR, SABOLF, STEQEQ)
 model = read("hhe35nl.7", Model)      # a TLUSTY model file
 write("copy.7", model)                # byte-identical to the Fortran output
 ```
@@ -51,7 +55,7 @@ function does not use are ignored, so the keywords of a keyword file can be pass
 ```julia
 spec, kw = read("model.5", Spec)
 assemble(spec; kw...); compose(spec; kw...)
-solve(spec, a, chem, freq; kw..., τₙ = 100.0)    # a keyword of the file can be overridden
+solve(spec, a, abund, freq; kw..., τₙ = 100.0)    # a keyword of the file can be overridden
 ```
 
 `KEYWORDS` is the table of the 236 keywords of `NSTPAR`: Fortran keyword, Julia name, type, default and meaning. It is
@@ -63,11 +67,13 @@ are used where the physics notation has them, e.g. `τ₁` for `TAUFIR`). Rows m
 TLUSTY guides do not describe. The keywords of the routines that are not yet ported are in the table but no function
 uses them yet.
 
-The hydrogenic
-oscillator strengths in `src/hydrogenic.jl` are generated with `scripts/genhydrogenic.jl`, and the
-element and partition-function tables in `src/elements.jl` and `src/partitioncoeff.jl` with
-`scripts/gentables.jl`. Literals in Fortran `DATA` statements keep the precision of the literal (a literal without a
-`D` exponent is single precision), and the generators reproduce that, because the results agree with TLUSTY to
+The data of each element are in one file in `data/`, named after it
+(`data/hydrogen.jl` to `data/einsteinium.jl`): its weight, abundances, ionization energies and
+Verner fits, and for some elements tables and fit coefficients of their own. `scripts/genelements.jl` generates the
+files from the Fortran source, and the partition-function tables of hydrogen through zinc, which are in `src/partition/`
+(one file per element, with the routines that are for that element only above the generated part).
+Literals in Fortran `DATA` statements keep the precision of the literal (a literal without a
+`D` exponent is single precision), and the generator reproduces that, because the results agree with TLUSTY to
 machine precision only if the tables do.
 
 The equation of state (`compose`, `partition`, `balance`, `neutralize`) covers atmospheres without molecules: above
@@ -78,7 +84,7 @@ equilibrium of `ifmol > 0`, elements above zinc, and the Opacity Project fractio
 
 The level populations (`occupy`, `weigh`, `balance`, `populate`) give the Hummer-Mihalas occupation
 probabilities, the Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels;
-they agree with TLUSTY to 1e-12 on the hhe test case. Levels of iron-peak superlevels (`ifwop > 1`) are not handled yet.
+they agree with TLUSTY to 1e-12 on the hhe test case. Levels of iron-peak superlevels (`Superlevel`) are not handled yet.
 
 The continuum opacity (`absorb`, `correct`, `fit`, `average`) gives the absorption,
 emission and scattering coefficients at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and
@@ -87,17 +93,19 @@ bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thom
 The H⁻ bound-free and free-free opacity below 20000 K (`absorb(Anion(), …)`, `iophmi`) agrees with TLUSTY to 2e-13 in the model of
 an 11500 K atmosphere, and the H₂⁺ opacity (`absorb(MolecularIon(), …)`) below 9000 K, with the cool equation of state, agrees to 1e-12 in
 models of a 7000 K atmosphere, radiative and convective. The photoionization cross-sections cover every standard
-switch of the data files: hydrogenic (`ibf` 0, 1 and 7, with `Werner`), Peach (2, `Peach`), Henry (3, `Henry`), Butler
-(4), Verner et al. (5, `Verner`), DETAIL (6), tabulated Opacity Project points (`ibf` > 100), H⁻ and He I, with Koester's
-fits (`Koester`) as well as the Opacity Project fits; they agree with `SIGK` to 3e-14 on 300000 calls. Not yet covered: CH, OH and
+switch of the data files, which the reader turns into subtypes of `XSection`: `Hydrogenic` (`ibf` 0 and 1) and `Werner` (7), `Peach` (2),
+`Henry` (3), `Butler` (4), `Verner` (5), `Detailed` (6), `Tabular` Opacity Project points (`ibf` > 100), H⁻, `Helium` (10, 11, 13) and
+`Koester` (21, 23); they agree with `SIGK` to 3e-14 on 300000 calls. Not yet covered: CH, OH and
 collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell
-cross-sections (`ibf` 15) and the iron superlevels (`ibf` 50 to 99).
+cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`, `ibf` 50 to 99); evaluating one of these, or a user-defined or unknown switch, throws.
+The level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `MergedLevel()`, the line profile `Doppler()`, `Voigt`, `Stark()`,
+`Lemke()` or `Tremblay()`, and the collision target `Electron()`, `Proton()` or `Hydrogen()`.
 
 The continuum frequency grid (`sample`, a `Frequencies` with the frequencies, Simpson weights, edge points and
 the range of each continuum, as `INIFRC` sets up) reproduces TLUSTY's grid of the hhe case exactly. The grids of
 opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks are not implemented.
 
-`solve(spec, atoms, chem, freq)` computes the LTE-grey starting model of a run (`LTEGR`) in memory and returns
+`solve(spec, atoms, abund, freq)` computes the LTE-grey starting model of a run (`LTEGR`) in memory and returns
 a `Model` with the LTE level populations: the grey temperature law with the Hopf function (`approximate`, `integrate`), the
 hydrostatic equation integrated by predictor-corrector steps on the Rosseland-depth scale, and the interpolation
 (`interpolate`) to the depth scale of the run. On the hhe case it agrees with TLUSTY to 1e-10, the limit set by
@@ -112,9 +120,9 @@ temperature: the cubic for the gradient is ill conditioned, and two gfortran bui
 the same amount. Turbulent pressure, molecules (`ifmol`), the given mass scale
 (`idgrey = 3`), external irradiation and cool atmospheres are not implemented.
 
-The optional records of a deck (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
+The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
 `OPAHST` have no counterpart: their switches are not keywords in version 208.
 
-The tests use only the small files in `test/reference/`: input decks of the TLUSTY test cases and model files
+The tests use only the small files in `test/reference/`: input files of the TLUSTY test cases and model files
 produced by a gfortran build of TLUSTY 208.

@@ -1,4 +1,5 @@
-# Partition functions of the chemical elements, after `PARTF` and `PFCNO` of TLUSTY.
+# Partition functions of the chemical elements, after `PARTF` and `PFCNO` of TLUSTY. The tables of each element, and
+# the routines that are for one element only, are in the file of partition/ named after it.
 #
 # The standard evaluation is for hydrogen through zinc, for the neutral and the first four ionization stages,
 # basically after Traving, Baschek and Holweger (Abhandlungen Hamburger Sternwarte, Band VIII, Nr. 1, 1966).
@@ -8,15 +9,65 @@
 
 const PARTITION_COULOMB = degrade(31.321)    # the coefficient of the lowering of the ionization potential in θ = 5040 / T
 const PF_TEMPERATURE_UNIT = degrade(0.001)   # the O VI table is in units of 1000 K
-const SERIES_START = let s = cumsum(PARTITION_NSERIES); s .- PARTITION_NSERIES .+ 1 end
-const TERM_START = let s = cumsum(PARTITION_NTERMS); s .- PARTITION_NTERMS .+ 1 end
+
+"""
+    Series{I,R}
+
+One series of excited levels of an ion in the partition functions of `PARTF`: statistical weight `g`, the principal
+quantum number `n` at which it starts, its excitation energy `χ` in eV, and the coefficients `α` and energies `γ` (eV)
+of its exponential terms.
+"""
+struct Series{I<:Integer,R<:Real}
+    g::I
+    n::R
+    χ::R
+    α::Vector{R}
+    γ::Vector{R}
+end
+
+"""
+    PartitionData{I,R}
+
+The partition function of one ion for `PARTF`: the statistical weight `g₀` of its ground level and its `series` of
+excited levels. Without series the partition function is the constant `g₀`.
+"""
+struct PartitionData{I<:Integer,R<:Real}
+    g₀::I
+    series::Vector{Series{I,R}}
+end
+PartitionData(g₀::Integer) = PartitionData(Int(g₀), Series{Int,Float64}[])
+
+"""
+    Partitions
+
+The partition-function data of one element for `PARTF`: the statistical weight `ground` of the ground level of an ion
+with `Z` electrons, `Z` being the atomic number of the element (0 where `PARTF` has none), and the
+[`PartitionData`](@ref) of its `stages` I to V.
+"""
+struct Partitions{I<:Integer,R<:Real}
+    ground::I
+    stages::Vector{PartitionData{I,R}}
+end
+
+"The partition-function data of hydrogen through zinc, `PARTITIONS[Z]` being that of the element with atomic number `Z`."
+const PARTITIONS = [include("partition/$(e.name).jl") for e in ELEMENTS[1:30]]
+
+const SCANDIUM, CALCIUM = 21, 20
+
+# The table that the standard evaluation reads for an ion. `PARTF` of TLUSTY reads that of Ca III for Sc II, which
+# the constants of TLUSTY reproduce; otherwise Sc II has its own table.
+function select(atom::Integer, stage::Integer, K::Constants)
+    K.SCII_AS_CAIII && atom == SCANDIUM && stage == 2 && return PARTITIONS[CALCIUM].stages[3]
+    PARTITIONS[atom].stages[stage]
+end
 
 """
     partition(atom, stage, T, ne, xmax; irwin = 0) -> (u, dudT, dudne)
 
 The partition function `u` of an ion, with its derivatives with respect to temperature and electron density.
 `atom` is the atomic number, `stage` the ionization stage (1 for the neutral), and `xmax` the principal
-quantum number of the last bound level that is counted.
+quantum number of the last bound level that is counted. With the constants of TLUSTY, Sc II has the partition
+function that TLUSTY computes for it, from the table of Ca III.
 """
 function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Integer = 0,
                    table::Union{Nothing,IrwinTable} = nothing)
@@ -25,7 +76,12 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
     atom == 28 && 4 <= stage <= 9 && return partition(Nickel(), stage, T)
     if stage > 5
         atom < stage && return (1.0, 0.0, 0.0)
-        atom > 8 && return (Float64(PARTITION_GROUND[atom-stage+1]), 0.0, 0.0)
+        if atom > 8
+            n = atom - stage + 1                  # the element with as many electrons as the ion
+            g = n <= length(PARTITIONS) ? PARTITIONS[n].ground : 0
+            g > 0 || throw(ArgumentError("no ground-level weight for stage $stage of element $atom"))
+            return (Float64(g), 0.0, 0.0)
+        end
         return (partition(CNO(), atom, stage, T, ne), 0.0, 0.0)
     end
     if irwin > 0 && T < 16000 && stage <= 2
@@ -33,23 +89,20 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
         return (partition(table, atom, stage, T)[1], 0.0, 0.0)
     end
     atom <= 30 || throw(ArgumentError("partition functions of elements above zinc are not supported yet"))
-    i0 = PARTITION_INDEX[stage, atom]
-    i0 <= 0 && return (Float64(-i0), 0.0, 0.0)
+    K = constants()
+    data = select(atom, stage, K)
+    g₀ = Float64(data.g₀)
+    isempty(data.series) && return (g₀, 0.0, 0.0)
 
     qz = Float64(stage)
-    K = constants()
     thet = K.THETA / T
     a = PARTITION_COULOMB * qz * qz * thet
     xmax2 = xmax * xmax
     qq = xmax / 4 * (xmax2 + xmax + 1 / 6 + a + a * a * 0.5 / xmax2)
     qas1 = xmax * (1 / 3) * (xmax2 + 1.5 * xmax + 0.5)
-    is0 = SERIES_START[i0]
-    iss = is0 + PARTITION_NSERIES[i0] - 1
     su1 = su2 = sqa = sqq = sqt = sq2 = 0.0
-    for k in is0:iss
-        xxl = Float64(PARTITION_XL[k])
-        gpr = PARTITION_GPR[k]
-        chi = Float64(PARTITION_CHI[k])
+    for series in data.series
+        xxl, gpr, chi = series.n, series.g, series.χ
         x = chi * thet
         ex = x < 30 ? exp(-x * K.LN10_PF) : 0.0
         sqq += gpr * ex
@@ -57,14 +110,11 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
         sqa += qas
         sq2 += qas * chi
         sqt += gpr * (xmax - xxl) * (1 + a / xmax / xxl) * ex
-        m0 = TERM_START[k]
-        m1 = m0 + PARTITION_NTERMS[k] - 1
         al1 = al2 = 0.0
-        for m in m0:m1
-            gam = Float64(PARTITION_GAMMA[m])
+        for (α, gam) in zip(series.α, series.γ)
             xg = gam * thet
             if xg <= 20
-                xm = exp(-xg * K.LN10_PF) * Float64(PARTITION_ALPHA[m])
+                xm = exp(-xg * K.LN10_PF) * α
                 al1 += xm
                 al2 += gam * xm
             end
@@ -72,9 +122,8 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
         su1 += al1
         su2 += al2
     end
-    u = Float64(PARTITION_G0[i0])
-    u = u + su1 + sqa
-    u < 0 && (u = Float64(PARTITION_G0[i0]))
+    u = g₀ + su1 + sqa
+    u < 0 && (u = g₀)
     dut = (K.LN10_PF * thet * (su2 + sq2) + qq * sqq - a * sqt) / T
     dun = -qq * sqq / ne
     (u, dut, dun)
@@ -111,7 +160,7 @@ function partition(::CNO, atom::Integer, stage::Integer, T::Real, ne::Real)
         cbz = 2 * HM_CB0 * z * z * z
         e0kt = K.EH * z2 / tk
         p1, p2, p3, p4, p5 = HM_P
-        for n in 1:NLMX
+        for n in 1:MAXLEVEL
             xn = Float64(n)
             xn2 = xn * xn
             if xn <= HM_TKN
@@ -135,56 +184,4 @@ function partition(::CNO, atom::Integer, stage::Integer, T::Real, ne::Real)
         pf = T < 18000 ? 2.0 : partition(OVI(), T, ne, tk)
     end
     pf
-end
-
-# the O VI table of PFCNO: interpolation in log electron pressure and temperature
-struct OVI end
-function partition(::OVI, T, ne, tk)
-    tt, pn = OVI_TEMPERATURE, OVI_PRESSURE
-    pne = log10(ne * tk)
-    t0 = PF_TEMPERATURE_UNIT * T
-    if pne < pn[1]
-        j1 = j2 = 1
-    elseif pne > pn[10]
-        j1 = j2 = 10
-    else
-        j = 10
-        for jj in 1:9
-            if pne >= pn[jj] && pne < pn[jj+1]
-                j = jj
-                break
-            end
-        end
-        j1 = j
-        j2 = min(j + 1, 10)
-    end
-    i = 35
-    for ii in 1:34
-        if t0 >= tt[ii] && t0 < tt[ii+1]
-            i = ii
-            break
-        end
-    end
-    i1, i2 = i, min(i + 1, 35)
-    if t0 > tt[35]
-        i1 = i2 = 35
-    end
-    if i2 <= 24
-        px1 = px2 = OVI_LOW[i1]
-        py1 = py2 = OVI_LOW[i2]
-    elseif i1 == 24
-        px1 = px2 = OVI_LOW[i1]
-        py1 = OVI_TABLE[i2-24, j1]
-        py2 = OVI_TABLE[i2-24, j2]
-    else
-        px1 = OVI_TABLE[i1-24, j1]
-        px2 = OVI_TABLE[i1-24, j2]
-        py1 = OVI_TABLE[i2-24, j1]
-        py2 = OVI_TABLE[i2-24, j2]
-    end
-    px = px1 + (pne - pn[j1]) * (px2 - px1)
-    py = py1 + (pne - pn[j1]) * (py2 - py1)
-    delt = tt[i2] - tt[i1]
-    pf = delt != 0 ? px + (t0 - tt[i1]) * ((py - px) / delt) : px
-    exp(constants().LN10 * pf)
 end

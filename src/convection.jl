@@ -7,17 +7,16 @@ const NEWTON_TOLERANCE = 1e-6              # relative change of the root of the 
 const NEWTON_ITERATIONS = 50
 const ENTCON = degrade(103.973)             # entropy constant of the Sackur-Tetrode expression
 const ENTROPY_ELECTRON = degrade(11.2622)    # entropy constant of the electrons
-const ENTROPY_H2 = degrade(1.0487)           # entropy constant of H₂
 
 """
-    energize(chemistry, T, ah, anh, anp, ne, rr) -> (energy, entropy)
+    energize(abundances, T, ah, anh, anp, ne, rr) -> (energy, entropy)
 
 The part of the internal energy (excitation and ionization) and the entropy of the atoms, ions and electrons of
 a gas of temperature `T`, with hydrogen densities `ah` (total), `anh` (neutral) and `anp` (protons), electron
 density `ne`, and `rr` the stage fractions of [`ionize`](@ref) (`ENTENE`). Needs the Irwin partition
 functions below 16000 K.
 """
-function energize(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
+function energize(c::Abundances, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
     table = c.irwintable
     table === nothing && throw(ArgumentError("the internal energy needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `compose`"))
     K = constants()
@@ -30,7 +29,7 @@ function energize(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Rea
     alm = 1.5 * log(c.weight[1])
     energ = tk * dulog * anh
     entrop = (tkln15 - log(anh) + log(u) + alm + tkk * dulog + ENTCON) * anh
-    energ += IONIZATION_ENERGY[1, 1] * K.EV_LEVEL * anp
+    energ += ELEMENTS[1].χ[1] * K.EV_LEVEL * anp
     entrop += (tkln15 - log(anp) + alm + ENTCON) * anp
     small, tiny = ABUNDANCE_SMALL, ABUNDANCE_TINY
     for i in 2:length(c)
@@ -48,7 +47,7 @@ function energize(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Rea
                 energ += (chip * K.EV_LEVEL + tk * dulog) * aden
                 entrop += (tkln15 - log(aden) + log(u) + 1.5 * log(c.weight[i]) + tkk * dulog + ENTCON) * aden
             end
-            chip += IONIZATION_ENERGY[i, j]
+            chip += ELEMENTS[i].χ[j]
         end
     end
     entel = tkln15 - log(ne) - ENTROPY_ELECTRON + ENTCON
@@ -57,13 +56,13 @@ function energize(c::Chemistry, T::Real, ah::Real, anh::Real, anp::Real, ne::Rea
 end
 
 """
-    evaluate(chemistry, id, T, N, anerel = 0) -> (; ne, anerel, rho, energy, entropy)
+    evaluate(abundances, id, T, N, anerel = 0) -> (; ne, anerel, rho, energy, entropy)
 
 Electron density, mass density, and the energy and entropy per cm³ of the LTE gas at depth `id` for the
 total particle density `N` and temperature `T`: [`neutralize`](@ref) with the output of `ELDENS` for the
 internal energy and the entropy. `anerel` is the starting guess of `ne / N`, and the converged value is returned.
 """
-function evaluate(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+function evaluate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
     ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrate(c, id, T, N, anerel)
     energy, entropy = energize(c, T, ah, anh, anp, ne, rr)
     if T < 9000 && ahmol > 0 && uh2 > 0                         # hydrogen molecules
@@ -77,7 +76,7 @@ function evaluate(c::Chemistry, id::Integer, T::Real, N::Real, anerel::Real = 0.
 end
 
 """
-    differentiate(chemistry, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
+    differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
 
 The thermodynamic derivatives that the convective flux needs, by finite differences of [`evaluate`](@ref)
 (`TRMDER`): returns `(; heatcp, dlrdlt, grdadb, rho, anerel)`, the specific heat at constant pressure,
@@ -85,7 +84,7 @@ The thermodynamic derivatives that the convective flux needs, by finite differen
 adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy. Note that, as in TLUSTY, the lower
 pressure point of the difference quotient is displaced by `dift`, not by `difp`.
 """
-function differentiate(c::Chemistry, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
+function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
                    difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0)
     P = pg
     tt = (T * (1 + dift), T * (1 - dift), T, T, T)
@@ -169,7 +168,7 @@ function solve(a::Real, b::Real, del::Real)
 end
 
 """
-    mix(chemistry, id, T, ptot, pgas, prad, abros, delta; hmix, grav, flux, aconml, bconml, cconml, kw...) -> NamedTuple
+    mix(abundances, id, T, ptot, pgas, prad, abros, delta; hmix, grav, flux, aconml, bconml, cconml, kw...) -> NamedTuple
 
 The convective flux of the mixing-length theory (`CONVEC`) for temperature `T`, pressures `ptot`, `pgas`, `prad`,
 Rosseland opacity per gram `abros` and the actual logarithmic temperature gradient `delta`, in a layer where the
@@ -177,7 +176,7 @@ total flux is `flux` (`σT⁴/4π`). The result has the flux `flxcnv` (as `H`) a
 `a` and `b` of the cubic, the excess `ddel` of the gradient over the adiabatic one `grdadb`, and the new
 `anerel`. The keywords `kw` are those of [`differentiate`](@ref).
 """
-function mix(c::Chemistry, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
+function mix(c::Abundances, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
                       hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real, kw...)
     none = (; flxcnv = 0.0, vconv = 0.0, a = 0.0, b = 0.0, ddel = 0.0, grdadb = 0.0, anerel = get(kw, :anerel, 0.0))
     hmix < 0 && return none

@@ -5,22 +5,59 @@
 # The reader follows subroutine `RDATA` of tlusty208.f, but separates the file content from its
 # interpretation: this file only decodes the records. Everything that depends on run options (frequency limits,
 # opacity tables, hydrogen profile choices) is applied later.
+#
+# The integer switches of the data files are types: the treatment of level dissolution, the photoionization
+# cross-section, the line profile and the collision target. Values that the file gives as numbers are decoded
+# when it is read.
+
+# ---------------------------------------------------------------------------------------------------
+# levels
+
+"The occupation probability of the level is calculated and used in the rate equations and the opacities (`IFWOP = 1`)."
+struct Occupation end
+
+"An iron-peak superlevel with a depth-dependent statistical weight from a generalized occupation probability (`IFWOP = 2`)."
+struct Superlevel end
+
+"A level that lumps together the Rydberg states of its series (`IFWOP < 0`); it has no energy of its own."
+struct MergedLevel end
 
 """
-    LevelData{T}
+    Dissolution
 
-One energy level as it appears in the file: `energy` in the units given by its size (see
-[`measure`](@ref)), statistical weight `g`, principal quantum number `nquant`, `label`, the ODF flag `ifwop`
-(`< 0` for a level merged into a superlevel), the ODF frequency `frodf`, and the model-ion flag `imodl`.
+The treatment of level dissolution: `nothing` (the occupation probability is 1), [`Occupation`](@ref),
+[`Superlevel`](@ref) or [`MergedLevel`](@ref).
 """
-struct LevelData{T<:Real}
-    energy::T
-    g::T
-    nquant::Int
+const Dissolution = Union{Nothing,Occupation,Superlevel,MergedLevel}
+
+"""
+    decode(Dissolution, ifwop) -> Dissolution
+
+The treatment that the integer `ifwop` of a level record stands for.
+"""
+function decode(::Type{Dissolution}, ifwop::Integer)
+    ifwop < 0 && return MergedLevel()
+    ifwop == 0 && return nothing
+    ifwop == 1 && return Occupation()
+    ifwop == 2 && return Superlevel()
+    throw(ArgumentError("unknown level dissolution mode IFWOP = $ifwop"))
+end
+
+"""
+    LevelData{I,R}
+
+One energy level as it appears in the file: `E` in the units given by its size (see [`measure`](@ref)),
+statistical weight `g`, principal quantum number `n`, `label`, the treatment of its dissolution `mode` (a
+[`Dissolution`](@ref)), and `group`, the model-ion flag `IMODL` that forms level groups for the linearization.
+The obsolete frequency of the ODF (`FRODF`) is read and discarded.
+"""
+struct LevelData{I<:Integer,R<:Real}
+    E::R
+    g::R
+    n::I
     label::String
-    ifwop::Int
-    frodf::T
-    imodl::Int
+    mode::Dissolution
+    group::I
 end
 
 """
@@ -30,18 +67,18 @@ Ionization energy of a level. `index` is the position of the level within its io
 and `iz` the ionic charge plus one. As in TLUSTY, an energy of 0 means the hydrogenic value for the
 principal quantum number `index`, magnitudes between 1e-7 and 100 are eV, between 100 and 1e7 cm^-1, and above 1e7
 Hz. The sign of the input is kept; a negative energy marks a level treated specially in TLUSTY.
-A level with `ifwop < 0` (merged into a superlevel) gets energy 0.
+A merged level gets energy 0.
 """
 function measure(l::LevelData, index::Integer, iz::Integer)
-    l.ifwop < 0 && return 0.0                 # a level merged into a superlevel has no energy of its own
-    e = abs(l.energy)
+    l.mode isa MergedLevel && return 0.0      # a level merged into a superlevel has no energy of its own
+    e = abs(l.E)
     e0 = e
     K = constants()
     e == 0 && (e0 = K.EH * iz^2 / index^2)
     ENERGY_LIMITS[1] < e < ENERGY_LIMITS[2] && (e0 = K.EV_LEVEL * e)
     ENERGY_LIMITS[2] < e < ENERGY_LIMITS[3] && (e0 = K.HC * e)
     e > ENERGY_LIMITS[3] && (e0 = K.PLANCK * e)
-    l.energy >= 0 ? e0 : -e0
+    l.E >= 0 ? e0 : -e0
 end
 
 # magnitudes of the level energy in the data files: eV between these limits, then cm⁻¹ up to the second limit, then Hz
@@ -53,145 +90,327 @@ weigh(l::LevelData, index::Integer) = l.g == 0 ? 2.0 * index^2 : l.g
 
 "Principal quantum number of a level (0 in the file means the position `index` in the ion) and the LTE flag (negative input)."
 function quantize(l::LevelData, index::Integer)
-    n = l.nquant == 0 ? index : l.nquant
+    n = l.n == 0 ? index : l.n
     abs(n), n < 0
 end
 
-"A temperature-dependent collision rate table: `kind` 1 = electron, 2 = proton, 3 = hydrogen collisions."
-struct CollisionTable{T<:Real}
-    kind::Int
-    temperature::Vector{T}
-    rate::Vector{T}
+# ---------------------------------------------------------------------------------------------------
+# collisions
+
+"The particle that collides with the ion, for a table of collision rates."
+abstract type Target end
+"Collisions with electrons."
+struct Electron <: Target end
+"Collisions with protons."
+struct Proton <: Target end
+"Collisions with neutral hydrogen."
+struct Hydrogen <: Target end
+
+"""
+    decode(Target, kind) -> Target
+
+The target that the integer `kind` of a collision record stands for: 1 electrons, 2 protons, 3 hydrogen.
+"""
+function decode(::Type{Target}, kind::Integer)
+    kind == 1 && return Electron()
+    kind == 2 && return Proton()
+    kind == 3 && return Hydrogen()
+    throw(ArgumentError("unknown collision target $kind"))
 end
 
-"Photoionization cross-section given by the parameters `s0, alf, bet, gam` (`IFANCY` = 2, 3, 4)."
-struct FitCrossSection{T<:Real}
-    s0::T
-    alf::T
-    bet::T
-    gam::T
+"The number that stands for a collision target in the data files."
+encode(::Electron) = 1
+encode(::Proton) = 2
+encode(::Hydrogen) = 3
+
+"A table of collision rates `Ω` at the temperatures `T` for one collision `target`."
+struct TabularCollision{R<:Real}
+    target::Union{Electron,Proton,Hydrogen}
+    T::Vector{R}
+    Ω::Vector{R}
 end
 
-"Cross-section from six fit parameters (`IFANCY` = 6)."
-struct SixParameterCrossSection{T<:Real}
-    c::NTuple{6,T}
+# ---------------------------------------------------------------------------------------------------
+# photoionization cross-sections
+
+"""
+    XSection
+
+The photoionization cross-section of a bound-free transition, which the switch `IBF` of the data file selects.
+The subtypes hold the parameters that the file gives, and [`absorb`](@ref) evaluates them.
+"""
+abstract type XSection end
+
+"Hydrogenic cross-section; with `exact` the Gaunt factor is used, otherwise it is 1 (`IBF` = 1 or 0)."
+struct Hydrogenic <: XSection
+    exact::Bool
 end
 
-"Tabulated cross-section: `x = log10(nu/nu0)` and `c = log10(sigma / 1e-18)` at the fit points (`IFANCY > 100`)."
-struct TabulatedCrossSection{T<:Real}
-    x::Vector{T}
-    c::Vector{T}
+"Peach's cross-section `s₀, α, β, γ` (`IBF` = 2); `γ` is the cut-off wavelength or frequency, 0 for none."
+struct Peach{R<:Real} <: XSection
+    s₀::R
+    α::R
+    β::R
+    γ::R
+end
+
+"The cross-section of Peach modified by Henry, `s₀, α, β, γ` (`IBF` = 3)."
+struct Henry{R<:Real} <: XSection
+    s₀::R
+    α::R
+    β::R
+    γ::R
+end
+
+"Butler's fit `exp(s₀ + α log x + β log² x)` with `x = ν₀ / ν` (`IBF` = 4)."
+struct Butler{R<:Real} <: XSection
+    s₀::R
+    α::R
+    β::R
+end
+
+"The fits of Verner et al. (1996) and Verner and Yakovlev (1995), which are tabulated in the code (`IBF` = 5)."
+struct Verner <: XSection end
+
+"A polynomial in `log x`, `x = ν₀ / ν`, with six coefficients `coefs`, as DETAIL gives them (`IBF` = 6)."
+struct Detailed{R<:Real} <: XSection
+    coefs::NTuple{6,R}
+end
+
+"Hydrogenic cross-section with the Gaunt factors of Klaus Werner (`IBF` = 7)."
+struct Werner <: XSection end
+
+"""
+    Helium(s)
+
+The Opacity Project cross-sections of neutral helium with Fernley's cubic fits, hard-wired in the code: for the
+states of multiplicity `s` = 1 (`IBF` = 11) or 3 (`IBF` = 13), or `s` = 0 for a level that averages the states of the same
+`n` (`IBF` = 10).
+"""
+struct Helium <: XSection
+    s::Int
+end
+
+"The fits of Koester (1985) to the cross-sections of the He I states of multiplicity `s` = 1 or 3 (`IBF` = 21 or 23)."
+struct Koester <: XSection
+    s::Int
+end
+
+"Tabulated cross-section: `x = log10(ν/ν₀)` and `logσ = log10(σ / 1e-18 cm²)` at the fit points (`IBF > 100`)."
+struct Tabular{R<:Real} <: XSection
+    x::Vector{R}
+    logσ::Vector{R}
 end
 
 """
-Inner-shell photoionization data (`IFANCY` = 15): threshold energy `et`, shell parameters, and the fit
+Inner-shell photoionization data (`IBF` = 15): threshold energy `et`, shell parameters, and the fit
 coefficients `b` (length `nax`) and `a` (11 by `nax`).
 """
-struct InnerShellCrossSection{T<:Real}
-    et::T
-    nmax::Int
-    iz::Int
-    nsh::Int
-    ss::T
-    dx::T
-    b::Vector{T}
-    a::Matrix{T}
+struct InnerShell{I<:Integer,R<:Real} <: XSection
+    et::R
+    nmax::I
+    iz::I
+    nsh::I
+    ss::R
+    dx::R
+    b::Vector{R}
+    a::Matrix{R}
 end
 
-const CrossSection{T} = Union{Nothing,FitCrossSection{T},SixParameterCrossSection{T},TabulatedCrossSection{T},
-                              InnerShellCrossSection{T}}
+"The Opacity Project fits of the file `RBF.DAT` (`IBF` = 9, obsolete); not supported."
+struct OpacityProject <: XSection end
+
+"A cross-section pre-calculated for a superlevel and read from the input unit `ibf` (`IBF` = 50 to 99); not supported."
+struct Precomputed <: XSection
+    ibf::Int
+end
+
+"A non-standard expression that a user-supplied routine gives (`IBF` < 0); not supported."
+struct UserDefined <: XSection end
+
+"A switch `IBF` that the code does not know."
+struct Unknown <: XSection
+    ibf::Int
+end
 
 """
-    ContinuumData{T}
+    take!(records, XSection, ibf) -> XSection
+
+Read the cross-section that the switch `ibf` of a continuum record selects, with the records that follow the
+transition record in the file (four numbers for `IBF` = 2 to 4, six for `IBF` = 6, and the table of `IBF` > 100).
+"""
+function Base.take!(recs::Records, ::Type{XSection}, ibf::Integer)
+    ibf < 0 && return UserDefined()
+    ibf <= 1 && return Hydrogenic(ibf == 1)
+    if 2 <= ibf <= 4
+        v = scan.(Float64, take!(recs, 4))
+        return ibf == 2 ? Peach(v...) : ibf == 3 ? Henry(v...) : Butler(v[1], v[2], v[3])
+    end
+    ibf == 5 && return Verner()
+    ibf == 6 && return Detailed(Tuple(scan.(Float64, take!(recs, 6))))
+    ibf == 7 && return Werner()
+    ibf == 9 && return OpacityProject()
+    ibf == 10 && return Helium(0)
+    ibf == 11 && return Helium(1)
+    ibf == 13 && return Helium(3)
+    ibf == 21 && return Koester(1)
+    ibf == 23 && return Koester(3)
+    if ibf > 100
+        nfit = ibf - 100
+        x = scan.(Float64, take!(recs, nfit))
+        logσ = scan.(Float64, take!(recs, nfit))
+        return Tabular(x, logσ)
+    end
+    50 <= ibf <= 99 && return Precomputed(ibf)
+    Unknown(ibf)
+end
+
+# ---------------------------------------------------------------------------------------------------
+# transitions
+
+"""
+    ContinuumData{I,R}
 
 A bound-free transition record. `lower` and `upper` are level numbers within the ion as written (`upper` is
-the continuum level, `>= 1000` for charge-exchange and inner-shell records). `mode`, `ifancy`, `icolis`,
-`ifrq0`, `ifrq1`, `osc` and `cpar` are the TLUSTY transition switches and parameters. `frequency` is
-an explicitly given threshold frequency (Hz), `threshold` the frequency of a pseudo-continuum
-edge (for |`mode`| 5 or 15), `cross` the cross-section data and `collisions` any tabulated collision rates.
+the continuum level, `>= 1000` for charge-exchange and inner-shell records). `mode` is the TLUSTY switch for the
+treatment of the radiative rates, `xsection` the photoionization cross-section, `collision` the switch `ICOL` of the
+formula for the collision rate, `linear` the range of the frequency points of the continuum that are linearized
+(empty if none) and `c₀` the collision parameter (`OSC0`). `ν` is an explicitly given threshold frequency (Hz),
+`νcut` the frequency of a pseudo-continuum edge (for |`mode`| 5 or 15), and `tables` any tabulated collision
+rates. The dummy parameter `CPARAM` of the record is discarded.
 """
-struct ContinuumData{T<:Real}
-    lower::Int
-    upper::Int
-    mode::Int
-    ifancy::Int
-    icolis::Int
-    ifrq0::Int
-    ifrq1::Int
-    osc::T
-    cpar::T
-    frequency::Union{Nothing,T}
-    threshold::Union{Nothing,T}
-    cross::CrossSection{T}
-    collisions::Vector{CollisionTable{T}}
+struct ContinuumData{I<:Integer,R<:Real}
+    lower::I
+    upper::I
+    mode::I
+    xsection::XSection
+    collision::I
+    linear::UnitRange{I}
+    c₀::R
+    ν::Union{Nothing,R}
+    νcut::Union{Nothing,R}
+    tables::Vector{TabularCollision{R}}
 end
 
-"Damping parameters of a Voigt line profile (`IFANCY` = ±1): natural, Stark (three values) and van der Waals."
-struct Damping{T<:Real}
-    gamr::T
-    stark1::T
-    stark2::T
-    stark3::T
-    vdwh::T
+"Damping parameters of a Voigt line profile: natural `Γnat`, Stark (three values) and van der Waals `ΓvdW`."
+struct Damping{R<:Real}
+    Γnat::R
+    stark::NTuple{3,R}
+    ΓvdW::R
 end
+Damping(Γnat, s₁, s₂, s₃, ΓvdW) = Damping(Γnat, (s₁, s₂, s₃), ΓvdW)
 
 """
-    LineProfile{T}
+    Profile
 
-How the profile of a line is sampled: `lcomp` (depth-dependent profile), `intmod` (frequency-point scheme),
-`nf` points, `xmax` (extent in Doppler widths) and `tstd` (standard temperature); `damping` for Voigt lines and
-`grid = (x, w)` the read-in points and weights for `intmod == 4`.
+The absorption profile of a line, which `IPROF` selects: [`Doppler`](@ref), [`Voigt`](@ref), [`Stark`](@ref),
+[`Lemke`](@ref), [`Tremblay`](@ref), or one that is [`UserProfile`](@ref) or [`UnknownProfile`](@ref).
 """
-struct LineProfile{T<:Real}
-    lcomp::Bool
-    intmod::Int
-    nf::Int
-    xmax::T
-    tstd::T
-    damping::Union{Nothing,Damping{T}}
-    grid::Union{Nothing,Tuple{Vector{T},Vector{T}}}
+abstract type Profile end
+
+"Doppler profile (`IPROF` = 0)."
+struct Doppler <: Profile end
+
+"Voigt profile with its `damping` parameters, if the record gives them (`IPROF` = ±1)."
+struct Voigt{R<:Real} <: Profile
+    damping::Union{Nothing,Damping{R}}
 end
+Voigt(::Nothing) = Voigt{Float64}(nothing)
 
-"The four-interval integration scheme of a merged superline (`|mode| == 2`): points `kdo` at spacings `xdo`, and `kdo4` points in the wing."
-struct Superline{T<:Real}
-    kdo::NTuple{3,Int}
-    xdo::NTuple{3,T}
-    kdo4::Int
-end
+"Approximate Stark profile with Doppler broadening after Hubeny et al. (1994) (`IPROF` = ±2)."
+struct Stark <: Profile end
 
-"""
-    LineData{T}
+"Hydrogen line profile from the tables of Lemke (`IPROF` = ±3)."
+struct Lemke <: Profile end
 
-A bound-bound transition record, like [`ContinuumData`](@ref) with `profile` for |`mode`| = 1 lines,
-`superline` for |`mode`| = 2, and `frequency` an explicit line frequency (Hz).
-"""
-struct LineData{T<:Real}
-    lower::Int
-    upper::Int
-    mode::Int
-    ifancy::Int
-    icolis::Int
-    ifrq0::Int
-    ifrq1::Int
-    osc::T
-    cpar::T
-    frequency::Union{Nothing,T}
-    profile::Union{Nothing,LineProfile{T}}
-    superline::Union{Nothing,Superline{T}}
-    collisions::Vector{CollisionTable{T}}
+"Hydrogen line profile from the tables of Tremblay (`IPROF` = ±4)."
+struct Tremblay <: Profile end
+
+"A profile that a user-supplied routine gives (`IPROF` ≥ 10); not supported."
+struct UserProfile <: Profile end
+
+"A switch `IPROF` that the code does not know."
+struct UnknownProfile <: Profile
+    iprof::Int
 end
 
 """
-    AtomicData{T}
+    decode(Profile, iprof[, damping]) -> (profile, exact)
+
+The profile that the integer `iprof` of a line record stands for, with `exact` true for a negative one (the profile
+at the farthest frequency points is evaluated exactly instead of set to zero). A [`Voigt`](@ref) profile carries
+`damping`.
+"""
+function decode(::Type{Profile}, iprof::Integer, damping = nothing)
+    p = abs(iprof)
+    exact = iprof < 0
+    p == 0 && return (Doppler(), exact)
+    p == 1 && return (Voigt(damping), exact)
+    p == 2 && return (Stark(), exact)
+    p == 3 && return (Lemke(), exact)
+    p == 4 && return (Tremblay(), exact)
+    p >= 10 && return (UserProfile(), exact)
+    (UnknownProfile(p), exact)
+end
+
+"""
+    Sampling{I,R}
+
+How the profile of a line is sampled: `varying` (depth-dependent profile), `scheme` (frequency-point scheme),
+`nν` points, `xmax` (extent in Doppler widths), `T_std` (standard temperature) and `grid = (x, w)`, the read-in
+points and weights for `scheme == 4`.
+"""
+struct Sampling{I<:Integer,R<:Real}
+    varying::Bool
+    scheme::I
+    nν::I
+    xmax::R
+    T_std::R
+    grid::Union{Nothing,Tuple{Vector{R},Vector{R}}}
+end
+
+"The four-interval integration scheme of a merged superline (`|mode| == 2`): `n` points at spacings `Δx`, and `n₄` points in the wing."
+struct Superline{I<:Integer,R<:Real}
+    n::NTuple{3,I}
+    Δx::NTuple{3,R}
+    n₄::I
+end
+
+"""
+    LineData{I,R}
+
+A bound-bound transition record, like [`ContinuumData`](@ref), with the `profile` of the line (a [`Profile`](@ref); `exact`
+if it is evaluated exactly at the farthest frequency points), its oscillator strength `f`, the collision parameter
+`c₀` (`CPARAM`) and the frequency `ν` (Hz) if the record gives one. `sampling` describes the frequency points of
+|`mode`| = 1 lines, and `superline` the integration scheme of |`mode`| = 2.
+"""
+struct LineData{I<:Integer,R<:Real}
+    lower::I
+    upper::I
+    mode::I
+    profile::Profile
+    exact::Bool
+    collision::I
+    linear::UnitRange{I}
+    f::R
+    c₀::R
+    ν::Union{Nothing,R}
+    sampling::Union{Nothing,Sampling{I,R}}
+    superline::Union{Nothing,Superline{I,R}}
+    tables::Vector{TabularCollision{R}}
+end
+
+"""
+    AtomicData{I,R}
 
 The data of one explicit ion: `levels`, `continuum` and `lines` transitions, the energy `bands` of iron
 superlevels `(even, odd)` in cm^-1 if the file has them, and any other unread `trailer` records.
 """
-struct AtomicData{T<:Real}
-    levels::Vector{LevelData{T}}
-    continuum::Vector{ContinuumData{T}}
-    lines::Vector{LineData{T}}
-    bands::Union{Nothing,Tuple{Vector{T},Vector{T}}}
+struct AtomicData{I<:Integer,R<:Real}
+    levels::Vector{LevelData{I,R}}
+    continuum::Vector{ContinuumData{I,R}}
+    lines::Vector{LineData{I,R}}
+    bands::Union{Nothing,Tuple{Vector{R},Vector{R}}}
     trailer::Vector{String}
 end
 
@@ -200,22 +419,22 @@ Base.show(io::IO, a::AtomicData) =
           length(a.lines), " line transitions)")
 
 # value equality for the data records (default `==` would compare the arrays by identity)
-for T in (:LevelData, :CollisionTable, :FitCrossSection, :SixParameterCrossSection, :TabulatedCrossSection,
-          :InnerShellCrossSection, :ContinuumData, :Damping, :LineProfile, :Superline, :LineData, :AtomicData)
+for T in (:LevelData, :TabularCollision, :Peach, :Henry, :Butler, :Detailed, :Tabular, :InnerShell, :ContinuumData,
+          :Damping, :Voigt, :Sampling, :Superline, :LineData, :AtomicData)
     @eval Base.:(==)(a::$T, b::$T) = all(getfield(a, f) == getfield(b, f) for f in fieldnames($T))
 end
 
 # frequencies may be given as wavelengths in Angstrom (values below 1e10)
 normalize(x::Real) = x < FREQUENCY_MIN ? constants().LIGHT / x : x
 
-function collide!(d::Deck, ncol::Integer)
-    out = CollisionTable{Float64}[]
+function collide!(recs::Records, ncol::Integer)
+    out = TabularCollision{Float64}[]
     for _ in 1:ncol
-        h = take!(d, 2)
+        h = take!(recs, 2)
         kind, n = scan(Int, h[1]), scan(Int, h[2])
-        temps = scan.(Float64, take!(d, n))
-        rates = scan.(Float64, take!(d, n))
-        push!(out, CollisionTable(kind, temps, rates))
+        temps = scan.(Float64, take!(recs, n))
+        rates = scan.(Float64, take!(recs, n))
+        push!(out, TabularCollision(decode(Target, kind), temps, rates))
     end
     out
 end
@@ -233,19 +452,22 @@ function decode(vals)
     (; ii, jj, mode, ifancy, icolis, ifrq0, ifrq1, osc, cpar, ncol)
 end
 
-function penetrate!(d::Deck, jup::Integer)
-    et = scan(Float64, take!(d, 1)[1])
-    v = take!(d, 3)
+# the range of the frequency points between `IFRQ0` and `IFRQ1`; empty if both are zero
+points(ifrq0::Integer, ifrq1::Integer) = ifrq0 == 0 && ifrq1 == 0 ? (1:0) : (ifrq0:ifrq1)
+
+function penetrate!(recs::Records, jup::Integer)
+    et = scan(Float64, take!(recs, 1)[1])
+    v = take!(recs, 3)
     nmax, iz, nsh = scan(Int, v[1]), scan(Int, v[2]), scan(Int, v[3])
-    ss = scan(Float64, take!(d, 1)[1])
-    nax = scan(Int, take!(d, 1)[1])
-    dx = scan(Float64, take!(d, 1)[1])
-    b = [scan(Float64, take!(d, 1)[1]) for _ in 1:nax]
+    ss = scan(Float64, take!(recs, 1)[1])
+    nax = scan(Int, take!(recs, 1)[1])
+    dx = scan(Float64, take!(recs, 1)[1])
+    b = [scan(Float64, take!(recs, 1)[1]) for _ in 1:nax]
     a = zeros(11, nax)
     for j in 1:nax, i in 1:11
-        a[i, j] = scan(Float64, take!(d, 1)[1])
+        a[i, j] = scan(Float64, take!(recs, 1)[1])
     end
-    InnerShellCrossSection(et, nmax, iz, nsh, ss, dx, b, a)
+    InnerShell(et, nmax, iz, nsh, ss, dx, b, a)
 end
 
 """
@@ -257,152 +479,142 @@ their continuation records. `ispodf >= 1` drops repeated ODF line records (|`mod
 as TLUSTY does when ODFs are used.
 """
 function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} = nothing, ispodf::Integer = 0)
-    d = Deck(io; comments = false)
-    d.pos = 2                                   # the first record is a label
+    recs = Records(io; comments = false)
+    recs.pos = 2                                   # the first record is a label
 
     # ---- levels
-    levels = LevelData{Float64}[]
-    while !eof(d) && (nlevels === nothing ? !startswith(d.records[d.pos], "*") : length(levels) < nlevels)
-        v = take!(d, 7)
+    levels = LevelData{Int,Float64}[]
+    while !eof(recs) && (nlevels === nothing ? !startswith(recs.lines[recs.pos], "*") : length(levels) < nlevels)
+        v = take!(recs, 7)                         # the sixth value is the obsolete FRODF
         push!(levels, LevelData(scan(Float64, v[1]), scan(Float64, v[2]), scan(Int, v[3]), String(v[4]),
-                                scan(Int, v[5]), scan(Float64, v[6]), scan(Int, v[7])))
+                                decode(Dissolution, scan(Int, v[5])), scan(Int, v[7])))
     end
     nlev = length(levels)
-    while !eof(d)                               # skip surplus levels and the section label
-        r = d.records[d.pos]; d.pos += 1
+    while !eof(recs)                               # skip surplus levels and the section label
+        r = recs.lines[recs.pos]; recs.pos += 1
         startswith(r, "*") && break
     end
 
     # ---- continuum transitions
-    continuum = ContinuumData{Float64}[]
+    continuum = ContinuumData{Int,Float64}[]
     sawlabel = false
-    while !eof(d)
-        rec = d.records[d.pos]
+    while !eof(recs)
+        rec = recs.lines[recs.pos]
         if startswith(rec, "*")
-            d.pos += 1; sawlabel = true
+            recs.pos += 1; sawlabel = true
             break
         end
         vals = tokenize(rec)
         if isempty(vals)
-            d.pos += 1
+            recs.pos += 1
             continue
         end
         t = decode(vals)
         t === nothing && throw(ArgumentError("cannot read continuum transition record: $rec"))
-        d.pos += 1
+        recs.pos += 1
         mode = t.mode
-        frequency = nothing
+        ν = nothing
         if abs(mode) > 100
             mode = mode > 0 ? mode - 100 : mode + 100
-            frequency = normalize(scan(Float64, take!(d, 1)[1]))
+            ν = normalize(scan(Float64, take!(recs, 1)[1]))
         end
-        threshold = nothing
+        νcut = nothing
         if abs(mode) == 5 || abs(mode) == 15
-            threshold = normalize(scan(Float64, take!(d, 1)[1]))
+            νcut = normalize(scan(Float64, take!(recs, 1)[1]))
         end
-        cross = nothing
         if t.ifancy == 15
-            cross = penetrate!(d, t.jj)
-            push!(continuum, ContinuumData(t.ii, t.jj, mode, t.ifancy, t.icolis, t.ifrq0, t.ifrq1, t.osc, t.cpar,
-                                           frequency, threshold, cross, CollisionTable{Float64}[]))
+            xsection = penetrate!(recs, t.jj)
+            push!(continuum, ContinuumData(t.ii, t.jj, mode, xsection, t.icolis, points(t.ifrq0, t.ifrq1), t.osc,
+                                           ν, νcut, TabularCollision{Float64}[]))
             continue
         end
-        if 2 <= t.ifancy <= 4
-            v = scan.(Float64, take!(d, 4))
-            cross = FitCrossSection(v...)
-        elseif t.ifancy == 6
-            cross = SixParameterCrossSection(Tuple(scan.(Float64, take!(d, 6))))
-        elseif t.ifancy > 100
-            nfit = t.ifancy - 100
-            x = scan.(Float64, take!(d, nfit))
-            c = scan.(Float64, take!(d, nfit))
-            cross = TabulatedCrossSection(x, c)
-        end
-        cols = collide!(d, t.ncol)
-        push!(continuum, ContinuumData(t.ii, t.jj, mode, t.ifancy, t.icolis, t.ifrq0, t.ifrq1, t.osc, t.cpar,
-                                       frequency, threshold, cross, cols))
+        xsection = take!(recs, XSection, t.ifancy)
+        tables = collide!(recs, t.ncol)
+        push!(continuum, ContinuumData(t.ii, t.jj, mode, xsection, t.icolis, points(t.ifrq0, t.ifrq1), t.osc,
+                                       ν, νcut, tables))
         nlevels !== nothing && t.ii >= nlev && break
     end
     if !sawlabel
-        while !eof(d)                           # skip records up to the label of the line section
-            r = d.records[d.pos]; d.pos += 1
+        while !eof(recs)                           # skip records up to the label of the line section
+            r = recs.lines[recs.pos]; recs.pos += 1
             startswith(r, "*") && break
         end
     end
 
     # ---- line transitions
-    lines = LineData{Float64}[]
+    lines = LineData{Int,Float64}[]
     iip = jjp = 0
-    while !eof(d)
-        rec = d.records[d.pos]
+    while !eof(recs)
+        rec = recs.lines[recs.pos]
         t = decode(tokenize(rec))
         t === nothing && break
-        d.pos += 1
+        recs.pos += 1
         ii, jj, mode = t.ii, t.jj, t.mode
         if ispodf >= 1
             repeated = ii == iip && jj == jjp
             if repeated && abs(mode) in (3, 4)
-                collide!(d, t.ncol)
+                collide!(recs, t.ncol)
                 continue
             end
             iip, jjp = ii, jj
         end
-        frequency = nothing
+        ν = nothing
         if abs(mode) > 100
             mode = mode > 0 ? mode - 100 : mode + 100
-            frequency = normalize(scan(Float64, take!(d, 1)[1]))
+            ν = normalize(scan(Float64, take!(recs, 1)[1]))
         end
         if nlevels !== nothing && jj > nlev       # transition to a level that is not used
             if abs(mode) == 2
-                take!(d, 7)
+                take!(recs, 7)
             else
-                abs(mode) == 1 && take!(d, 1)
-                abs(t.ifancy) == 1 && take!(d, 1)
+                abs(mode) == 1 && take!(recs, 1)
+                abs(t.ifancy) == 1 && take!(recs, 1)
             end
-            collide!(d, t.ncol)
+            collide!(recs, t.ncol)
             continue
         end
-        profile = nothing
+        sampling = nothing
         superline = nothing
+        damping = nothing
         if abs(mode) == 2
-            v = take!(d, 7)
+            v = take!(recs, 7)
             superline = Superline((scan(Int, v[1]), scan(Int, v[2]), scan(Int, v[3])),
                                   (scan(Float64, v[4]), scan(Float64, v[5]), scan(Float64, v[6])),
                                   scan(Int, v[7]))
         elseif mode != 0 && abs(mode) != 3 && abs(mode) != 4
-            v = take!(d, 5)
-            lcomp, intmod, nf = scan(Bool, v[1]), scan(Int, v[2]), scan(Int, v[3])
-            xmax, tstd = scan(Float64, v[4]), scan(Float64, v[5])
-            damping = nothing
+            v = take!(recs, 5)
+            varying, scheme, nν = scan(Bool, v[1]), scan(Int, v[2]), scan(Int, v[3])
+            xmax, T_std = scan(Float64, v[4]), scan(Float64, v[5])
             if abs(t.ifancy) == 1
-                w = scan.(Float64, take!(d, 5))
+                w = scan.(Float64, take!(recs, 5))
                 damping = Damping(w...)
             end
             grid = nothing
-            if intmod == 4
-                n = xmax < 0 ? nf : 2nf - 1     # XMAX >= 0 (0 means the default 4.55) is doubled to a full profile of 2nf-1 points
-                w = scan.(Float64, take!(d, 2n))
+            if scheme == 4
+                n = xmax < 0 ? nν : 2nν - 1     # XMAX >= 0 (0 means the default 4.55) is doubled to a full profile of 2nν-1 points
+                w = scan.(Float64, take!(recs, 2n))
                 grid = (w[1:n], w[n+1:2n])
             end
-            profile = LineProfile(lcomp, intmod, nf, xmax, tstd, damping, grid)
+            sampling = Sampling(varying, scheme, nν, xmax, T_std, grid)
         end
-        cols = collide!(d, t.ncol)
-        push!(lines, LineData(ii, jj, mode, t.ifancy, t.icolis, t.ifrq0, t.ifrq1, t.osc, t.cpar,
-                              frequency, profile, superline, cols))
+        profile, exact = decode(Profile, t.ifancy, damping)
+        tables = collide!(recs, t.ncol)
+        push!(lines, LineData(ii, jj, mode, profile, exact, t.icolis, points(t.ifrq0, t.ifrq1), t.osc, t.cpar,
+                              ν, sampling, superline, tables))
     end
 
     # ---- energy bands of iron-peak superlevels
     bands = nothing
-    if !eof(d) && startswith(d.records[d.pos], "*") && occursin("nergy bands", d.records[d.pos])
-        d.pos += 1
-        nev = scan(Int, take!(d, 1)[1])
-        even = scan.(Float64, take!(d, nev))
-        nod = scan(Int, take!(d, 1)[1])
-        odd = scan.(Float64, take!(d, nod))
+    if !eof(recs) && startswith(recs.lines[recs.pos], "*") && occursin("nergy bands", recs.lines[recs.pos])
+        recs.pos += 1
+        nev = scan(Int, take!(recs, 1)[1])
+        even = scan.(Float64, take!(recs, nev))
+        nod = scan(Int, take!(recs, 1)[1])
+        odd = scan.(Float64, take!(recs, nod))
         bands = (even, odd)
     end
 
-    AtomicData{Float64}(levels, continuum, lines, bands, d.records[d.pos:end])
+    AtomicData{Int,Float64}(levels, continuum, lines, bands, recs.lines[recs.pos:end])
 end
 
 Base.read(path::AbstractString, ::Type{AtomicData}; kw...) = open(io -> read(io, AtomicData; kw...), path)

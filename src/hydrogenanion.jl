@@ -61,17 +61,6 @@ function absorb(::AnionBoundFree, ν::Real)
     interpolate(constants().LIGHT_NM / ν, HMINUS_BF_WAVELENGTH, HMINUS_BF_CROSS) * HMINUS_BF_UNIT
 end
 
-const HMINUS_NU_MIN = degrade(1.82365e14)     # threshold of the bound-free absorption, Hz
-const HMINUS_BF_UNIT = degrade(1e-18)         # cm² of the tabulated bound-free cross-sections
-const HMINUS_FF_UNIT = degrade(1e-26)         # cm⁴ dyn⁻¹ of the tabulated free-free absorption
-const HMINUS_FF_EDGE = 91.134                # nm: the wavelength scale of the free-free table
-const HMINUS_THETA = 5040.0                  # θ = 5040 / T of the free-free table
-const HMINUS_OPACITY_K = 8.7629e3            # electron affinity of hydrogen in K (OPADD)
-const H2PLUS_NU_MAX = degrade(3.28e15)        # the H₂⁺ absorption vanishes above this frequency
-const H2PLUS_T_MAX = 9000.0                  # and above this temperature
-const H2PLUS_CS1 = (-7.342e-3, degrade(-2.409), degrade(1.028), -4.23e-1, 1.224e-1, -1.351e-2)   # fit of the energy (Bates 1951, after Kurucz)
-const H2PLUS_CS0 = (-3.0233e3, 3.7797e2, -1.82496e1, 3.9207e-1, -3.1672e-3)                   # fit of the logarithm of the constant
-
 const HMINUS_FF_LOGWAVE = log.(HMINUS_FF_EDGE ./ HMINUS_FF_WAVELENGTH)
 const HMINUS_FF_LOGCROSS = log.(HMINUS_FF_CROSS .* HMINUS_FF_UNIT)
 

@@ -1,17 +1,15 @@
 # The explicit atomic model of a run: all energy levels and all transitions of all explicit ions, numbered
-# globally, as TLUSTY's INITIA and RDATA build them from the ion table of the deck and the ion data files.
+# globally, as TLUSTY's INITIA and RDATA build them from the ion table of the input file and the ion data files.
 #
 # `AtomicData` (atomic.jl) holds what a data file says; this file applies the rest of the specification
 # (level numbering, frequency limits, line-profile options, default oscillator strengths, collision codes).
-
-include("hydrogenic.jl")
 
 const LINE_TSTD = 0.75          # standard temperature of a line profile, in units of Teff
 const LINE_XMAX = 4.55         # default extent of a line profile in Doppler widths
 const RDATA_SIGMA0 = 2.815e-20   # threshold cross-section that RDATA assigns to hydrogenic continua without a given one (at 10¹⁶ Hz, in cm²)
 
-"Highest hydrogenic level considered (`NLMX`)."
-const NLMX = 80
+"Highest principal quantum number of the hydrogenic levels that are considered (`NLMX` of TLUSTY)."
+const MAXLEVEL = 80
 
 # statistical weights of the ground states of the last ionization stage, indexed by the number of electrons
 const GROUND_WEIGHT = (
@@ -34,23 +32,22 @@ end
 
 An explicit energy level. `ion` is the index of the explicit ion that owns the level (the highest level of an
 ion belongs to the next ion of the element, if there is one), `atom` the atomic number, `energy` the
-ionization energy in erg (zero for the highest level of an element and for merged levels), `g` the statistical
-weight, `nquant` the principal quantum number, `lte` marks a level that is always kept in LTE, `imodl`
-the model-ion flag, `guide` the level that this one follows (`imodl > 100` in the file), and `ifwop` and
-`frodf` are the ODF flag and frequency.
+ionization energy `E` in erg (zero for the highest level of an element and for merged levels), `g` the statistical
+weight, `n` the principal quantum number, `lte` marks a level that is always kept in LTE, `group` the model-ion
+flag `IMODL` (6 for a level that follows the level `guide`, which the file gives as `IMODL > 100`), and `mode` the
+treatment of its dissolution (a [`Dissolution`](@ref)).
 """
 struct Level{T<:Real}
     label::String
     ion::Int
     atom::Int
-    energy::T
+    E::T
     g::T
-    nquant::Int
+    n::Int
     lte::Bool
-    imodl::Int
+    group::Int
     guide::Int
-    ifwop::Int
-    frodf::T
+    mode::Dissolution
 end
 
 """
@@ -59,27 +56,27 @@ end
 One transition between explicit levels `lower` and `upper` (global level numbers). `mode` is TLUSTY's
 `INDEXP`: 0 for a transition that is not treated explicitly, and otherwise the sign and type of the treatment
 (line: 1 classical, 2 merged superline, 3 and 4 ODF; continuum: 1, 5, ...). `osc` is the oscillator strength
-(lines) or the cross-section at threshold (continua), `cpar` the collision parameter, `icol` the collision
-code, `frequency` the line frequency or threshold frequency in Hz, and `threshold` the pseudo-continuum edge of
-continua of mode 5 or 15. `ifreq0` and `ifreq1` give the frequency points of a line (counted among the points that
-lines add; `0` if none) or the `IFRQ0`, `IFRQ1` of a continuum. `iprof` is the line-profile type, `profile`
-the sampling of an active classical line, and `data` the record of the data file.
+(lines) or the cross-section at threshold (continua), `c₀` the collision parameter of a line, `collision` the
+collision code, `ν` the line frequency or threshold frequency in Hz, and `νcut` the pseudo-continuum edge of
+continua of mode 5 or 15. `points` is the range of frequency points of a line (counted among the points that
+lines add; empty if none) or of a continuum that are linearized. `profile` is the [`Profile`](@ref) of a line,
+`exact` its sign, `sampling` the sampling of an active classical line, and `data` the record of the data file.
 """
 struct Transition{T<:Real}
     ion::Int
     lower::Int
     upper::Int
     mode::Int
-    osc::T
-    cpar::T
-    icol::Int
-    frequency::T
-    threshold::T
-    ifreq0::Int
-    ifreq1::Int
-    iprof::Int
-    profile::Union{Nothing,LineProfile{T}}
-    data::Union{ContinuumData{T},LineData{T}}
+    f::T
+    c₀::T
+    collision::Int
+    ν::T
+    νcut::T
+    points::UnitRange{Int}
+    profile::Union{Nothing,Profile}
+    exact::Bool
+    sampling::Union{Nothing,Sampling{Int,T}}
+    data::Union{ContinuumData{Int,T},LineData{Int,T}}
 end
 
 "True for a bound-bound transition."
@@ -106,7 +103,7 @@ Base.show(io::IO, a::Atoms) = print(io, "Atoms(", length(a.ions), " ions, ", len
 
 function classify(icol::Integer, tables, continuum::Bool)
     isempty(tables) && return icol
-    code = sum(2^(t.kind - 1) for t in tables)
+    code = sum(2^(encode(t.target) - 1) for t in tables)
     if isodd(code) && (!continuum || icol < 10)
         1000code                       # keeps the information on electron collisions
     elseif icol < 0
@@ -116,16 +113,16 @@ function classify(icol::Integer, tables, continuum::Bool)
     end
 end
 
-# Oscillator strength of a transition to a merged level: the rest of the series up to NLMX.
+# Oscillator strength of a transition to a merged level: the rest of the series up to MAXLEVEL.
 function fuse(nlow::Integer, njm1::Integer)
     f = 0.0
-    j20 = min(20, NLMX)
+    j20 = min(20, MAXLEVEL)
     for j in njm1:j20
         f += HYDROGENIC_OSCILLATOR[nlow, j]
     end
-    if NLMX > 20
+    if MAXLEVEL > 20
         xii = float(nlow)^2
-        tail = sum((j / (j^2 - xii))^3 for j in 21:NLMX)
+        tail = sum((j / (j^2 - xii))^3 for j in 21:MAXLEVEL)
         xitr = (400.0 - xii) / 20.0
         f += HYDROGENIC_OSCILLATOR[nlow, 20] * tail * xitr^3
     end
@@ -133,43 +130,42 @@ function fuse(nlow::Integer, njm1::Integer)
 end
 
 # The profile of an active classical line after the keywords have been applied (second half of RDATA).
-function resample(p::LineProfile{T}, iprof::Integer, local_lower::Integer, ioptab::Integer, hydrogen::Bool) where {T}
-    lcomp, intmod, nf, xmax = p.lcomp, p.intmod, p.nf, p.xmax
-    damping = p.damping
-    if damping !== nothing
-        g = damping
+function resample(p::Sampling{I,T}, profile::Profile, exact::Bool, local_lower::Integer, ioptab::Integer,
+                  hydrogen::Bool) where {I,T}
+    varying, scheme, nν, xmax = p.varying, p.scheme, p.nν, p.xmax
+    if profile isa Voigt && profile.damping !== nothing
+        g = profile.damping
         ln10 = constants().LN10
-        gamr = 0 < g.gamr < 10 ? exp(ln10 * g.gamr) : g.gamr
-        s1 = g.stark1 < 0 ? exp(ln10 * g.stark1) : g.stark1
-        damping = Damping(gamr, s1, g.stark2, g.stark3, g.vdwh)
+        Γnat = 0 < g.Γnat < 10 ? exp(ln10 * g.Γnat) : g.Γnat
+        s₁ = g.stark[1] < 0 ? exp(ln10 * g.stark[1]) : g.stark[1]
+        profile = Voigt(Damping(Γnat, (s₁, g.stark[2], g.stark[3]), g.ΓvdW))
     end
-    if ioptab > 0 && iprof == 1
-        nf = max(nf, 25)
+    if ioptab > 0 && profile isa Voigt && !exact
+        nν = max(nν, 25)
         xmax < 4000 && (xmax = T(4000))
     end
-    if ioptab > 0 && iprof == 0 && !hydrogen
-        iprof = 1
-        damping = Damping(zero(T), zero(T), zero(T), zero(T), one(T))
-        lcomp = true
-        intmod = 3
+    if ioptab > 0 && profile isa Doppler && !hydrogen
+        profile = Voigt(Damping(zero(T), zero(T), zero(T), zero(T), one(T)))
+        varying = true
+        scheme = 3
         n = local_lower
         nmin, xmin, xval = n == 1 ? (25, 4000, 4000) : n <= 3 ? (21, 1000, 2000) : n <= 5 ? (17, 300, 600) :
                            n <= 10 ? (13, 100, 200) : (9, 30, 60)
-        nf = max(nf, nmin)
+        nν = max(nν, nmin)
         xmax < xmin && (xmax = T(xval))
     end
-    (LineProfile(lcomp, intmod, nf, xmax, p.tstd, damping, p.grid), iprof)
+    (Sampling(varying, scheme, nν, xmax, p.T_std, p.grid), profile)
 end
 
-function finish(p::LineProfile{T}, teff) where {T}
-    tstd = p.tstd == 0 ? T(LINE_TSTD * teff) : p.tstd
-    xmax, nf = p.xmax, p.nf
+function finish(p::Sampling{I,T}, teff) where {I,T}
+    T_std = p.T_std == 0 ? T(LINE_TSTD * teff) : p.T_std
+    xmax, nν = p.xmax, p.nν
     xmax == 0 && (xmax = T(LINE_XMAX))
     if xmax > 0
         xmax = -xmax
-        nf = 2nf - 1
+        nν = 2nν - 1
     end
-    LineProfile(p.lcomp, p.intmod, nf, xmax, tstd, p.damping, p.grid)
+    Sampling(p.varying, p.scheme, nν, xmax, T_std, p.grid)
 end
 
 """
@@ -198,7 +194,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
     levs = Vector{Union{Nothing,Level{Float64}}}(nothing, nlev)
     energy = zeros(nlev)                              # ENION, filled as the data files are read
     nka = Dict{Int,Int}()                             # continuum level of each element
-    nquant(i) = levs[i].nquant
+    nquant(i) = levs[i].n
 
     # the final stage of each element: a single level without a data file
     k = 0
@@ -207,7 +203,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             k += 1
         elseif ion.ilast > 0 && k > 0
             n = ions[k].nnext
-            levs[n] = Level(ion.label, k, ion.atom, 0.0, conclude(ion.atom, ion.charge, ion.ilast), 1, false, 0, 0, 0, 0.0)
+            levs[n] = Level(ion.label, k, ion.atom, 0.0, conclude(ion.atom, ion.charge, ion.ilast), 1, false, 0, 0, nothing)
             nka[ion.atom] = n
         end
     end
@@ -232,17 +228,17 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
 
         # ---- levels
         for (j, l) in enumerate(ad.levels)
-            l.ifwop < 0 && j != ion.nlevels &&
+            l.mode isa MergedLevel && j != ion.nlevels &&
                 throw(ArgumentError("level $j of $(ion.file) is merged but is not the last level"))
             n, lte = quantize(l, j)
-            ifwop = sampling == 0 && l.ifwop >= 2 ? 0 : l.ifwop
-            e = measure(LevelData(l.energy, l.g, l.nquant, l.label, ifwop, l.frodf, l.imodl), j, il.iz)
-            imodl, guide = l.imodl, 0
-            if imodl > 100
-                guide = imodl - 100 + il.nfirst - 1
-                imodl = 6
+            mode = sampling == 0 && l.mode isa Superlevel ? nothing : l.mode
+            e = measure(LevelData(l.E, l.g, l.n, l.label, mode, l.group), j, il.iz)
+            group, guide = l.group, 0
+            if group > 100
+                guide = group - 100 + il.nfirst - 1
+                group = 6
             end
-            levs[ii0+j] = Level(l.label, k, ion.atom, e, weigh(l, j), n, lte || ion.lte, imodl, guide, ifwop, l.frodf)
+            levs[ii0+j] = Level(l.label, k, ion.atom, e, weigh(l, j), n, lte || ion.lte, group, guide, mode)
             energy[ii0+j] = e
         end
         nki = il.nnext
@@ -261,16 +257,16 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 jjcx = true
             end
             threshold = 0.0
-            if c.threshold !== nothing
-                threshold = c.threshold
+            if c.νcut !== nothing
+                threshold = c.νcut
                 if k == ielh
                     ii == 1 && νcutlyman != 0 && (threshold = normalize(νcutlyman))
                     ii == 2 && νcutbalmer != 0 && (threshold = normalize(νcutbalmer))
                 end
             end
-            ifancy15 = c.ifancy == 15
-            icol = c.icolis
-            osc = c.osc
+            ifancy15 = c.xsection isa InnerShell
+            icol = c.collision
+            osc = c.c₀
             fr0 = 0.0
             if !ifancy15
                 if (ii, jj) in seen
@@ -278,8 +274,8 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 else
                     push!(seen, (ii, jj))
                 end
-                fr0 = c.frequency === nothing ? (energy[ii] - energy[jj] + energy[nki]) / constants().PLANCK : c.frequency
-                if c.icolis == 0 && c.ifancy <= 1 && c.osc == 0
+                fr0 = c.ν === nothing ? (energy[ii] - energy[jj] + energy[nki]) / constants().PLANCK : c.ν
+                if c.collision == 0 && (c.xsection isa Hydrogenic || c.xsection isa UserDefined) && c.c₀ == 0
                     # TLUSTY keeps SIG0 in a local variable: where it is not recomputed (a merged level has no
                     # threshold, FR0 = 0) the value of the previous transition is used again, and the scaling by
                     # the charge is applied to it once more. The same is done here.
@@ -292,37 +288,38 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                     zz > 2.9 && (sig0 *= 1.5)
                     osc = sig0
                 end
-                icol == 99 || (icol = classify(icol, c.collisions, true))
+                icol == 99 || (icol = classify(icol, c.tables, true))
             else
                 push!(inner, length(transitions) + 1)
             end
-            push!(transitions, Transition(k, ii, jj, c.mode, osc, c.cpar, icol, fr0, threshold, c.ifrq0, c.ifrq1, 0, nothing, c))
+            push!(transitions, Transition(k, ii, jj, c.mode, osc, 0.0, icol, fr0, threshold, c.linear, nothing, false, nothing, c))
         end
 
         # ---- line transitions
         for ld in ad.lines
             ii, jj = ld.lower + ii0, ld.upper + ii0
-            icol = ld.icolis
+            icol = ld.collision
             if (ii, jj) in seen
                 icol = 99
             else
                 push!(seen, (ii, jj))
             end
             mode = ld.mode
-            fr0 = ld.frequency === nothing ? (energy[ii] - energy[jj]) / constants().PLANCK : ld.frequency
-            osc = ld.osc
-            if ld.osc == 0 && nquant(ii) <= 20 && nquant(jj) <= 20
+            fr0 = ld.ν === nothing ? (energy[ii] - energy[jj]) / constants().PLANCK : ld.ν
+            osc = ld.f
+            if ld.f == 0 && nquant(ii) <= 20 && nquant(jj) <= 20
                 if mode != 3 && mode != 4
                     osc = HYDROGENIC_OSCILLATOR[nquant(ii), nquant(jj)] * levs[ii].g / (2.0 * nquant(ii)^2)
                 end
-                if levs[jj].ifwop < 0
+                if levs[jj].mode isa MergedLevel
                     osc = fuse(nquant(ii), nquant(jj - 1))
                 end
             end
-            ifr0, ifr1 = ld.ifrq0, ld.ifrq1
+            pts = ld.linear
             off = ii < illim || fr0 <= frlmin || fr0 >= frlmax
-            iprof = 0
-            profile = nothing
+            prof = nothing
+            exact = false
+            sampled = nothing
             if mode == 0
                 # not treated explicitly
             elseif abs(mode) == 2
@@ -330,32 +327,31 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             elseif abs(mode) == 3 || abs(mode) == 4
                 off && (mode = 0)
             else
-                p = ld.profile::LineProfile{Float64}
-                iprof = ld.ifancy
+                p = ld.sampling::Sampling{Int,Float64}
+                prof, exact = ld.profile, ld.exact
                 if k == ielh
                     if hydrogenprofile == 1
-                        nquant(ii) <= 4 && nquant(jj) < 20 && (iprof = 3)
+                        nquant(ii) <= 4 && nquant(jj) < 20 && ((prof, exact) = (Lemke(), false))
                     elseif hydrogenprofile == 2
-                        nquant(ii) <= 2 && nquant(jj) <= 10 && (iprof = 4)
+                        nquant(ii) <= 2 && nquant(jj) <= 10 && ((prof, exact) = (Tremblay(), false))
                     end
-                    iprof == 3 && (ihydp0 = 1)
-                    iprof == 4 && (ihydp0 = 2)
+                    prof isa Lemke && !exact && (ihydp0 = 1)
+                    prof isa Tremblay && !exact && (ihydp0 = 2)
                 end
-                p, iprof = resample(p, iprof, ld.lower, table, k == ielh)
+                p, prof = resample(p, prof, exact, ld.lower, table, k == ielh)
                 if off
                     mode = 0
                 else
                     p = finish(p, teff)
-                    profile = p
-                    if p.intmod != 0
-                        ifr0 = nlaste + 1
-                        ifr1 = nlaste + p.nf
-                        nlaste = ifr1
+                    sampled = p
+                    if p.scheme != 0
+                        pts = (nlaste + 1):(nlaste + p.nν)
+                        nlaste = last(pts)
                     end
                 end
             end
-            icol = classify(icol, ld.collisions, false)
-            push!(transitions, Transition(k, ii, jj, mode, osc, ld.cpar, icol, fr0, 0.0, ifr0, ifr1, iprof, profile, ld))
+            icol = classify(icol, ld.tables, false)
+            push!(transitions, Transition(k, ii, jj, mode, osc, ld.c₀, icol, fr0, 0.0, pts, prof, exact, sampled, ld))
         end
     end
 
@@ -363,8 +359,8 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
     # required charge, found once all ions are known (RDATAX)
     for idx in inner
         t = transitions[idx]
-        c = t.data::ContinuumData{Float64}
-        cs = c.cross::InnerShellCrossSection{Float64}
+        c = t.data::ContinuumData{Int,Float64}
+        cs = c.xsection::InnerShell{Int,Float64}
         atom = levs[t.lower].atom
         iz1 = t.upper - 1000
         jj = 0
@@ -380,8 +376,8 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             jj = nka[atom]
         end
         transitions[idx] = jj == 0 ?
-            Transition(t.ion, t.lower, t.upper, 0, t.osc, t.cpar, t.icol, t.frequency, t.threshold, t.ifreq0, t.ifreq1, 0, nothing, c) :
-            Transition(t.ion, t.lower, jj, t.mode, t.osc, t.cpar, t.icol, cs.et / constants().H_EV, t.threshold, t.ifreq0, t.ifreq1, 0, nothing, c)
+            Transition(t.ion, t.lower, t.upper, 0, t.f, t.c₀, t.collision, t.ν, t.νcut, t.points, nothing, false, nothing, c) :
+            Transition(t.ion, t.lower, jj, t.mode, t.f, t.c₀, t.collision, cs.et / constants().H_EV, t.νcut, t.points, nothing, false, nothing, c)
     end
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr

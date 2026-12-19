@@ -14,7 +14,7 @@ const HM_XMAX = 2.154e4
 """
     occupy(ne, T; bergfc = 1.0) -> (wnhint, a)
 
-Occupation probabilities `wnhint[n]` of the hydrogenic levels `n = 1:NLMX` (Hummer and Mihalas 1988, eqs. 4.26
+Occupation probabilities `wnhint[n]` of the hydrogenic levels `n = 1:MAXLEVEL` (Hummer and Mihalas 1988, eqs. 4.26
 and 4.39, with an approximate `Q(β)` by Hummer), for electron density `ne` and temperature `T`, together with
 the correlation parameter `a`. `bergfc` scales the microfield parameter. This is the first part of `WNSTOR`.
 """
@@ -27,8 +27,8 @@ function occupy(ne::Real, T::Real; bergfc::Real = 1.0)
     c1 = p1 * x                                   # z = 1: the term with (z - 1) vanishes
     c2 = p2 * x
     beta0 = cb * exp(f23 * log(ne))
-    wnhint = zeros(NLMX)
-    for n in 1:NLMX
+    wnhint = zeros(MAXLEVEL)
+    for n in 1:MAXLEVEL
         xn = Float64(n)
         xkn = xn <= tkn ? 1.0 : (xn1 = 1 / (xn + 1); ckn * xn * xn1 * xn1)
         xi2 = 1 / (xn * xn)
@@ -61,19 +61,19 @@ end
 """
     weigh(atoms, ne, T; bergfc = 1.0, lte = true) -> (wop, wnhint)
 
-Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`ifwop = 1`)
-get the occupation probability of their quantum number, merged and other levels get 1. Levels with `ifwop > 1`
+Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`Occupation`)
+get the occupation probability of their quantum number, merged and other levels get 1. Superlevels
 (iron-peak superlevels, whose probabilities are initialized elsewhere) are not supported unless `lte`.
 """
 function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = true)
     wnhint, a = occupy(ne, T; bergfc)
     wop = ones(length(atoms.levels))
     for (i, l) in enumerate(atoms.levels)
-        l.ifwop == 1 || continue
+        l.mode isa Occupation || continue
         z = atoms.ions[l.ion].iz
-        wop[i] = z == 1 ? wnhint[l.nquant] : occupy(Float64(l.nquant), a, ne, Float64(z); bergfc)
+        wop[i] = z == 1 ? wnhint[l.n] : occupy(Float64(l.n), a, ne, Float64(z); bergfc)
     end
-    any(l -> l.ifwop > 1, atoms.levels) && !lte && throw(ArgumentError("occupation probabilities of ODF levels are not supported yet"))
+    any(l -> l.mode isa Superlevel, atoms.levels) && !lte && throw(ArgumentError("occupation probabilities of ODF levels are not supported yet"))
     wop, wnhint
 end
 
@@ -82,7 +82,7 @@ end
 
 Saha-Boltzmann factors `sbf` of the explicit levels, the upper sums `usum` of each explicit ion (the Saha-Boltzmann
 sum over the levels above the last explicit one), and the statistical weights `g`, which differ from the
-input ones for merged levels (`ifwop < 0`): subroutine `SABOLF`.
+input ones for merged levels (`MergedLevel`): subroutine `SABOLF`.
 """
 function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     K = constants()
@@ -100,28 +100,28 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         cfn = con / g[ion.nnext]
         ssbf = 0.0
         nlst = ion.nlast
-        nl1up = levels[nlst].ifwop >= 0 ? levels[nlst].nquant + 1 : levels[nlst].nquant
+        nl1up = !(levels[nlst].mode isa MergedLevel) ? levels[nlst].n + 1 : levels[nlst].n
         for i in ion.nfirst:ion.nlast
-            if levels[i].ifwop < 0
+            if levels[i].mode isa MergedLevel
                 e = K.EH * qz * qz / tk
                 sum = 0.0
-                for j in nl1up:NLMX
+                for j in nl1up:MAXLEVEL
                     xi = Float64(j * j)
                     sum += xi * exp(e / xi) * wnhint[j]
                 end
                 g[i] = sum * 2
             end
-            x = min(levels[i].energy / tk, 110.0)
+            x = min(levels[i].E / tk, 110.0)
             sbf[i] = cfn * g[i] * exp(x)
             ssbf += sbf[i]
         end
-        levels[nlst].ifwop >= 0 || continue
+        levels[nlst].mode isa MergedLevel && continue
         if ion.iz == 0
             continue                                # explicit H⁻ has no upper sum
         elseif ion.iupsum == 0                      # exact: partition function of the ion
             xmx = xmax * sqrt(qz)
             u = partition(ion.atom, ion.iz, T, ne, xmx; irwin = atoms.irwin, table = atoms.irwintable)[1]
-            ee = min(levels[ion.nfirst].energy / tk, 110.0)
+            ee = min(levels[ion.nfirst].E / tk, 110.0)
             cfe = cfn * exp(ee)
             us = cfe * u - ssbf
             xx = (ssbf - sbf[ion.nfirst]) / sbf[ion.nfirst]
@@ -130,7 +130,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         elseif ion.iupsum > 0                       # a fixed number of hydrogenic upper levels
             e = K.EH * qz * qz / tk
             sum = 0.0
-            for j in levels[nlst].nquant+1:ion.iupsum
+            for j in levels[nlst].n+1:ion.iupsum
                 xi = Float64(j * j)
                 sum += xi * exp(e / xi)
             end
@@ -138,7 +138,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         else                                        # occupation probability form
             e = K.EH * qz * qz / tk
             sum = 0.0
-            for j in levels[nlst].nquant+1:NLMX
+            for j in levels[nlst].n+1:MAXLEVEL
                 xi = Float64(j * j)
                 sum += xi * exp(e / xi) * wnhint[j]
             end
@@ -149,7 +149,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
 end
 
 """
-    populate(atoms, chemistry, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
+    populate(atoms, abundances, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
 
 LTE populations of the explicit levels at depth `id`, for electron density `ne`, temperature `T` and density
 `heavy` of the particles other than electrons. Within an atom the populations follow from the Saha-Boltzmann
@@ -157,7 +157,7 @@ factors, and are normalized so that all levels, including the upper sums, add up
 Populations below `popzer` of the atom's total are set to zero, together with the levels of an ion below a
 zero one, as `STEQEQ` does at the start of a model (`ITER = 0`).
 """
-function populate(atoms::Atoms, chem::Chemistry, id::Integer, ne::Real, T::Real, heavy::Real;
+function populate(atoms::Atoms, abund::Abundances, id::Integer, ne::Real, T::Real, heavy::Real;
                      bergfc::Real = 1.0, popzer::Real = 1e-20)
     wop, wnhint = weigh(atoms, ne, T; bergfc)
     sbf, usum, _ = balance(atoms, ne, T, wnhint)
@@ -172,7 +172,7 @@ function populate(atoms::Atoms, chem::Chemistry, id::Integer, ne::Real, T::Real,
         end
         first = ions[1][2].nfirst
         total = sum(rel[first:top]) + sum(ne * usum[k] * rel[i.nnext] for (k, i) in ions)
-        popm = heavy / chem.ytot[id] * chem.abundance[atom, id]
+        popm = heavy / abund.ytot[id] * abund.abundance[atom, id]
         pop[first:top] .= popm .* rel[first:top] ./ total
         small = pop[first:top] ./ popm .< popzer
         pop[first:top][small] .= 0.0

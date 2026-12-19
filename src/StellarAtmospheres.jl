@@ -12,21 +12,17 @@ module StellarAtmospheres
 using Printf: Printf
 
 include("constants.jl")
+include("elements.jl")
 include("nstpar.jl")
 include("spec.jl")
 include("input.jl")
 include("atomic.jl")
 include("irwin.jl")
 include("atoms.jl")
-include("chemistry.jl")
-include("irontables.jl")
-include("irongroup.jl")
+include("abundances.jl")
 include("partition.jl")
 include("saha.jl")
 include("populations.jl")
-include("gaunt.jl")
-include("hydrogentables.jl")
-include("heliumphotoion.jl")
 include("hydrogenanion.jl")
 include("photoion.jl")
 include("opacity.jl")
@@ -37,9 +33,11 @@ include("model.jl")
 
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
 export LevelChange, WindBlanketing, DepthGrid
-export AtomicData, LevelData, ContinuumData, LineData, LineProfile, Damping, Superline, CollisionTable
-export FitCrossSection, SixParameterCrossSection, TabulatedCrossSection, InnerShellCrossSection
-export Chemistry, compose, partition, balance, neutralize
+export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
+export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
+export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile
+export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
+export Abundances, compose, partition, balance, neutralize
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
 export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average
