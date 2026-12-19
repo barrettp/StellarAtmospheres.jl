@@ -33,6 +33,7 @@ include("frequencies.jl")
 include("convection.jl")
 include("ltegrey.jl")
 include("model.jl")
+include("profiles.jl")
 include("transfer.jl")
 include("derivatives.jl")
 include("collisions.jl")
@@ -54,7 +55,7 @@ export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProje
 export Abundances, compose, partition, balance, neutralize
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
-export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections
+export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections, LineProfiles
 export Frequencies, sample
 export integrate, approximate, interpolate, solve
 export Angles, FormalSolver, Feautrier, Radiation

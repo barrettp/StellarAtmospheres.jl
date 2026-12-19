@@ -1,0 +1,359 @@
+# Line profiles and the line opacity of a model (subroutines LINPRO, PROFIL, VOIGT, STARK0, STARKA, DIVSTR and
+# DOPGAM of TLUSTY, and the line profiles of LINSET). Literals that TLUSTY writes in single precision are kept so.
+
+const SQRT_PI = 1.77245385090551
+const PROFILE_CORE = 13.0                     # the Gaussian is neglected beyond this many Doppler widths
+const OSCILLATOR_SIGMA = 0.02654              # π e²/mₑc in cm² Hz, in the profiles that stay as LINSET made them
+const OSCILLATOR_SIGMA_SP = degrade(0.02654)  # the same in the profiles of LINPRO
+
+# damping of a Voigt profile (DOPGAM)
+const CLASSICAL_DAMPING = 2.47342e-22         # natural width of a classical oscillator over ν²
+const QUADRATIC_STARK = 1e-8                  # Stark width per electron, times n⁵ of the upper level
+const QUADRATIC_EXPONENT = 2.5
+const VDW_WIDTH = degrade(4.5e-9)
+const VDW_HELIUM = degrade(0.42)              # helium broadens as this many hydrogen atoms
+const VDW_TEMPERATURE = degrade(1e-4)
+const VDW_EXPONENT = degrade(0.3)
+const VDW_RADIUS_EXPONENT = degrade(0.4)
+const DAMPING_DENOMINATOR = degrade(12.566370614)       # 4π
+
+# the approximate Stark profiles of hydrogenic lines (STARK0, STARKA, DIVSTR)
+const HOLTSMARK_FIELD = (1.25e-9, 3.906e-11)  # normal field strength over ne^(2/3), for hydrogen and for He II
+const HOLTSMARK_EXPONENT = degrade(2.0f0 / 3.0f0)
+const STARK_WAVELENGTH = (degrade(911.753578), degrade(227.837832))    # the Lyman limits of H I and He II in Å
+# XKIJ(j - i, i) and FIJ(j - i, i); TLUSTY writes some of the entries in double precision
+const STARK_SHIFT = [3.56e-4 degrade(.0125) degrade(.124) degrade(.683)
+                     5.23e-4 degrade(.0177) degrade(.171) degrade(.866)
+                     1.09e-3 degrade(.028)  degrade(.223) degrade(1.02)
+                     1.49e-3 degrade(.0348) degrade(.261) degrade(1.19)
+                     2.25e-3 degrade(.0493) degrade(.342) degrade(1.46)]
+const STARK_STRENGTH = [degrade(.1387) degrade(.3921) degrade(.6103) degrade(.8163)
+                        degrade(.0791) degrade(.1193) degrade(.1506) degrade(.1788)
+                        degrade(.02126) degrade(.03766) degrade(.04931) degrade(.05985)
+                        degrade(.01394) degrade(.02209) degrade(.02768) degrade(.03189)
+                        degrade(.00642) degrade(.01139) degrade(.01485) degrade(.01762)
+                        4.814e-3 8.036e-3 degrade(.01023) degrade(.01196)
+                        2.779e-3 5.007e-3 6.588e-3 7.825e-3
+                        2.216e-3 3.85e-3  4.996e-3 5.882e-3
+                        1.443e-3 2.658e-3 3.524e-3 4.233e-3
+                        1.201e-3 2.151e-3 2.838e-3 3.375e-3]
+const STARK_SERIES = degrade(5.5e-5)          # XKIJ of the higher members of a series
+const STARK_DOPPLER = (offset = degrade(1.671), exponent = degrade(1.26), width = degrade(5.821), shift = degrade(0.28),
+    tolerance = degrade(1e-4), helium = degrade(0.69314718))
+const STARK_WING = (core = degrade(0.08), lower = degrade(1.14), upper = degrade(11.4), a = degrade(-0.5758228),
+    b = degrade(0.4796232), c = degrade(0.07209481), factor = 1.5, exponent = -2.5)
+
+"""
+    convolve(v, a)
+
+The Voigt function H(a, v), the convolution of a Gaussian and a Lorentzian of damping parameter `a`, at `v` Doppler widths
+from the centre (`VOIGT`).
+"""
+function convolve(v::Real, a::Real)
+    h = 0.5
+    ph = π / h
+    a⁻¹ = 1 / a
+    x = v * a⁻¹
+    t = 0.25 * a⁻¹ * a⁻¹
+    x² = x * x
+    s₁, s₂ = 1 + x², 1 - x²
+    u₀ = 0.0
+    for i in 1:12
+        u = float(i)^2 * h * h
+        s₀ = 4 * u * t
+        q = exp(-u) / ((s₂ + s₀) * (s₂ + s₀) + 4 * x²)
+        u₀ = u₀ + q * (s₁ + s₀)
+    end
+    u₀ = h * (1 / SQRT_PI) * (1 / s₁ + 2 * u₀)
+    if t >= 0.25 / (ph * ph)
+        u = x / 2 / t
+        sine, cosine = sin(u), cos(u)
+        width = 1 / sqrt(t)
+        r₁ = ph * width
+        r₂ = r₁ * x
+        c = exp(-r₁) - cos(r₂)
+        d = sin(r₂)
+        q = exp(-x² * (0.25 / t) - r₁ + 0.25 / t) * SQRT_PI * width / (c * c + d * d)
+        u₀ = u₀ + q * (cosine * c - sine * d)
+    end
+    u₀ * a⁻¹ * (1 / SQRT_PI)
+end
+
+# the shift and the oscillator strength of the Stark component n → m, and the wavelength of the line in Å (STARK0)
+function lookup(n::Integer, m::Integer, z::Integer)
+    1 <= n <= size(STARK_SHIFT, 2) || throw(ArgumentError("no Stark data for the lower level n = $n"))
+    k = m - n
+    n², m² = n * n, m * m
+    shift = k <= size(STARK_SHIFT, 1) ? STARK_SHIFT[k, n] : STARK_SERIES * (n² * m²) * (n² * m²) / (m² - n²)
+    strength = if k <= size(STARK_STRENGTH, 1)
+        STARK_STRENGTH[k, n]
+    else
+        c = (20.0 * n + 100.0) * m / (n + 10.0) / (m² - n²)
+        STARK_STRENGTH[size(STARK_STRENGTH, 1), n] * c * c * c
+    end
+    λ = STARK_WAVELENGTH[z == 2 ? 2 : 1] / (1.0 / n² - 1.0 / m²)
+    shift, strength, λ
+end
+
+# whether the point where the profile passes from the Doppler core to the wings is left as it was: TLUSTY leaves it for
+# a narrow Doppler core even when the profile then needs it, which happens for He II
+keep(::Corrected, βD::Real, a::Real) = βD < STARK_DOPPLER.width && a <= STARK_DOPPLER.exponent
+keep(::Tlusty208, βD::Real, a::Real) = βD < STARK_DOPPLER.width
+
+# (ADH, DIVH) of DIVSTR for the Doppler width βD in β units: the measure of the width, and the β at which the profile
+# passes from the Doppler core to the Stark wings, `previous` if it is not computed
+function switch(βD::Real, z::Integer, previous::Real)
+    p = STARK_DOPPLER
+    a = 1.5 * log(βD) - p.offset
+    z == 2 && (a += p.helium)
+    keep(behaviour(), βD, a) && return a, previous
+    x = a >= p.exponent ? sqrt(a) * (1 + 1.25 * log(a) / (4 * a - 5)) : sqrt(p.shift + a)
+    for _ in 1:5
+        x² = x * x
+        next = x * (1 - (x² - 2.5 * log(x) - a) / (2 * x² - 2.5))
+        abs(next - x) <= p.tolerance && break
+        x = next
+    end
+    a, x
+end
+
+# the approximate Stark profile in β (STARKA); `factor` is 2 if ions and electrons both act in the wings
+function approximate(::Stark, β::Real, βD::Real, a::Real, crossover::Real, factor::Real)
+    w = STARK_WING
+    wing() = w.factor * factor * exp(w.exponent * log(β))
+    if a > STARK_DOPPLER.exponent
+        x = β * (1 / βD)
+        return x <= crossover ? exp(-x * x) * (1 / βD) * (1 / SQRT_PI) : wing()
+    end
+    β <= w.lower && return w.core
+    β < w.upper || return wing()
+    l = log(β)
+    w.c * exp((w.a * l + w.b) * l)
+end
+
+# The cross-sections of a line at the frequencies ν, for the Doppler width Δν. `line` has the frequency ν₀, the
+# oscillator strength f, the quantum numbers n and m and the charge z of the ion; `gas` has the electron density ne, the
+# damping width Γ, the strength σ of a Doppler or Voigt profile per unit f, and the running crossover of the Stark core.
+shape(::Doppler, ν::AbstractVector, Δν::Real, line, gas) =
+    map(ν) do ν
+        v = (ν - line.ν₀) * (1 / Δν)
+        abs(v) <= PROFILE_CORE ? exp(-v * v) * ((1 / SQRT_PI) * (line.f * gas.σ) * (1 / Δν)) : 0.0
+    end
+
+function shape(::Voigt, ν::AbstractVector, Δν::Real, line, gas)
+    a = gas.Γ / Δν / DAMPING_DENOMINATOR
+    strength = (1 / SQRT_PI) * (line.f * gas.σ) * (1 / Δν)
+    [convolve((ν - line.ν₀) * (1 / Δν), a) * strength for ν in ν]
+end
+
+function shape(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
+    shift, strength, λ = lookup(line.n, line.m, line.z)
+    helium = line.z == 2
+    field = exp(HOLTSMARK_EXPONENT * log(gas.ne)) * HOLTSMARK_FIELD[helium ? 2 : 1]
+    dβ = λ * λ * (1 / constants().LIGHT) / (field * shift)
+    βD = Δν * dβ
+    wings = OSCILLATOR_SIGMA_SP * strength * dβ
+    core = OSCILLATOR_SIGMA_SP * (line.f - strength) * (1 / Δν) * (1 / SQRT_PI)
+    a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
+    factor = helium ? 1.0 : 2.0
+    map(ν) do ν
+        β = dβ * abs(ν - line.ν₀)
+        v = (ν - line.ν₀) * (1 / Δν)
+        approximate(p, β, βD, a, gas.crossover[], factor) * wings + (abs(v) <= PROFILE_CORE ? exp(-v * v) * core : 0.0)
+    end
+end
+
+shape(p::Profile, ν::AbstractVector, Δν::Real, line, gas) =
+    throw(ArgumentError("$(nameof(typeof(p))) line profiles are not implemented"))
+
+# the atom that sets the size of a level in the van der Waals width: TLUSTY takes its number among the explicit atoms
+# where it means the atomic number
+rank(::Corrected, atoms::Atoms, atom::Integer) = atom
+rank(::Tlusty208, atoms::Atoms, atom::Integer) = findfirst(==(atom), unique(i.atom for i in atoms.ions))
+
+# the damping width of a line to the level `upper` at temperature T and electron, H and He densities (DOPGAM)
+function damp(profile::Voigt, atoms::Atoms, upper::Level, ν₀::Real, T::Real, ne::Real, nh::Real, nhe::Real)
+    d = profile.damping
+    d === nothing && throw(ArgumentError("a Voigt line without damping parameters is not implemented"))
+    K = constants()
+    z = atoms.ions[upper.ion].iz
+    Γ = d.Γnat > 0 ? d.Γnat : d.Γnat == 0 ? CLASSICAL_DAMPING * ν₀ * ν₀ : 0.0
+    size² = z * z * K.EH / upper.E
+    s₁, s₂, s₃ = d.stark
+    if s₁ == 0
+        Γ += QUADRATIC_STARK * size²^QUADRATIC_EXPONENT * ne
+    elseif s₁ > 0
+        Γ += ne * (s₁ * T^s₂ + s₃)
+    end
+    collisions = (T * VDW_TEMPERATURE)^VDW_EXPONENT * (nh + VDW_HELIUM * nhe)
+    if d.ΓvdW >= 0
+        i = rank(behaviour(), atoms, upper.atom)
+        radius² = i < 21 ? 2.5 * (size² / z)^2 : i < 45 ? (45.0 - i) / z : 0.5
+        Γ + collisions * VDW_WIDTH * radius²^VDW_RADIUS_EXPONENT
+    else
+        Γ + collisions * exp(K.LN10 * d.ΓvdW)
+    end
+end
+
+damp(::Profile, atoms::Atoms, upper::Level, ν₀::Real, T::Real, ne::Real, nh::Real, nhe::Real) = 0.0
+
+"""
+    LineProfiles{T}
+
+The cross-sections of the explicit lines of a model, per atom in the lower level: `σ[e, id]` in cm² at depth `id` for the
+entry `e`. The entries of the grid point `ij` are `start[ij]:start[ij+1]-1`, one for each line that acts there, its own and
+those that overlap it, and `line[e]` is the line, an index into `transitions`. [`tabulate`](@ref) computes them.
+"""
+struct LineProfiles{T<:Real}
+    transitions::Vector{Int}
+    start::Vector{Int}
+    line::Vector{Int}
+    σ::Matrix{T}
+end
+
+Base.show(io::IO, p::LineProfiles) = print(io, "LineProfiles(", length(p.transitions), " lines, ", length(p.line),
+    " entries at ", size(p.σ, 2), " depths)")
+
+# the line profiles at one depth
+struct LineView{T<:Real}
+    profiles::LineProfiles{T}
+    depth::Int
+end
+
+Base.view(p::LineProfiles, id::Integer) = LineView(p, Int(id))
+
+# the profiles of the line k at its own points `ν`, matrix (point, depth): depth by depth with LINPRO if the data file
+# makes the profile depend on depth, otherwise the profile that LINSET set up for the standard temperature
+function shape(atoms::Atoms, k::Integer, ν::AbstractVector, abund::Abundances, model::Model, standard, ξ::Real,
+               crossover::Base.RefValue)
+    t = atoms.transitions[k]
+    lower, upper = atoms.levels[t.lower], atoms.levels[t.upper]
+    ion = atoms.ions[t.ion]
+    line = (; ν₀ = t.ν, f = t.f, n = lower.n, m = upper.n, z = ion.iz)
+    mass = ELEMENTS[ion.atom].weight * constants().HMASS
+    nd = length(model.dm)
+    φ = zeros(length(ν), nd)
+    if t.sampling.varying
+        ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+        for id in 1:nd
+            T, ne = model.temp[id], model.elec[id]
+            nh = ih === nothing ? model.dens[id] / abund.wmm[id] / abund.ytot[id] : model.popul[atoms.ions[ih].nfirst, id]
+            Γ = damp(t.profile, atoms, upper, t.ν, T, ne, nh, nh * abund.abundance[2, id])
+            gas = (; ne, Γ, σ = OSCILLATOR_SIGMA_SP, crossover)
+            φ[:, id] .= shape(t.profile, ν, broaden(t.ν, T, mass, ξ), line, gas)
+        end
+    else
+        T_std = t.sampling.T_std
+        Γ = damp(t.profile, atoms, upper, t.ν, T_std, 0.0, 0.0, 0.0)     # before there is a model
+        gas = (; ne = standard.ne, Γ, σ = OSCILLATOR_SIGMA, crossover)
+        # the Stark profiles are computed again with the model, at Teff
+        φ .= shape(t.profile, ν, broaden(t.ν, t.profile isa Stark ? standard.teff : T_std, mass, ξ), line, gas)
+    end
+    # the ends of a line are zero unless the data file asks for the exact values
+    t.exact || (t.profile isa Stark && !t.sampling.varying) || (φ[[1, end], :] .= 0)
+    φ
+end
+
+"""
+    tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = 0) -> LineProfiles
+
+The profiles of the explicit lines of `model` at the points of `freq`, each at its own points and, interpolated in
+frequency, at the points of others within it. TLUSTY computes them once, from the model that the iterations start with.
+`ξ` is the microturbulent velocity, as in [`sample`](@ref). The profiles are those of Doppler, Voigt and the approximate
+Stark broadening; the merged superlines of hydrogen (`|mode| = 2`) are not included yet, and tabulated Stark profiles and
+quasi-molecular satellites (`quasi > 0`) are not implemented.
+"""
+function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
+                  quasi::Integer = 0, kw...)
+    spec.object isa Star || throw(ArgumentError("the line profiles of accretion disks are not implemented"))
+    quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
+    nd = length(model.dm)
+    ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
+    teff = spec.object.teff
+    id = findlast(<(teff), model.temp)                  # the standard depth, the last one cooler than Teff (IDSTD)
+    standard = (; teff, ne = id === nothing ? 1e14 : model.elec[id])
+    lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k]) && abs(t.mode) != 2]
+    crossover = Ref(0.0)
+
+    n = length(freq)
+    count = zeros(Int, n)
+    for k in lines, ij in view(freq.order, freq.span[k])
+        count[ij] += 1
+    end
+    start = cumsum([1; count])
+    next = start[1:n]
+    line = zeros(Int, start[end] - 1)
+    σ = zeros(length(line), nd)
+    b = behaviour()
+    for (j, k) in enumerate(lines)
+        own = freq.range[k]
+        ν = view(freq.ν, own)                           # in decreasing order
+        φ = store.(Ref(b), shape(atoms, k, ν, abund, model, standard, ξ₀, crossover))     # PRFLIN is single precision
+        for ij in view(freq.order, freq.span[k])
+            e = next[ij]
+            next[ij] += 1
+            line[e] = j
+            if ij in own
+                σ[e, :] .= view(φ, ij - first(own) + 1, :)
+            else
+                # between the two points of the line that bracket the frequency
+                i = max(searchsortedfirst(ν, freq.ν[ij]; rev = true), 2)
+                a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
+                σ[e, :] .= a .* view(φ, i - 1, :) .+ (1 - a) .* view(φ, i, :)
+            end
+        end
+    end
+    LineProfiles(lines, start, line, σ)
+end
+
+"""
+    tabulate(atoms, freq; bfinterp = 1) -> CrossSections
+
+The cross-sections of the continua at the points of a frequency grid. At the points of lines TLUSTY does not evaluate them
+but interpolates linearly in frequency between the two neighbouring continuum points (`bfinterp > 0`, the keyword
+`IBFINT`).
+"""
+function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Integer = 1)
+    table = tabulate(atoms, freq.ν)
+    bfinterp > 0 || return table
+    ν = view(freq.ν, 1:freq.continuum)
+    for ij in freq.continuum+1:length(freq)
+        i = max(searchsortedfirst(ν, freq.ν[ij]; rev = true), 2)
+        a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
+        table.σ[ij, :] .= a .* view(table.σ, i - 1, :) .+ (1 - a) .* view(table.σ, i, :)
+        table.rayleigh[ij, :] .= a .* view(table.rayleigh, i - 1, :) .+ (1 - a) .* view(table.rayleigh, i, :)
+    end
+    table
+end
+
+# the absorbing and emitting populations of the lines at one depth (ABTRA and EMTRA), stimulated emission aside
+function emitters(atoms::Atoms, lines::LineView, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector)
+    hkt1 = constants().HK * (1 / T)
+    ks = lines.profiles.transitions
+    abtra, emtra = zeros(length(ks)), zeros(length(ks))
+    for (j, k) in enumerate(ks)
+        t = atoms.transitions[k]
+        i, u = t.lower, t.upper
+        merged = atoms.levels[u].mode isa MergedLevel
+        down = g[i] / g[u] * pop[u] * wop[i]
+        abtra[j] = merged ? pop[i] : pop[i] * wop[u]
+        emtra[j] = down * exp(t.ν * hkt1)
+    end
+    abtra, emtra
+end
+
+emitters(atoms::Atoms, ::Nothing, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector) = nothing
+
+# add the lines that act at the point ij to the absorption a and the emission e
+emit(::Nothing, ::Nothing, ij::Integer, a, e) = a, e
+
+function emit(lines::LineView, populations, ij::Integer, a, e)
+    p, id = lines.profiles, lines.depth
+    abtra, emtra = populations
+    for entry in p.start[ij]:p.start[ij+1]-1
+        j = p.line[entry]
+        a += p.σ[entry, id] * abtra[j]
+        e += p.σ[entry, id] * emtra[j]
+    end
+    a, e
+end

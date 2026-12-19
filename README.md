@@ -53,17 +53,20 @@ end
 | collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
 | the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
 | the derivatives of the rates upward out of a continuum leave out the occupation probability of the upper level (`linearize` in non-LTE) | they keep it, as the rate matrix does |
+| the approximate Stark profile of a He II line with a narrow Doppler core takes the crossover to its wings from whatever was computed before it (`DIVSTR`, `tabulate`): up to 60 per cent in a few profiles, 2 per cent in the mean intensity | its own crossover |
+| the van der Waals width of a Voigt line takes the number of the atom among the explicit ones for its atomic number | the atomic number |
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
+The line profiles are stored in single precision under `Tlusty208()`, as TLUSTY keeps them.
 
 ## Status
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
 iterations of complete linearization to a converged model without convection, in LTE and in non-LTE with continua.
-The frequency grid has the points of lines, but the opacity and the radiative rates of lines that are not in detailed
-balance are not implemented.
+The formal solution includes the opacity of explicit lines, except that of the merged superlines of hydrogen; the
+radiative rates and the linearized equations of lines that are not in detailed balance are not implemented.
 
 ```julia
 using StellarAtmospheres
@@ -148,6 +151,14 @@ reproduces TLUSTY's exactly, and the grid with lines, of 3146 points, its freque
 1e-12. Lines with opacity distribution functions (`|mode| = 3` or `4`), the grids of opacity-table and opacity-sampling
 models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks, and lines with Compton scattering are not implemented.
 
+The line profiles of a model (`tabulate(spec, atoms, abund, model, freq)`, a `LineProfiles`) are those of Doppler,
+Voigt and approximate Stark broadening (`LINPRO`, `LINSET`), at the points of each line and, interpolated in frequency,
+at the points of the lines that overlap it. As TLUSTY does, `tabulate(atoms, freq)` interpolates the cross-sections of
+the continua and of Rayleigh scattering at the points of lines from the continuum points (`bfinterp = 1`; `0` evaluates
+them there). On the hhe case, with the model that the non-LTE line iterations start from, the profiles, extinction,
+emissivity and mean intensities agree with TLUSTY, its superlines removed, to 1e-7. Tabulated Stark profiles (`Lemke`,
+`Tremblay`), user profiles, quasi-molecular satellites, partial redistribution and opacity sampling are not implemented.
+
 `solve(spec, atoms, abund, freq)` computes the LTE-grey starting model of a run (`LTEGR`) in memory and returns
 a `Model` with the LTE level populations: the grey temperature law with the Hopf function (`approximate`, `integrate`), the
 hydrostatic equation integrated by predictor-corrector steps on the Rosseland-depth scale, and the interpolation
@@ -164,7 +175,7 @@ the same amount. Turbulent pressure, molecules (`ifmol`), the given mass scale
 (`idgrey = 3`), external irradiation and cool atmospheres are not implemented.
 
 `solve(Feautrier(), spec, atoms, model, freq)` solves the radiative transfer equation of a model at all the frequencies
-of the grid, as `RTEFR1` does with its default settings: a `Radiation` with the mean intensity, the Eddington factor and
+of the grid, from the opacity of its continua and lines, as `RTEFR1` does with its default settings: a `Radiation` with the mean intensity, the Eddington factor and
 the diagonal approximate lambda operator at every frequency and depth, and the flux at the surface. The angle points are
 `Angles(nμ)`. For the model that the LTE stage of the hhe case starts from, it agrees with TLUSTY to 1e-8. That is the
 accuracy of the method itself: the Feautrier system is ill conditioned at small optical depths, and both programs differ
