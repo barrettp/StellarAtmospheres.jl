@@ -66,13 +66,17 @@ end
     linearize(atoms, freq) -> Vector{Int}
 
 The points of the frequency grid at which the mean intensity is a linearization variable (`IJALI = 0`): those next
-to the ionization edges that the continua of the data files ask for (subroutine `INIFRC`). The approximate lambda
-operator treats all the others.
+to the ionization edges that the continua of the data files ask for (subroutine `INIFRC`), and the points of lines that
+the data files select (`IJALIS`). The approximate lambda operator treats all the others.
 """
 function linearize(atoms::Atoms, freq::Frequencies)
     points = Int[]
-    for tr in atoms.transitions
-        (isline(tr) || isempty(tr.points)) && continue
+    for (k, tr) in enumerate(atoms.transitions)
+        if isline(tr)
+            append!(points, choose(tr, freq.range[k]))
+            continue
+        end
+        isempty(tr.points) && continue
         j₀ = freq.level[tr.lower] + 1                      # the points are counted back from the edge of the level
         if last(tr.points) < ALL_POINTS
             append!(points, (j₀ - k for k in tr.points if 1 <= j₀ - k <= length(freq)))
@@ -81,6 +85,16 @@ function linearize(atoms::Atoms, freq::Frequencies)
         end
     end
     sort!(unique!(points))
+end
+
+# The points of a line that are linearization variables (IJALIS), of its points `own`: those that the data file lists
+# for a line that the approximate lambda operator treats otherwise (mode < 0), and all but those for an explicit line
+function choose(tr::Transition, own::AbstractUnitRange)
+    isempty(own) && return own
+    listed = tr.data.linear
+    first(listed) >= 0 || throw(ArgumentError("linearized points of a line read from unit 57 are not supported"))
+    named = first(listed) == 0 ? own[1:0] : own[first(listed):min(last(listed), length(own))]
+    tr.mode < 0 ? named : setdiff(own, named)
 end
 
 # the ions of each explicit element

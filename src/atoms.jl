@@ -5,7 +5,7 @@
 # (level numbering, frequency limits, line-profile options, default oscillator strengths, collision codes).
 
 const LINE_TSTD = 0.75          # standard temperature of a line profile, in units of Teff
-const LINE_XMAX = 4.55         # default extent of a line profile in Doppler widths
+const LINE_XMAX = degrade(4.55) # default extent of a line profile in Doppler widths, single precision in TLUSTY
 const RDATA_SIGMA0 = 2.815e-20   # threshold cross-section that RDATA assigns to hydrogenic continua without a given one (at 10¹⁶ Hz, in cm²)
 
 "Highest principal quantum number of the hydrogenic levels that are considered (`NLMX` of TLUSTY)."
