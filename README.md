@@ -36,8 +36,8 @@ result.model                                                # the converged mode
 ## Status
 
 On the hydrogen-helium test case, models in LTE, and in non-LTE with continua, converge and agree with TLUSTY. Non-LTE
-lines have their opacity, rates and frequency sums, but iterating to a model with them is not implemented yet. Nor are
-convection in the linearized equations, accretion disks and spectrum synthesis.
+lines have their opacity, rates and linearized equations, but iterating to a model with them is not implemented yet.
+Nor are convection in the linearized equations, accretion disks and spectrum synthesis.
 
 ## Documentation
 

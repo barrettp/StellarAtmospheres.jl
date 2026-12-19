@@ -1870,6 +1870,65 @@ end
         end
     end
 
+    @testset "linearized equations" begin
+        entries = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "matrix.txt"))))
+        nd, nf, lined, full = length(model.dm), 16, 10:16, 30
+        for case in ("lines", "lte")
+            if case == "lines"
+                m, basis, previous = model, model, nothing
+                for iteration in 1:2
+                    previous = irradiate(Feautrier(), spec, a, m, freq; previous, profiles, kw...)
+                    basis, m = m, with(m, populate(a, abund, m, previous; kw...))
+                end
+                l = linearize(Feautrier(), spec, a, abund, m, freq; previous, reference = basis.popul, profiles, kw...)
+            else                    # TLUSTY starts from the LTE populations, and takes its profiles from them
+                lte = S.thermalize(spec)
+                pop = reduce(hcat, [populate(a, abund, id, model.elec[id], model.temp[id],
+                                             model.dens[id] / abund.wmm[id]) for id in 1:nd])
+                m = with(model, pop)
+                f, p = select(Feautrier(), lte, a, model, grid, tabulate(lte, a, abund, m, grid; kw...); kw...)
+                l = linearize(Feautrier(), lte, a, abund, m, f; profiles = p, kw...)
+            end
+            nv = size(l.rhs, 1)
+            @test nv == (case == "lines" ? 38 : 24) && length(l.equilibrium.points) == nf
+
+            theirs(tag) = (x for x in entries if x[1] == tag && x[2] == case)
+            blocks = Dict(tag => zeros(nv, nv, nd) for tag in ("A", "B", "C"))
+            for (tag, block) in blocks, x in theirs(tag)
+                id, i, j = parse.(Int, x[3:5])
+                block[i, j, id] = parse(Float64, x[6])
+            end
+            rhs = zeros(nv, nd)
+            for x in theirs("V")
+                id, i = parse.(Int, x[3:4])
+                rhs[i, id] = parse(Float64, x[5])
+            end
+
+            # an element agrees, or what it adds to its equation is nothing next to the largest term of that equation
+            wrong = Tuple{String,Int,Int,Int}[]
+            for id in (1, full, 53), i in 1:nv
+                columns = (("A", l.matrix.A, max(id - 1, 1)), ("B", l.matrix.B, id),
+                           ("C", l.matrix.C, min(id + 1, nd)))
+                largest = maximum(abs(mine[i, j, id] * l.ψ[j, at]) for (_, mine, at) in columns, j in 1:nv)
+                for (tag, mine, at) in columns, j in 1:nv
+                    i in lined || j in lined || (id == full && i > nf + 3) || continue
+                    x, y = mine[i, j, id], blocks[tag][i, j, id]
+                    isapprox(x, y; rtol = 1e-5) || abs((x - y) * l.ψ[j, at]) <= 1e-6 * largest ||
+                        push!(wrong, (tag, id, i, j))
+                end
+                x, y = l.rhs[i, id], rhs[i, id]
+                isapprox(x, y; rtol = 1e-4) || abs(x - y) <= 1e-5 * largest || push!(wrong, ("V", id, i, 0))
+            end
+            @test isempty(wrong)
+
+            c = solve(l; kw...)
+            for x in theirs("Z")
+                id, ψ = parse(Int, x[3]), parse.(Float64, x[4:end])
+                @test isapprox(c.ψ[:, id] ./ ψ, ones(nv); norm = v -> maximum(abs, v), rtol = 1e-4)
+            end
+        end
+    end
+
     @testset "what the rates hold" begin
         R = irradiate(Feautrier(), spec, a, model, freq; profiles, kw...)
         lines = findall(isline, a.transitions)
@@ -1877,11 +1936,12 @@ end
         @test radiative == sort(profiles.transitions)
         @test all(iszero, R.up[setdiff(lines, radiative), :])          # collisions only
         @test all(!iszero, R.up[radiative, 35])
-        # the sums of the linearization take these lines, and compute their profiles unless given; its equations,
-        # whose solutions are not yet checked, do not
+        # the sums of the linearization take these lines, and compute their profiles unless given; the iterations,
+        # which are not yet checked, do not
         @test integrate(Feautrier(), spec, a, abund, model, grid; kw...).hydrostatic.value ==
               integrate(Feautrier(), spec, a, abund, model, grid; profiles = all_, kw...).hydrostatic.value
-        @test_throws ArgumentError S.linearize(Feautrier(), spec, a, abund, model, freq; kw...)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, model, freq; kw...)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, freq; kw...)
         # without profiles those of the model are computed, unselected
         @test irradiate(Feautrier(), spec, a, model, grid; kw...).up ==
               irradiate(Feautrier(), spec, a, model, grid; profiles = all_, kw...).up

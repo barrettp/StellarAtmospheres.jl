@@ -44,7 +44,7 @@ the program; see [Design](design.md).
 | Radiative transfer | other formal solvers, external irradiation, disks |
 | Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
-| Linearized equations | the tridiagonal operator; convection and microturbulence; lines that are not in detailed balance, out of LTE |
+| Linearized equations | the tridiagonal operator; convection and microturbulence |
 | Frequency sums | leaving line frequencies out of the hydrostatic sum where the radiative force is large (`RADPRE`) |
-| Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
+| Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach); iterating a model with lines that are not in detailed balance, out of LTE |
 | Other programs | accretion disks, spectrum synthesis (Synspec) |

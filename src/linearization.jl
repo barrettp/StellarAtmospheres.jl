@@ -410,8 +410,9 @@ end
 
 The linearized equations of the `model`: the transfer equation at the linearized frequencies, the hydrostatic and
 radiative equilibrium, the charge conservation and the level populations (subroutines `MATGEN`, `BRTE`, `BHE`, `BRE`
-and `BPOP` of TLUSTY in its first iteration), with the rate equations of the level groups for a non-LTE `spec`, so far
-without the radiative rates of lines. [`solve`](@ref) gives the corrections of the model.
+and `BPOP` of TLUSTY in its first iteration), with the rate equations of the level groups for a non-LTE `spec`. The
+lines with points on the grid count in all of these, with the profiles of the model unless `profiles` gives them, as in
+[`integrate`](@ref). [`solve`](@ref) gives the corrections of the model.
 
 The keywords are those of [`integrate`](@ref), `radzero` (a mean intensity below this fraction of the largest
 ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity, which must be zero, and for the rate equations
@@ -424,8 +425,6 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
                    radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
                    popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
-    spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
-        throw(ArgumentError("the linearized equations of lines that are not in detailed balance are not implemented yet"))
     o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)

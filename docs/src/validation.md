@@ -47,6 +47,8 @@ optical depths, and both programs differ from a high-precision solution by a few
 | Frequency sums with lines | 2e-7 in the rates, 1e-5 in the other sums |
 | Linearized blocks of the first iteration, LTE | 2e-9 |
 | Linearized blocks of the first iteration, non-LTE | agree, apart from elements and right-hand sides that are only rounding; the corrected variables to 3e-5 |
+| Linearized blocks of the first iteration with lines, LTE | 2e-9; the corrected variables to 1e-6 |
+| Linearized blocks of the first iteration with lines, non-LTE | 2e-7; the corrected variables to 1e-5 |
 
 The linearized system is ill conditioned at small optical depths, so that in LTE the two solutions differ by up to 1e-5
 of the variables, though each solves its own blocks to 5e-10.
