@@ -40,6 +40,8 @@ end
 | Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
 | cross-sections and scattering and molecular opacities are rounded to single precision | double precision |
 | the middle Simpson weight of the frequency grid uses the single-precision `4./3.` | double precision |
+| a merged superline has its first point twice and its ends at its limits, because `0.99999999` is a single-precision literal (`sample`) | just inside its limits |
+| on a frequency grid without edges or lines (`ntail ≤ 0`), Simpson's correction of the weights goes over the grid twice and one point past its end | once |
 | the lower pressure point of the convective derivatives is displaced by `dift` | by `difp` |
 | a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
 | the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
@@ -60,7 +62,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
 iterations of complete linearization to a converged model without convection, in LTE and in non-LTE with continua.
-The radiative rates of lines that are not in detailed balance are not implemented.
+The frequency grid has the points of lines, but the opacity and the radiative rates of lines that are not in detailed
+balance are not implemented.
 
 ```julia
 using StellarAtmospheres
@@ -136,9 +139,14 @@ cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`,
 The level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `MergedLevel()`, the line profile `Doppler()`, `Voigt`, `Stark()`,
 `Lemke()` or `Tremblay()`, and the collision target `Electron()`, `Proton()` or `Hydrogen()`.
 
-The continuum frequency grid (`sample`, a `Frequencies` with the frequencies, Simpson weights, edge points and
-the range of each continuum, as `INIFRC` sets up) reproduces TLUSTY's grid of the hhe case exactly. The grids of
-opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks are not implemented.
+The frequency grid (`sample`, a `Frequencies`) has the continuum points that `INIFRC` sets up and then the points of
+each explicit line: of the classical lines as `LINSET` places them, and of the merged superlines of hydrogen (`ODFHYS`).
+It holds the frequencies, the quadrature weights of `SRTFRQ`, the edge points, the range of each continuum and line,
+the order of the points in frequency and the part of that order that each line covers, which gives the overlaps.
+`linearize(atoms, freq)` includes the line points that the data files select. The continuum grid of the hhe case
+reproduces TLUSTY's exactly, and the grid with lines, of 3146 points, its frequencies to 1e-15 and its weights to
+1e-12. Lines with opacity distribution functions (`|mode| = 3` or `4`), the grids of opacity-table and opacity-sampling
+models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks, and lines with Compton scattering are not implemented.
 
 `solve(spec, atoms, abund, freq)` computes the LTE-grey starting model of a run (`LTEGR`) in memory and returns
 a `Model` with the LTE level populations: the grey temperature law with the Hopf function (`approximate`, `integrate`), the

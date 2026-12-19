@@ -740,12 +740,66 @@ end
         @test all(isline(t) == isempty(f.range[k]) for (k, t) in enumerate(a.transitions))
         @test sample(a, 35000.0; nfread = 50).ν == f.ν
         @test_throws ArgumentError sample(a, 35000.0; nfread = 0)
-        # the logarithmic variants follow the Fortran source, which uses the first interval for every weight; they
-        # were not compared with a TLUSTY run, so only the layout is checked
         for kw in ((ntail = -1,), (ntail = -41, Δνtail = 0.25), (icompt = 1,))
             h = sample(a, 35000.0; nfread = 50, kw...)
             @test issorted(h.ν; rev = true)
             @test h.ν[1] == 8e11 * 35000 && length(h) > 40
+        end
+        @test f.continuum == 128 && f.order == 1:128 && all(isempty, f.span)
+    end
+
+    lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "lines.txt")))
+    row(tag) = [split(l)[2:end] for l in lines if startswith(l, tag * " ")]
+    nl = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec).spec
+    b = assemble(nl; dir = REF)
+    h = sample(nl, b)
+    @testset "lines against TLUSTY" begin
+        p = row("P")
+        @test length(h) == length(p) == 3146 && h.continuum == 128
+        @test h.ν ≈ [parse(Float64, x[2]) for x in p] rtol = 1e-15
+        @test all(isapprox.(h.w, [parse(Float64, x[3]) for x in p]; rtol = 1e-12))
+        @test StellarAtmospheres.linearize(b, h) == parse.(Int, only(row("E")))
+        R = [parse.(Int, x) for x in row("R")]
+        @test [k for (k, t) in enumerate(b.transitions) if isline(t) && t.mode != 0] == first.(R)
+        for (k, i0, i1, k0, k1) in R
+            @test h.range[k] == i0:i1 && h.span[k] == k0:k1
+        end
+        over = zeros(Int, length(h))           # the lines that act at each point, other than the point's own
+        for (k, t) in enumerate(b.transitions), ij in h.order[h.span[k]]
+            ij in h.range[k] || (over[ij] += 1)
+        end
+        @test maximum(over) == parse(Int, only(only(row("O"))))
+        @test issorted(h.ν[h.order]; rev = true)
+        for (tag, kw) in (("G1", (ntail = -1,)), ("G2", (ntail = -41, Δνtail = 0.25)))
+            @test sample(a, 35000.0; nfread = 50, kw...).w ≈ parse.(Float64, only(row(tag))) rtol = 1e-13
+        end
+    end
+
+    @testset "points of lines" begin
+        sampling(scheme, n, xmax) = Sampling(false, scheme, n, xmax, 26250.0, nothing)
+        space, spread = StellarAtmospheres.space, StellarAtmospheres.spread
+        @test space(sampling(1, 5, -4.0)) == space(sampling(2, 5, -4.0)) == [-4.0, -2.0, 0.0, 2.0, 4.0]
+        x = space(sampling(3, 9, -12.0))
+        @test x == -reverse(x) && x[end] == 12 && diff(x[5:end]) ≈ [2, 2, 4, 4]   # the steps double outwards
+        @test_throws ArgumentError space(sampling(3, 8, -12.0))
+        @test_throws ArgumentError space(sampling(3, 11, -12.0))
+        @test spread(sampling(1, 3, -2.0), 100.0, 3.0) == [106.0, 100.0, 94.0]
+        # a superline whose three intervals end below the series limit, after their last steps have been shrunk, and one
+        # whose intervals reach the limit
+        s = Superline((3, 3, 3), (1.0, 1.0, 1.0), 4)
+        low = spread(s, 100.0, 1.0, 105.5)
+        @test low[1] == 105.5 && low[end] == 100 && length(low) == 3 + 3 + 3 + 4 - 2
+        @test issorted(low; rev = true)
+        high = spread(s, 100.0, 1.0, 103.5)
+        @test high[1] == 103.5 && high ≈ [103.5, 103 + 1 / 3, 103 + 1 / 6, 103, 102, 101, 100, 100]
+        # the microturbulent velocity widens the lines, in km/s below 1000 and in cm/s above
+        v = sample(nl, b; ξ = 10.0)
+        @test v.ν == sample(nl, b; ξ = 1.0e6).ν && v.ν[v.continuum+1] > h.ν[h.continuum+1]
+        @test_throws ArgumentError sample(nl, b; scattering = 1)
+        @test_throws ArgumentError sample(nl, b; νcmax = 1.0, cνmax = 1.0)     # lines above the continuum grid
+        behaviour(Corrected()) do
+            c = sample(nl, b)
+            @test length(c) == 3146 && allunique(c.ν)           # TLUSTY has the first point of a superline twice
         end
     end
 end

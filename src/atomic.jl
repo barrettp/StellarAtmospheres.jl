@@ -451,6 +451,8 @@ end
 
 # the range of the frequency points between `IFRQ0` and `IFRQ1`; empty if both are zero
 points(ifrq0::Integer, ifrq1::Integer) = ifrq0 == 0 && ifrq1 == 0 ? (1:0) : (ifrq0:ifrq1)
+# for a line IFRQ1 = 0 with IFRQ0 > 0 means up to its last point
+cover(ifrq0::Integer, ifrq1::Integer) = ifrq0 > 0 && ifrq1 == 0 ? (ifrq0:typemax(ifrq0)) : points(ifrq0, ifrq1)
 
 function penetrate!(recs::Records, jup::Integer)
     et = scan(Float64, take!(recs, 1)[1])
@@ -596,7 +598,7 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
         end
         profile, exact = decode(Profile, t.ifancy, damping)
         tables = collide!(recs, t.ncol)
-        push!(lines, LineData(ii, jj, mode, profile, exact, t.icolis, points(t.ifrq0, t.ifrq1), t.osc, t.cpar,
+        push!(lines, LineData(ii, jj, mode, profile, exact, t.icolis, cover(t.ifrq0, t.ifrq1), t.osc, t.cpar,
                               ν, sampling, superline, tables))
     end
 

@@ -1,12 +1,24 @@
+const ANGSTROM_PER_CM = 1e8
+const CM_PER_KM = 1e5
+const VELOCITY_LIMIT = 1e3         # a microturbulent velocity below this is in km/s, above it in cm/s (NSTPAR)
+const BELOW_LIMIT = 0.99999999     # puts the two ends of a superline just below its limits (ODFHYS)
+const WIDENING = 0.75              # by which the steps of the third interval of a superline shrink until it fits
+
 """
     Frequencies{T}
 
-The continuum frequency grid of an atmosphere model (`INIFRC`): the frequencies `ν` in decreasing order, the
-Simpson quadrature weights `w` for integrals over frequency, `wch` the part of the weights that belongs to
-the intervals (used by the linearization). `index` is 1 for the end points of Simpson intervals and the points
-next to an ionization edge, and 2 for the interior points (`IJX` of TLUSTY). `level` has for each level the grid
-point just above its ionization edge, 0 if the edge is outside the grid (`IJFL`). `range` has for each transition the
-grid points at which its continuum acts, empty for lines (`IFR0` and `IFR1`).
+The frequency grid of an atmosphere model. The points `ν` begin with the `continuum` points, in decreasing order
+(`INIFRC`), and go on with the points of each explicit line, also in decreasing order: first the classical lines
+(`LINSET`), then the merged superlines (`ODFHYS`). `w` are the quadrature weights for integrals over frequency
+(`SRTFRQ`) and `wch` the part of the continuum weights that belongs to the intervals (used by the linearization).
+`index` is 1 for the end points of Simpson intervals, the points next to an ionization edge and the points of lines,
+and 2 for the interior points of the continuum intervals (`IJX` of `INIFRC`). `level` has for each level the grid
+point just above its ionization edge, 0 if the edge is outside the grid (`IJFL`).
+
+`range` has for each transition the grid points at which its continuum acts, or the points of its line (`IFR0` and
+`IFR1`). `order` lists the grid points in order of decreasing frequency (`JIK`), and `span` has for each line the
+positions in `order` that lie within the line, its own points and those of the continuum and of the lines that overlap
+it (`KFR0` and `KFR1`), so that the line acts at the points `order[span[k]]`.
 """
 struct Frequencies{T<:Real}
     ν::Vector{T}
@@ -15,10 +27,14 @@ struct Frequencies{T<:Real}
     index::Vector{Int}
     level::Vector{Int}
     range::Vector{UnitRange{Int}}
+    continuum::Int
+    order::Vector{Int}
+    span::Vector{UnitRange{Int}}
 end
 
 Base.length(f::Frequencies) = length(f.ν)
-Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " points, ", f.ν[end], " ≤ ν ≤ ", f.ν[1], " Hz)")
+Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " points, ", f.ν[f.order[end]], " ≤ ν ≤ ",
+    f.ν[f.order[1]], " Hz)")
 
 """
     arrange(a) -> Vector{Int}
@@ -62,22 +78,166 @@ function arrange(a::AbstractVector)
     end
 end
 
-"""
-    sample(atoms, teff; nfread, νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, icompt = 0)
-    sample(spec, atoms; νcmax, νcmin, cνmax, ntail, Δνtail, scattering, table, sampling)
+# the Doppler width of a line at ν of atoms of mass m at the temperature T with the microturbulent velocity ξ in cm/s
+function broaden(ν::Real, T::Real, m::Real, ξ::Real)
+    K = constants()
+    ν * (1 / (K.LIGHT / ANGSTROM_PER_CM)) * sqrt(2 * K.BOLTZMANN / m * T + ξ^2)
+end
 
-Set up the continuum frequencies as `INIFRC` does: a first block that runs from `νmax` (0 means `8e11 teff`,
+"""
+    space(sampling::Sampling) -> Vector
+
+The distances of the points of a line from its centre, in Doppler widths and increasing, as `LINSET` places them:
+equidistant (schemes 1 and 2), in intervals that double away from the centre (3), or as read from the data file (4).
+"""
+function space(p::Sampling{I,T}) where {I,T}
+    n, xmax, scheme = p.nν, p.xmax, mod(abs(p.scheme), 10)
+    n > 1 || return zeros(T, n)
+    if scheme == 1 || scheme == 2
+        x₀ = min(xmax, zero(T))
+        h = abs(x₀ + xmax) / (n - 1)
+        return [x₀ + (i - 1) * h for i in 1:n]
+    elseif scheme == 3
+        isodd(n) || throw(ArgumentError("a line of scheme 3 needs an odd number of points, not $n"))
+        m = (n - 1) ÷ 2
+        intervals = xmax < 0 ? m ÷ 2 : m            # on one side of the centre
+        x = zeros(T, n)
+        width = one(T)
+        for i in 1:intervals
+            width *= 2
+            x[2i+1] = width - 1
+            x[2i] = width - 1 - width / 4
+        end
+        x .*= abs(xmax) / (width - 1)
+        xmax < 0 || return x
+        mod(n, 4) == 1 || throw(ArgumentError("a symmetric line of scheme 3 needs 4j + 1 points, not $n"))
+        half = x[2:m+1]
+        return [-reverse(half); zero(T); half]
+    elseif scheme == 4
+        return p.grid[1]
+    end
+    throw(ArgumentError("unknown sampling scheme $(p.scheme) of a line"))
+end
+
+"""
+    spread(sampling::Sampling, ν₀, Δν) -> Vector
+    spread(superline::Superline, ν₀, Δν, νlim) -> Vector
+
+The frequencies of the points of a line, in decreasing order: of a classical line centred at `ν₀` with the Doppler
+width `Δν`, and of a merged superline that begins at `ν₀`, the frequency of the lowest line of the series, and ends
+at the series limit `νlim` (`ODFHYS`).
+"""
+spread(p::Sampling, ν₀::Real, Δν::Real) = [ν₀ - Δν * x for x in space(p)]
+
+function spread(s::Superline, ν₀::Real, Δν::Real, νlim::Real)
+    below = store(behaviour(), BELOW_LIMIT)     # a single-precision literal in TLUSTY, so that it is 1 there
+    third = 1 / 3
+    n₁, n₂, n₃ = s.n
+    Δ₁, Δ₂, Δ₃ = s.Δx
+    ν = [below * ν₀, float(ν₀)]
+    extend!(n, Δx) = for _ in 2:n
+        push!(ν, ν[end] + Δx * Δν)
+    end
+    extend!(n₁, Δ₁)
+    extend!(n₂, Δ₂)
+    extend!(n₃, Δ₃)
+    top = below * νlim
+    last_below = findlast(<(top), view(ν, 1:length(ν)-1))
+    if last_below == length(ν) - 1              # the three intervals end below the limit
+        while ν[end] >= top
+            Δ₃ *= WIDENING
+            resize!(ν, length(ν) - (n₃ - 1))
+            extend!(n₃, Δ₃)
+        end
+        step = (top - ν[end]) / (s.n₄ - 1)
+        append!(ν, (top - j * step for j in s.n₄-2:-1:1))
+        push!(ν, top)
+    else                                        # they reach the limit: three points up to it
+        resize!(ν, last_below)
+        step = (top - ν[end]) * third
+        push!(ν, ν[end] + step, top - step, top)
+    end
+    reverse!(ν)
+end
+
+# the frequencies of the points of the explicit line k
+function locate(atoms::Atoms, k::Integer, teff::Real, ξ::Real)
+    t = atoms.transitions[k]
+    ion = atoms.ions[t.ion]
+    mode = abs(t.mode)
+    mode in (3, 4) && throw(ArgumentError("lines with opacity distribution functions (|mode| = $mode) are not implemented"))
+    if mode == 2
+        K = constants()
+        n, m = atoms.levels[t.lower].n, atoms.levels[t.upper].n
+        term(n) = 1 / (n * n)
+        edge = K.RYD * ion.iz^2
+        ν₀ = edge * (term(n) - (term(m) + term(m - 1)) / 2)
+        return spread(t.data.superline, ν₀, broaden(ν₀, teff, K.HMASS, ξ), edge * term(n))
+    end
+    p = t.sampling
+    p.scheme != 0 || throw(ArgumentError("transition $k: a line without a sampling scheme is not implemented"))
+    spread(p, t.ν, broaden(t.ν, p.T_std, ELEMENTS[ion.atom].weight * constants().HMASS, ξ))
+end
+
+# TLUSTY's correction from the top takes a step beyond the last point of a grid without edges or lines that has an even
+# number of points, and its correction from the bottom then goes over the whole grid a second time
+overrun(::Tlusty208, n::Integer) = n
+overrun(::Corrected, n::Integer) = n - 1
+repeats(::Tlusty208) = true
+repeats(::Corrected) = false
+
+# The quadrature weights of the grid (`SRTFRQ`): half the distance between the two neighbours in frequency, with
+# Simpson's correction from both ends as far as the first line or ionization edge
+function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, order::AbstractVector, continuum::Integer)
+    b = behaviour()
+    n = length(order)
+    for p in 1:n
+        w[order[p]] = (ν[order[max(p - 1, 1)]] - ν[order[min(p + 1, n)]]) / 2
+    end
+    fth = store(b, 4 / 3)
+    sixth = 1 / 6
+    # correct the pairs of intervals with the middle points `middle`; false if a line or an edge stops it
+    function correct!(middle, step, outer)
+        for p in middle
+            mid = order[p]
+            far = p + step <= n ? order[p+step] : 0
+            mid <= continuum && far <= continuum && wch[mid] == 0 || return false
+            w[outer] -= sixth * w[mid]
+            far == 0 || (w[far] -= sixth * w[mid])
+            w[mid] *= fth
+            outer = far
+        end
+        true
+    end
+    whole = correct!(2:2:overrun(b, n), 1, order[1])
+    (whole && !repeats(b)) || correct!(n-1:-2:3, -1, order[n])
+    w
+end
+
+"""
+    sample(atoms, teff; nfread, νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, icompt = 0, ξ = 0)
+    sample(spec, atoms; νcmax, νcmin, cνmax, ntail, Δνtail, scattering, table, sampling, ξ)
+
+Set up the frequency grid. The continuum points come as `INIFRC` places them: a first block that runs from `νmax` (0 means `8e11 teff`,
 and it is raised to `cνmax` times the highest edge if lower) down to the highest ionization edge, then a set of
 points around each edge, with `nfread` setting the spacing between the edges, and finally a tail down to `νmin`.
 `ntail > 0` is the number of points of the first block (`NFTAIL`) and `Δνtail` the fraction of the interval at which
 it is divided; `ntail ≤ 0` gives a logarithmic grid without edge points. With `icompt > 0` the blocks are
-logarithmically spaced. The `spec` method takes `teff` and `nfread` from the model specification and the limits and the tail from the keywords
+logarithmically spaced.
+
+Each explicit line then gets its own points, with the Doppler width at the standard temperature of the line and the
+microturbulent velocity `ξ` (km/s if below 1000, else cm/s), and the weights of the whole grid are set from the points
+in order of frequency (`SRTFRQ`). Lines with opacity distribution functions (|mode| = 3 or 4) are not implemented,
+nor is the thinning of the grid that TLUSTY does with Compton scattering, so that lines need `icompt = 0`.
+
+The `spec` method takes `teff` and `nfread` from the model specification and the limits and the tail from the keywords
 (the names of [`KEYWORDS`](@ref)), after the adjustments of `NSTPAR`: `νcmax` and `νcmin` below 1e6 are in units of 1e15 and
 1e13 Hz, and `cνmax = 0` means 2. Opacity tables (`table ≠ 0`) and opacity sampling (`sampling ≥ 1`, unless the model is LTE-grey)
 are not implemented. Other keywords are ignored, so that the result of `parse(Keywords, text)` can be passed on.
 """
 function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0, νmin::Real = 1e12,
-                     cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Integer = 0) where {T}
+                     cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Integer = 0,
+                     ξ::Real = 0.0) where {T}
     nfread > 0 || throw(ArgumentError("frequencies are read from the model (nfread ≤ 0)"))
     levels = atoms.levels
     nlevel = length(levels)
@@ -267,15 +427,39 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         end
         ranges[k] = 1:stop
     end
-    Frequencies{T}(ν[1:nfreqc], wco[1:nfreqc], wch[1:nfreqc], index[1:nfreqc], level, ranges)
+
+    # the points of the explicit lines follow those of the continuum, the merged superlines last
+    lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && t.mode != 0]
+    isempty(lines) || icompt == 0 || throw(ArgumentError("lines with Compton scattering are not implemented"))
+    merged(k) = abs(atoms.transitions[k].mode) == 2
+    ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
+    νs = ν[1:nfreqc]
+    for k in [filter(!merged, lines); filter(merged, lines)]
+        own = locate(atoms, k, teff, ξ₀)
+        ranges[k] = length(νs) .+ (1:length(own))
+        append!(νs, own)
+    end
+    n = length(νs)
+    w = [wco[1:nfreqc]; zeros(T, n - nfreqc)]
+    wchs = [wch[1:nfreqc]; zeros(T, n - nfreqc)]
+    order = reverse!(arrange(νs))
+    order[1] <= nfreqc && order[n] <= nfreqc ||
+        throw(ArgumentError("a line reaches beyond the continuum grid (change νmax or νmin)"))
+    reweigh!(w, νs, wchs, order, nfreqc)
+    position = invperm(order)
+    span = fill(1:0, nt)
+    for k in lines
+        span[k] = position[first(ranges[k])]:position[last(ranges[k])]
+    end
+    Frequencies{T}(νs, w, wchs, [index[1:nfreqc]; ones(Int, n - nfreqc)], level, ranges, nfreqc, order, span)
 end
 
 function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,
-                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, kw...)
+                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, ξ::Real = 0.0, kw...)
     spec.object isa Star || throw(ArgumentError("the frequency grid of accretion disks is not implemented"))
     teff = spec.object.teff
     table == 0 || throw(ArgumentError("frequency grids for opacity tables (ioptab ≠ 0) are not implemented"))
     (spec.ltgrey ? 0 : sampling) == 0 || throw(ArgumentError("opacity-sampling frequency grids (ispodf ≥ 1) are not implemented"))
     sample(atoms, teff; nfread = spec.nfread, νmax = scale(νcmax, FREQUENCY_UNIT_CONTINUUM),
-                νmin = scale(νcmin, FREQUENCY_UNIT_LINE), cνmax = cνmax == 0 ? 2.0 : cνmax, ntail, Δνtail, icompt = scattering)
+                νmin = scale(νcmin, FREQUENCY_UNIT_LINE), cνmax = cνmax == 0 ? 2.0 : cνmax, ntail, Δνtail, icompt = scattering, ξ)
 end
