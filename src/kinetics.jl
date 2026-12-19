@@ -1,5 +1,7 @@
-# The sums over the frequencies of the linearized rate equations of a non-LTE model: the radiative rates and their
-# derivatives, after ALIST2 of TLUSTY.
+# The linearized rate equations of a non-LTE model: the sums over frequency of the radiative rates and their derivatives
+# (ALIST2 and BPOPE of TLUSTY), and the rows of the level groups in the linearized equations (BPOP).
+
+const COLLISION_STEP = 1e-4                      # relative step of the temperature derivative of the collisional rates
 
 """
     Kinetics
@@ -12,20 +14,29 @@ The sums over frequency of the rate equations of a non-LTE model, from [`integra
   (transition, depth) (`DRDT`)
 - `B`: the derivatives of the rate equations that come from the radiation field at the frequencies of the approximate
   lambda operator, through `Λ*` and the source function, an array (variable, level group, depth) (`APT`, `APN`, `APP`)
+- `J`: the derivatives of the rate equations with respect to the mean intensities at the linearized frequencies, an
+  array (frequency, level group, depth)
+- `replaced`: the reference levels, whose rate equations give way to the conservation of the atoms, (level, depth)
+- `zeroed`: the levels that are negligible by these rates and are left out of the linearized rate equations,
+  (level, depth)
 
 The variables of `B` are the temperature, the electron density and the populations of the level groups of
-[`lump`](@ref), and its second index is the group whose rate equation the derivative belongs to. The equation of the
-reference level of each element, which the conservation of its atoms replaces, has no share in it. A transition counts
-positively in the group of its lower level and negatively in that of its upper one.
+[`lump`](@ref), and the second index of `B` and `J` is the group whose rate equation the derivative belongs to. The
+equation of a reference level has no share in them. A transition counts positively in the group of its lower level and
+negatively in that of its upper one.
 """
 struct Kinetics{T<:Real}
     rates::Rates{Matrix{T}}
     slope::Matrix{T}
     B::Array{T,3}
+    J::Array{T,3}
+    replaced::BitMatrix
+    zeroed::BitMatrix
 end
 
-Kinetics(nk::Integer, nx::Integer, ng::Integer, nd::Integer) =
-    Kinetics(Rates(zeros(nk, nd), zeros(nk, nd)), zeros(nk, nd), zeros(nx, ng, nd))
+Kinetics(nk::Integer, nx::Integer, ng::Integer, nf::Integer, nlevel::Integer, nd::Integer) =
+    Kinetics(Rates(zeros(nk, nd), zeros(nk, nd)), zeros(nk, nd), zeros(nx, ng, nd), zeros(nf, ng, nd),
+             falses(nlevel, nd), falses(nlevel, nd))
 
 Base.show(io::IO, k::Kinetics) =
     print(io, "Kinetics(", size(k.B, 3), " depths, ", size(k.B, 2), " level groups, ", size(k.slope, 1),
@@ -40,11 +51,27 @@ function assign(groups::AbstractVector{<:AbstractVector}, nlevel::Integer)
     index
 end
 
-# Add the frequency `ij` with weight w, where the mean intensity is J at each depth. `response` holds the derivatives dS
-# of the source function, the diagonal lambda operator Λ and the group of each level, at the frequencies that the
-# approximate lambda operator treats. The downward rates still lack the factor of `invert!`.
-function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, surveys;
-              bergfc::Real, response = nothing)
+# The derivatives of the rate equations through a frequency of the approximate lambda operator, where `net` is that with
+# respect to the mean intensity, which follows the source function, with the derivatives dS and the diagonal lambda
+# operator Λ. There are none at a linearized point.
+respond!(s::Kinetics, ::Nothing, g::Integer, id::Integer, net::Real) = nothing
+
+function respond!(s::Kinetics, (dS, Λ)::Tuple, g::Integer, id::Integer, net::Real)
+    for v in axes(dS, 1)
+        s.B[v, g, id] += net * Λ[id] * dS[v, id]
+    end
+    nothing
+end
+
+# the derivative by the mean intensity of the net rate upward of the continuum j of the table, at a frequency of weight
+# w₀ and Boltzmann factor x
+slope(d, j::Integer, x::Real, σ::Real, w₀::Real) = (d.abtra[j] - d.emtra[j] * x) * σ * w₀
+
+# Add the frequency `ij` with weight w, where the mean intensity is J at each depth, to the sums. `response` is (dS, Λ)
+# at a frequency of the approximate lambda operator and `nothing` at a linearized one, and `index` the group of each
+# level. The downward rates still lack the factor of `invert!`.
+function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, surveys,
+              response; bergfc::Real, index::AbstractVector{<:Integer})
     K = constants()
     ν = table.ν[ij]
     w₀ = w * K.PI4H / ν                              # weight of the integral of 4πJ/hν
@@ -59,14 +86,31 @@ function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::R
             s.rates.up[k, id] += σ * w₀ * J[id]
             s.rates.down[k, id] += down
             s.slope[k, id] += down * ν * K.HK / d.T^2
-            response === nothing && continue
-            (; dS, Λ, index) = response
-            net = (d.abtra[j] - d.emtra[j] * x) * σ * w₀ * Λ[id]        # of dS in the net rate upward
+            net = slope(d, j, x, σ, w₀)
             for (level, sense) in ((t.lower, 1), (t.upper, -1))
-                d.replaced[level] && continue
-                for v in axes(dS, 1)
-                    s.B[v, index[level], id] += sense * net * dS[v, id]
-                end
+                d.replaced[level] || respond!(s, response, index[level], id, sense * net)
+            end
+        end
+    end
+    s
+end
+
+# Add the derivatives of the rate equations with respect to the mean intensity at the linearized point `point`, the
+# frequency `ij` with weight w (BPOPE). This follows `neglect!`, whose levels these derivatives leave out.
+function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, surveys, point::Integer;
+              bergfc::Real, index::AbstractVector{<:Integer})
+    K = constants()
+    ν = table.ν[ij]
+    w₀ = w * K.PI4H / ν
+    for (id, d) in enumerate(surveys)
+        x = exp(-K.HK * (1 / d.T) * ν)
+        for (j, k) in enumerate(table.transitions)
+            σ = section(atoms, table, ij, j, d.dissolved, d.ne, d.T; bergfc)
+            t = atoms.transitions[k]
+            (σ <= 0 || s.zeroed[t.lower, id] || s.zeroed[t.upper, id]) && continue
+            net = slope(d, j, x, σ, w₀)
+            for (level, sense) in ((t.lower, 1), (t.upper, -1))
+                s.replaced[level, id] || (s.J[point, index[level], id] += sense * net)
             end
         end
     end
@@ -82,4 +126,106 @@ function invert!(s::Kinetics, atoms::Atoms, surveys)
         s.slope[k, id] *= factor
     end
     s
+end
+
+# the reference levels, and the levels that are negligible by the rates of the linearization (REFLEV in BPOP)
+function neglect!(s::Kinetics, atoms::Atoms, surveys; popzero2::Real)
+    for (id, d) in enumerate(surveys)
+        rates = Rates(view(s.rates.up, :, id), view(s.rates.down, :, id))
+        s.replaced[:, id] .= d.replaced
+        for chain in group(atoms)
+            span = first(chain).nfirst:last(chain).nnext
+            ref = first(span) - 1 + findfirst(view(d.replaced, span))
+            s.zeroed[span, id] .= neglect(atoms, chain, ref, d.ne, d.sbf, rates; popzero2)
+        end
+    end
+    s
+end
+
+# whether a level is left out of the charge conservation and the rate equations
+excluded(s::Kinetics, n::Integer, d::Integer) = s.zeroed[n, d]
+
+# The rate equations of the level groups at depth d, with the conservation of the atoms in the rows of the groups of
+# the reference levels (BPOP). The derivatives hold the radiation field fixed, except for what `s` has added to it.
+function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real, hcollisions::Integer,
+                      popzero::Real)
+    K = constants()
+    (; atoms, abund, levels, R) = c
+    T, ne = p.T[d], p.ne[d]
+    pop = view(p.popul, :, d)
+    wop, wnhint = weigh(atoms, ne, T; bergfc)
+    sbf, _, g = balance(atoms, ne, T, wnhint)
+    collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint)
+    δT = COLLISION_STEP * T
+    warmer = collide(atoms, ne, T + δT; bergfc, hcollisions, wnhint)
+
+    number = p.nf + 1
+    temp, elec = number + TEMPERATURE_ROW, number + ELECTRON_ROW
+    column(group) = number + FIXED_ROWS + group
+    index = assign(levels, length(pop))
+    share(n) = R[FIXED_ROWS+index[n], FIXED_ROWS+n]
+
+    # the groups that are negligible in their element hold no atoms
+    held = collect(float(eltype(pop)), pop)
+    empty, void = falses(length(levels)), falses(length(levels))
+    for (k, members) in enumerate(levels)
+        atom = atoms.ions[atoms.levels[first(members)].ion].atom
+        total = p.ρ[d] / p.wmm[d] * abund.abundance[atom, d] / abund.ytot[d]
+        n = sum(i -> pop[i], members)
+        (n > 0 && n / total >= popzero) && continue
+        empty[k], void[k] = true, n <= 0
+        held[members] .= 0
+    end
+
+    for chain in group(atoms)
+        ref = findfirst(n -> s.replaced[n, d], first(chain).nfirst:last(chain).nnext) + first(chain).nfirst - 1
+        conserve!(M, b, d, column(index[ref]), p, c, chain, held)
+    end
+
+    for (k, t) in enumerate(atoms.transitions)
+        i, j = t.lower, t.upper
+        (s.zeroed[i, d] || s.zeroed[j, d]) && continue
+        up = (collisional.up[k] + s.rates.up[k, d]) * wop[j]
+        down = (collisional.down[k] + s.rates.down[k, d]) * wop[i]
+        net = up * held[i] - down * held[j]
+
+        # the derivatives of the net rate by T and nₑ: those of the collisional coefficient, of the radiative rate
+        # downward and of the factor that gives the rates downward
+        dC = (warmer.up[k] - collisional.up[k]) / δT
+        lower = isline(t) ? pop[i] * wop[j] : crowd(behaviour(), pop[i], wop[j])
+        upper = pop[j] * wop[i]
+        flux = upper * (s.rates.down[k, d] + collisional.down[k])
+        dlnfdT = isline(t) ? -K.HK * t.ν / T^2 : -(SAHA_EXPONENT + K.HK * t.ν / T) / T
+        dlnfdne = isline(t) ? 0.0 : 1 / ne
+        excess = lower - upper * invert(atoms, t, T, ne, sbf, g)
+        ∂T = excess * dC - flux * dlnfdT - upper * s.slope[k, d]
+        ∂ne = excess * collisional.up[k] / ne - flux * dlnfdne
+
+        for (level, sense) in ((i, 1), (j, -1))
+            s.replaced[level, d] && continue
+            row = column(index[level])
+            M.B[row, column(index[i]), d] += sense * up * share(i)
+            M.B[row, column(index[j]), d] -= sense * down * share(j)
+            M.B[row, temp, d] += sense * ∂T
+            M.B[row, elec, d] += sense * ∂ne
+            b[row, d] -= sense * net
+        end
+    end
+
+    for k in eachindex(levels)
+        row = column(k)
+        for point in 1:p.nf
+            M.B[row, point, d] += s.J[point, k, d]
+        end
+        for v in axes(s.B, 1)
+            M.B[row, number+v, d] += s.B[v, k, d]
+        end
+        # A negligible group loses its derivatives by the populations only, as in TLUSTY. One with no atoms enters no
+        # other equation and gets no correction; TLUSTY takes it out of the system where it has none at any depth.
+        empty[k] || continue
+        M.B[row, void[k] ? Colon() : column.(eachindex(levels)), d] .= 0
+        M.B[row, row, d] = 1
+        b[row, d] = 0
+    end
+    nothing
 end

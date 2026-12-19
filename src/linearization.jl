@@ -1,10 +1,12 @@
-# The linearized equations of an LTE model and their solution: the blocks of the transfer equation at the linearized
+# The linearized equations of a model and their solution: the blocks of the transfer equation at the linearized
 # frequencies (BRTE), of the hydrostatic and radiative equilibrium (BHE, BRE) and of the charge conservation and the
-# level populations (BPOP), and the correction of the variables (SOLVE). Convection (MATCON) is not included.
+# level populations (BPOP; the rate equations of non-LTE are in kinetics.jl), and the correction of the variables
+# (SOLVE). Convection (MATCON) is not included.
 #
 # The variables at each depth are the mean intensities at the linearized frequencies, the total particle density, the
-# temperature, the electron density and the populations of the linearized levels. A row of a derivative matrix of
-# `Gradient` (temperature, electron density, levels) is thus the variable that many places after the particle density.
+# temperature, the electron density and the populations of the linearized levels (of the level groups in non-LTE). A row
+# of a derivative matrix of `Gradient` (temperature, electron density, levels) is thus the variable that many places
+# after the particle density.
 
 """
     Linearization
@@ -12,10 +14,11 @@
 The linearized equations `matrix * δ = rhs` of a model ([`BlockTridiagonal`](@ref); a column of `δ` and `rhs` for each
 depth) at the values `ψ` of the variables. The variables at each depth are, in this order, the mean intensity at each
 linearized frequency of `equilibrium.points`, the total particle density, the temperature, the electron density and
-the population of each level of `equilibrium.levels`. The equations are the transfer equation at each linearized
-frequency, the hydrostatic equilibrium, the radiative equilibrium, the charge conservation and, for each linearized
-level, its Saha-Boltzmann relation to the reference level of its atom or, for the reference level itself, the
-conservation of the atoms. `equilibrium` is the [`Equilibrium`](@ref) of the model.
+the population of each level or level group of `equilibrium.levels`. The equations are the transfer equation at each
+linearized frequency, the hydrostatic equilibrium, the radiative equilibrium, the charge conservation and, for each
+population, in LTE the Saha-Boltzmann relation of the level to the reference level of its atom and in non-LTE the rate
+equation of the group. The conservation of the atoms replaces the equation of the reference level of each element.
+`equilibrium` is the [`Equilibrium`](@ref) of the model.
 """
 struct Linearization{T<:Real,E<:Equilibrium}
     matrix::BlockTridiagonal{T}
@@ -265,23 +268,23 @@ function heat!(M::BlockTridiagonal, b, p, e::Equilibrium, teff)
     nothing
 end
 
+# whether a level is left out of the charge conservation: none in LTE
+excluded(::Nothing, n::Integer, d::Integer) = false
+
 # The charge conservation and the level populations at depth d (BPOP). The row of the charge is that of the electron
-# density, the row of each linearized level that of its population.
-function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundances, levels, bergfc)
+# density, the row of each linearized level or level group that of its population. `kinetics` holds the sums of the rate
+# equations of a non-LTE model and is `nothing` in LTE.
+function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundances, levels, kinetics; bergfc::Real,
+                    hcollisions::Integer, popzero::Real)
     T, ne, heavy = p.T[d], p.ne[d], p.ρ[d] / p.wmm[d]
     pop = view(p.popul, :, d)
     number = p.nf + 1
     charge_row = number + ELECTRON_ROW
     temp = number + TEMPERATURE_ROW
-    first_level = number + FIXED_ROWS
-    column = Dict(n => first_level + i for (i, n) in enumerate(levels))
 
     _, wnhint = weigh(atoms, ne, T; bergfc)
     _, usum, _, dusumdT, dusumdne = balance(atoms, ne, T, wnhint)
     R = relate(atoms, levels, T, ne, pop)
-    elements = group(atoms)
-    refs = sort!([refer(chain, pop) for chain in elements])
-    Rref = relate(atoms, refs, T, ne, pop)          # how every level follows the reference level of its atom
 
     weight = float.(charge(atoms))                  # charge of each level and of the upper levels it stands for
     members = ones(length(atoms.levels))            # atoms of each level, with those of its upper levels
@@ -289,6 +292,7 @@ function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundance
         n = ion.nnext
         members[n] += ne * usum[k]
         weight[n] += (ion.iz - 1) * ne * usum[k]
+        excluded(kinetics, n, d) && continue
         M.B[charge_row, temp, d] += (ion.iz - 1) * ne * dusumdT[k] * pop[n]
         M.B[charge_row, charge_row, d] += (ion.iz - 1) * (ne * dusumdne[k] + usum[k]) * pop[n]
     end
@@ -297,6 +301,7 @@ function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundance
     qq = first(ionize(abund, d, T, ne; explicit = false)) * abund.abundance[abund.reference, d] / abund.ytot[d]
     total = 0.0
     for n in eachindex(pop)
+        excluded(kinetics, n, d) && continue
         total += weight[n] * pop[n]
         for x in axes(R, 1)
             M.B[charge_row, number+x, d] += weight[n] * R[x, FIXED_ROWS+n]
@@ -306,9 +311,53 @@ function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundance
     M.B[charge_row, number, d] = qq
     b[charge_row, d] = ne - qq * heavy - total
 
-    # the level populations
+    c = (; atoms, abund, levels, R, members, usum, dusumdT, dusumdne)
+    equilibrate!(M, b, d, p, c, kinetics; bergfc, hcollisions, popzero)
+end
+
+# the conservation of the atoms of the element with the ions `chain`, in row `row`, where `held` are the populations
+# that count
+function conserve!(M::BlockTridiagonal, b, d, row, p, c, chain, held)
+    (; atoms, abund, R, members, usum, dusumdT, dusumdne) = c
+    ne = p.ne[d]
+    number = p.nf + 1
+    charge_row = number + ELECTRON_ROW
+    temp = number + TEMPERATURE_ROW
+    atom = first(chain).atom
+    share = abund.abundance[atom, d] / abund.ytot[d]
+    atoms_held = 0.0
+    for i in first(chain).nfirst:last(chain).nnext
+        atoms_held += members[i] * held[i]
+        for x in axes(R, 1)
+            M.B[row, number+x, d] += members[i] * R[x, FIXED_ROWS+i]
+        end
+    end
+    for (k, ion) in enumerate(atoms.ions)
+        ion.atom == atom || continue
+        M.B[row, temp, d] += p.popul[ion.nnext, d] * ne * dusumdT[k]
+        M.B[row, charge_row, d] += p.popul[ion.nnext, d] * (usum[k] + ne * dusumdne[k])
+    end
+    M.B[row, charge_row, d] += share
+    M.B[row, number, d] -= share
+    b[row, d] = p.ρ[d] / p.wmm[d] * share - atoms_held
+    nothing
+end
+
+# the populations of the levels in LTE
+function equilibrate!(M::BlockTridiagonal, b, d, p, c, ::Nothing; kw...)
+    (; atoms, levels) = c
+    T, ne = p.T[d], p.ne[d]
+    pop = view(p.popul, :, d)
+    number = p.nf + 1
+    charge_row = number + ELECTRON_ROW
+    temp = number + TEMPERATURE_ROW
+    first_level = number + FIXED_ROWS
+    column = Dict(n => first_level + i for (i, n) in enumerate(levels))
+
+    elements = group(atoms)
+    refs = sort!([refer(chain, pop) for chain in elements])
+    Rref = relate(atoms, refs, T, ne, pop)          # how every level follows the reference level of its atom
     for chain in elements
-        atom = first(chain).atom
         span = first(chain).nfirst:last(chain).nnext
         ref = refer(chain, pop)
         for n in span
@@ -323,23 +372,7 @@ function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundance
                 M.B[row, temp, d] = -Rref[TEMPERATURE_ROW, FIXED_ROWS+n]
                 M.B[row, charge_row, d] = -Rref[ELECTRON_ROW, FIXED_ROWS+n]
             else
-                # the conservation of the atoms of the element
-                share = abund.abundance[atom, d] / abund.ytot[d]
-                atoms_held = 0.0
-                for i in span
-                    atoms_held += members[i] * pop[i]
-                    for x in axes(R, 1)
-                        M.B[row, number+x, d] += members[i] * R[x, FIXED_ROWS+i]
-                    end
-                end
-                for (k, ion) in enumerate(atoms.ions)
-                    ion.atom == atom || continue
-                    M.B[row, temp, d] += pop[ion.nnext] * ne * dusumdT[k]
-                    M.B[row, charge_row, d] += pop[ion.nnext] * (usum[k] + ne * dusumdne[k])
-                end
-                M.B[row, charge_row, d] += share
-                M.B[row, number, d] -= share
-                b[row, d] = heavy * share - atoms_held
+                conserve!(M, b, d, row, p, c, chain, pop)
             end
         end
     end
@@ -375,18 +408,21 @@ end
 """
     linearize(Feautrier(), spec, atoms, abund, model, freq) -> Linearization
 
-The linearized equations of the LTE `model`: the transfer equation at the linearized frequencies, the hydrostatic and
+The linearized equations of the `model`: the transfer equation at the linearized frequencies, the hydrostatic and
 radiative equilibrium, the charge conservation and the level populations (subroutines `MATGEN`, `BRTE`, `BHE`, `BRE`
-and `BPOP` of TLUSTY in its first iteration). [`solve`](@ref) gives the corrections of the model.
+and `BPOP` of TLUSTY in its first iteration), with the rate equations of the level groups for a non-LTE `spec`, so far
+without the radiative rates of lines. [`solve`](@ref) gives the corrections of the model.
 
 The keywords are those of [`integrate`](@ref), `radzero` (a mean intensity below this fraction of the largest
-ν Jν at its depth is left unchanged) and `ξ`, the microturbulent velocity, which must be zero. Convection is not
-included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the frequencies that TLUSTY takes for it.
+ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity, which must be zero, and for the rate equations
+`hcollisions` and `popzero` (a level group below this fraction of the atoms of its element is left unchanged).
+Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the frequencies that
+TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
-                   radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, kw...)
+                   radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
+                   popzero::Real = 1e-20, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
-    spec.lte || throw(ArgumentError("only the linearized equations of an LTE model are implemented"))
     o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
@@ -407,12 +443,17 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
     press!(M, b, p, e, weigh(spec.object))
     heat!(M, b, p, e, spec.object.teff)
     for d in 1:nd
-        constrain!(M, b, d, p, atoms, abund, levels, bergfc)
+        constrain!(M, b, d, p, atoms, abund, levels, e.kinetics; bergfc, hcollisions, popzero)
     end
 
-    ψ = vcat(p.J, N', model.temp', model.elec', model.popul[levels, :])
+    ψ = vcat(p.J, N', model.temp', model.elec', gather(model.popul, levels))
     Linearization(M, b, ψ, e)
 end
+
+# the population of each linearized level or level group at each depth
+gather(popul::AbstractMatrix, levels::AbstractVector{<:Integer}) = popul[levels, :]
+gather(popul::AbstractMatrix, groups::AbstractVector{<:AbstractVector}) =
+    [sum(n -> popul[n, d], groups[k]) for k in eachindex(groups), d in axes(popul, 2)]
 
 # the matrix whose columns are multiplied by the values of their variables, so that the unknowns are relative changes
 function rescale(M::BlockTridiagonal, ψ::AbstractMatrix)

@@ -1413,10 +1413,95 @@ end
     e = integrate(Feautrier(), spec, a, abund, model, freq)
     @test e.kinetics.B isa Array{Float64,3} && length(e.levels) == ng
     @test_throws DimensionMismatch integrate(Feautrier(), spec, a, abund, model, freq; reference = model.popul[:, 1:2])
-    @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, model, freq)       # not implemented yet
     lte = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
     @test integrate(Feautrier(), lte, assemble(lte; dir = REF), compose(lte; dir = REF), model,
                     sample(lte, assemble(lte; dir = REF))).kinetics === nothing
+end
+
+@testset "Linearized rate equations" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nc.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)
+    freq = sample(spec, a; kw...)
+    lines = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "nlte.txt"))))
+    with(m, pop) = Model(m.dm, m.temp, m.elec, m.dens; totn = m.totn, zd = m.zd, popul = pop)
+    nf, ng = 9, 19
+    nv, nd = nf + 3 + ng, length(model.dm)
+
+    for (case, options) in (("default", (;)), ("zero", (; popzero = 3e-9, popzero2 = 1e-2)))
+        m, basis, previous = model, model, nothing
+        for iteration in 1:2
+            previous = irradiate(Feautrier(), spec, a, m, freq; previous, options...)
+            basis, m = m, with(m, populate(a, abund, m, previous; options...))
+        end
+        # TLUSTY takes the depth forms of the radiative equilibrium from the populations that entered the last lambda
+        # iteration, and then empties the levels that are negligible at every depth (PZERT)
+        first_forms = integrate(Feautrier(), spec, a, abund, basis, freq; previous, options...)
+        if case == "zero"
+            for atom in 1:2
+                span = findall(l -> l.atom == atom, a.levels)
+                largest = vec(maximum(view(m.popul, span, :), dims = 1))
+                for n in span
+                    maximum(m.popul[n, :] ./ largest) < 1e5 * options.popzero && (m.popul[n, :] .= 0)
+                end
+            end
+        end
+        l = linearize(Feautrier(), spec, a, abund, m, freq; previous, reference = basis.popul,
+                      forms = (first_forms.reint, first_forms.redif), options...)
+        @test size(l.rhs) == (nv, nd) && size(l.equilibrium.kinetics.J) == (nf, ng, nd)
+
+        theirs(tag) = (x for x in lines if x[1] == tag && x[2] == case)
+        depths = unique(parse(Int, x[3]) for x in theirs("B"))
+        blocks = Dict(tag => zeros(nv, nv, nd) for tag in ("A", "B", "C"))
+        for (tag, block) in blocks, x in theirs(tag)
+            id, i, j = parse.(Int, x[3:5])
+            block[i, j, id] = parse(Float64, x[6])
+        end
+        rhs = zeros(nv, nd)
+        for x in theirs("V")
+            id, i = parse.(Int, x[3:4])
+            rhs[i, id] = parse(Float64, x[5])
+        end
+
+        # an element agrees, or what it adds to its equation is nothing next to the largest term of that equation. The
+        # right-hand sides of the transfer equations are what rounding leaves of the formal solution, and the row of a
+        # group without atoms holds only its diagonal in the package.
+        wrong = Tuple{String,Int,Int,Int}[]
+        for id in depths, i in 1:nv
+            i > nf + 3 && l.ψ[i, id] == 0 && continue
+            columns = (("A", l.matrix.A, max(id - 1, 1)), ("B", l.matrix.B, id), ("C", l.matrix.C, min(id + 1, nd)))
+            largest = maximum(abs(blocks[tag][i, j, id] * l.ψ[j, at]) for (tag, _, at) in columns, j in 1:nv)
+            for (tag, mine, at) in columns, j in 1:nv
+                max(i, j) > nf + 3 || continue
+                x, y = mine[i, j, id], blocks[tag][i, j, id]
+                isapprox(x, y; rtol = 1e-4) || abs((x - y) * l.ψ[j, at]) <= 1e-8 * largest ||
+                    push!(wrong, (tag, id, i, j))
+            end
+            i > nf || continue
+            x, y = l.rhs[i, id], rhs[i, id]
+            isapprox(x, y; rtol = 1e-4) || abs(x - y) <= 1e-5 * largest || push!(wrong, ("V", id, i, 0))
+        end
+        @test isempty(wrong)
+
+        c = solve(l)
+        ψ = zeros(nv, nd)
+        for x in theirs("Z")
+            ψ[:, parse(Int, x[3])] .= parse.(Float64, x[4:end])
+        end
+        present = ψ .!= 0
+        @test maximum(abs, c.ψ[present] ./ ψ[present] .- 1) < 1e-4
+        # a group without atoms gets no correction
+        @test all(iszero(c.δ[i, id]) for i in nf+4:nv, id in 1:nd if l.ψ[i, id] == 0)
+    end
+
+    # with the correct behaviour, the derivatives of the upward rates keep the occupation probabilities
+    m, l = model, linearize(Feautrier(), spec, a, abund, model, freq)
+    corrected = behaviour(Corrected()) do
+        linearize(Feautrier(), spec, a, abund, model, freq)
+    end
+    @test all(isfinite, corrected.matrix.B) && all(isfinite, corrected.rhs)
+    @test isapprox(solve(corrected).ψ, solve(l).ψ; rtol = 1e-2)
 end
 
 @testset "Behaviour" begin

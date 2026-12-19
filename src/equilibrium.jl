@@ -277,7 +277,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     end
     reint, redif = forms === nothing ? divide(τ, τdiv, lowerboundary) : forms
 
-    kinetics = spec.lte ? nothing : Kinetics(length(atoms.transitions), nx, length(levels), nd)
+    kinetics = spec.lte ? nothing :
+               Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd)
     table = tabulate(atoms, freq.ν)
     surveys = spec.lte ? nothing : [survey(atoms, table, model, id; bergfc, popzero2, previous, reference) for id in 1:nd]
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
@@ -288,7 +289,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     for ij in 1:nν
         if insorted(ij, points)                          # linearized frequencies enter the equations themselves
             kinetics === nothing ||
-                add!(kinetics, atoms, table, ij, freq.w[ij], view(radiation.J, ij, :), surveys; bergfc)
+                add!(kinetics, atoms, table, ij, freq.w[ij], view(radiation.J, ij, :), surveys, nothing; bergfc, index)
             continue
         end
         χν, ην, σν = χ[ij, :], max.(η[ij, :], EMISSIVITY_FLOOR), σ[ij, :]
@@ -296,10 +297,15 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
         ∂χ, ∂η, q₀, fH = view(dχ, :, :, ij), view(dη, :, :, ij), radiation.q₀[ij], radiation.fH[ij]
         derive!(dS, dS₋, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ, q₀, ∂χ, ∂η)
         add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, J, fK, Λ, fH, ∂χ, ∂η, model.elec)
-        kinetics === nothing ||
-            add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys; bergfc, response = (; dS, Λ, index))
+        kinetics === nothing || add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys, (dS, Λ); bergfc, index)
     end
-    kinetics === nothing || invert!(kinetics, atoms, surveys)
+    if kinetics !== nothing
+        invert!(kinetics, atoms, surveys)
+        neglect!(kinetics, atoms, surveys; popzero2)
+        for (point, ij) in enumerate(points)
+            add!(kinetics, atoms, table, ij, freq.w[ij], surveys, point; bergfc, index)
+        end
+    end
     for id in 1:nd
         e.density[1, id] *= abund.wmm[id] / model.dens[id]^2
         id > 1 && (e.density[2, id] *= abund.wmm[id-1] / model.dens[id-1]^2)

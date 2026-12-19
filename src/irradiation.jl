@@ -1,5 +1,10 @@
 # The rates of the transitions in the radiation field of a model, after RATSP1 and RATES1 of TLUSTY.
 
+# the population n of the lower level of a continuum that ionizes to a level of occupation probability w. The rate
+# matrix multiplies the upward rates by w, which TLUSTY leaves out of their derivatives.
+crowd(::Corrected, n, w) = n * w
+crowd(::Tlusty208, n, w) = n
+
 # what the rates of the transitions at depth `id` need: the populations that absorb and emit in each continuum, the
 # merged levels, the levels of negligible ions, judged by the `previous` rates if any (REFLEV in OPAINI), and the
 # reference level of each element, which the populations `reference` choose
@@ -9,8 +14,11 @@ function survey(atoms::Atoms, table::CrossSections, model::Model, id::Integer; b
     pop = view(model.popul, :, id)
     wop, wnhint = weigh(atoms, ne, T; bergfc)
     sbf, _, g = balance(atoms, ne, T, wnhint)
-    abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
-    dissolved = merge(atoms, T, wnhint, g)
+abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
+for (j, k) in enumerate(table.transitions)                     # for the derivatives of the rate equations
+    abtra[j] = crowd(behaviour(), abtra[j], wop[atoms.transitions[k].upper])
+end
+dissolved = merge(atoms, T, wnhint, g)
     nk = length(atoms.transitions)
     rates = previous === nothing ? Rates(zeros(nk), zeros(nk)) :
             Rates(view(previous.up, :, id), view(previous.down, :, id))

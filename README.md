@@ -50,6 +50,7 @@ end
 | the collisional ionization of the merged level of H I has Boltzmann factors of 1, computed with `EH/(1/kT)` (`collide`) | with `EH/kT`: a few percent less |
 | collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
 | the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
+| the derivatives of the rates upward out of a continuum leave out the occupation probability of the upper level (`linearize` in non-LTE) | they keep it, as the rate matrix does |
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
@@ -59,8 +60,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
 iterations of complete linearization to a converged LTE model without convection. Of non-LTE, the collisional rates,
-the radiative rates of the continua, the statistical equilibrium and the frequency sums of the first linearization are
-implemented, but not yet the linearized rate equations.
+the radiative rates of the continua, the statistical equilibrium and the first linearization with its rate equations are
+implemented, but not yet the non-LTE iterations.
 
 ```julia
 using StellarAtmospheres
@@ -181,6 +182,18 @@ new variables, limited as in `SOLVE`. On the hhe case the blocks agree with TLUS
 system is ill conditioned at small optical depths, so that the two solutions differ by up to 1e-5 of the variables,
 though each solves its own blocks to 5e-10.
 
+For a non-LTE `spec`, `linearize` takes the total populations of the level groups as variables and their rate equations
+in the place of the Saha-Boltzmann relations, as `BPOP` does. It needs the radiative rates and the populations of the
+lambda iterations before it:
+
+```julia
+l = linearize(Feautrier(), spec, atoms, abund, model, freq; previous = radiative, reference = previous.popul)
+solve(l)                       # 31 variables at each depth in the hhe case: 9 J, N, T, nₑ and 19 level groups
+```
+
+On the hhe case the blocks of the first iteration agree with TLUSTY, apart from elements and right-hand sides that are
+only rounding, and the corrected variables agree to 3e-5.
+
 ```julia
 result = converge(Feautrier(), spec, atoms, abund, freq; keywords...)   # from the LTE-grey model
 result.model                        # the converged Model
@@ -231,8 +244,8 @@ result.kinetics.B              # derivatives of the rate equations, (variable, l
 
 Here `radiative` are the rates of the last lambda iteration and `previous` the model that it started from, whose
 populations choose the reference level of each element, as in TLUSTY. On the hhe case all these sums agree with TLUSTY
-to 5e-7 or better. The linearized rate equations themselves, and TLUSTY's removal before the linearization of the levels
-that are negligible at every depth (`PZERT`, which changes nothing with the default `popzero`), are not implemented.
+to 5e-7 or better. TLUSTY's removal before the linearization of the levels that are negligible at every depth (`PZERT`,
+which changes nothing with the default `popzero`) is not implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
