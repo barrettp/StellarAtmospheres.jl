@@ -272,10 +272,16 @@ those of [`tabulate`](@ref) for the line profiles. Other keywords are ignored. O
 """
 function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; bfinterp::Integer = 1,
                profiles::Union{Nothing,LineProfiles} = nothing, kw...)
-    if profiles === nothing && any(k -> isline(atoms.transitions[k]) && !isempty(freq.span[k]), eachindex(freq.span))
-        profiles = tabulate(spec, atoms, compose(spec; kw..., nd = length(model.dm)), model, freq; kw...)
-    end
+    profiles = supply(profiles, spec, atoms, model, freq; kw...)
     first(trace(method, spec, atoms, tabulate(atoms, freq; bfinterp), model; profiles, kw...))
+end
+
+# the line profiles that a solution needs: those given, or else those of the model if the grid has lines
+supply(profiles::LineProfiles, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; kw...) = profiles
+
+function supply(::Nothing, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; kw...)
+    any(!isempty, freq.span) || return nothing
+    tabulate(spec, atoms, compose(spec; kw..., nd = length(model.dm)), model, freq; kw...)
 end
 
 # the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with

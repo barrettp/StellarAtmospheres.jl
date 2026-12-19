@@ -1727,6 +1727,83 @@ end
     end
 end
 
+@testset "Line rates" begin
+    S = StellarAtmospheres
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nc.7"), Model)
+    grid = sample(spec, a; kw...)
+    all_ = tabulate(spec, a, abund, model, grid; kw...)
+    freq, profiles = select(Feautrier(), spec, a, model, grid, all_; kw...)
+    pairs = Dict((t.lower, t.upper) => k for (k, t) in enumerate(a.transitions))
+    reference = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "rates.txt"))))
+    with(m, pop) = Model(m.dm, m.temp, m.elec, m.dens; totn = m.totn, zd = m.zd, popul = pop)
+
+    # the largest differences of the rates R and populations from those that TLUSTY lists for a case and iteration
+    function compare(case, iteration, R, pop)
+        theirs = filter(l -> l[2] == case && l[3] == string(iteration), reference)
+        rates, populations = Float64[], Float64[]
+        for l in theirs
+            if l[1] == "R"
+                id, i, j = parse.(Int, l[4:6])
+                k = pairs[(i, j)]
+                push!(rates, abs(R.up[k, id] / parse(Float64, l[7]) - 1),
+                      abs(R.down[k, id] / parse(Float64, l[8]) - 1))
+            else
+                id, i = parse.(Int, l[4:5])
+                p = parse(Float64, l[6])
+                push!(populations, p == 0 ? abs(pop[i, id]) : abs(pop[i, id] / p - 1))
+            end
+        end
+        length(rates), maximum(rates), maximum(populations)
+    end
+
+    @testset "against TLUSTY" begin
+        for (case, iterations, count_, options) in (("default", 2, 1044, (;)), ("plain", 1, 1044, (; precond = 0)))
+            m, previous = model, nothing
+            for iteration in 1:iterations
+                R = irradiate(Feautrier(), spec, a, m, freq; previous, profiles, kw..., options...)
+                pop = populate(a, abund, m, R; kw..., options...)
+                n, rates, populations = compare(case, iteration, R, pop)
+                @test n == count_ && rates < 1e-7
+                @test populations < 1e-7
+                m, previous = with(m, pop), R
+            end
+        end
+    end
+
+    @testset "merged superlines" begin
+        # the profiles that TLUSTY would store if it used the right index; its other profiles as they are
+        fixed = behaviour(() -> tabulate(spec, a, abund, model, grid; kw...), Corrected())
+        _, stored = select(Feautrier(), spec, a, model, grid, fixed; kw...)
+        σ = copy(profiles.σ)
+        super = [e for e in eachindex(profiles.line)
+                 if a.transitions[profiles.transitions[profiles.line[e]]].data.superline !== nothing]
+        σ[super, :] = stored.σ[super, :]
+        mixed = LineProfiles(profiles.transitions, profiles.start, profiles.line, σ)
+        R = irradiate(Feautrier(), spec, a, model, freq; profiles = mixed, kw...)
+        pop = populate(a, abund, model, R; kw...)
+        n, rates, populations = compare("superlines", 1, R, pop)
+        @test n == 18 && rates < 1e-4                   # the mesh of a superline ends at another point
+        @test populations < 1e-6
+    end
+
+    @testset "what the rates hold" begin
+        R = irradiate(Feautrier(), spec, a, model, freq; profiles, kw...)
+        lines = findall(isline, a.transitions)
+        radiative = filter(k -> a.transitions[k].mode != 0, lines)
+        @test radiative == sort(profiles.transitions)
+        @test all(iszero, R.up[setdiff(lines, radiative), :])          # collisions only
+        @test all(!iszero, R.up[radiative, 35])
+        # the linearized equations do not have these lines yet
+        @test_throws ArgumentError integrate(Feautrier(), spec, a, abund, model, freq; kw...)
+        # without profiles those of the model are computed, unselected
+        @test irradiate(Feautrier(), spec, a, model, grid; kw...).up ==
+              irradiate(Feautrier(), spec, a, model, grid; profiles = all_, kw...).up
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())

@@ -66,8 +66,9 @@ The line profiles are stored in single precision under `Tlusty208()`, as TLUSTY 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
 iterations of complete linearization to a converged model without convection, in LTE and in non-LTE with continua.
-The formal solution includes the opacity of explicit lines, chosen as TLUSTY chooses them; the radiative rates and the
-linearized equations of lines that are not in detailed balance are not implemented.
+The formal solution includes the opacity of explicit lines, chosen as TLUSTY chooses them, and the radiative rates and
+statistical equilibrium include lines that are not in detailed balance. Their linearized equations, and so their
+iterations to a converged model, are not implemented.
 
 ```julia
 using StellarAtmospheres
@@ -251,9 +252,11 @@ pop = populate(atoms, abund, model, radiative)                  # statistical eq
 preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = 0`.
 `populate` solves the rate equations of each element with the conservation of its atoms, as `STEQEQ` does, and leaves
 out the ions that are negligible at a depth. Passing the rates of the iteration before to `irradiate` (`previous`)
-repeats TLUSTY's lambda iteration. On the hhe case the rates and populations of two such iterations from the LTE model
-agree with TLUSTY to 1e-7, the accuracy of its radiation field. The radiative rates of lines that are not in detailed
-balance, levels forced to LTE and the other choices of reference level (`refmode`) are not implemented.
+repeats TLUSTY's lambda iteration. Lines with points on the frequency grid have rates too, from `profiles`, or else from
+the profiles of the model; for those that TLUSTY takes, pass the grid and profiles that `select` returns. On the hhe case
+the rates and populations of two iterations agree with TLUSTY to 1e-7, the accuracy of its radiation field, both with
+its lines in detailed balance, from the LTE model, and with all 137 of them, from the model that the line iterations
+start from. Levels forced to LTE and the other choices of reference level (`refmode`) are not implemented.
 
 For a non-LTE `spec`, `integrate` takes as variables the total populations of the level groups of `lump(atoms)`, which
 are the levels of an ion with the same group code in its data file (19 groups of the 39 levels in the hhe case). The

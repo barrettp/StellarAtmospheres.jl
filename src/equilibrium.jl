@@ -212,7 +212,7 @@ The sums over frequency of the linearized equilibrium equations of the `model`: 
 the radiation field, and from them the radiative equilibrium, the radiative force, the Rosseland depth at which the
 form of the radiative equilibrium changes and, unless `spec` is LTE, the radiative rates and their derivatives
 (subroutines `ALIST2`, `ALIFR1` and `ROSSTD` of TLUSTY in its first iteration). A non-LTE model must have its lines in
-detailed balance, as for [`irradiate`](@ref).
+detailed balance: the linearized equations do not yet have the lines that [`irradiate`](@ref) gives rates.
 
 The keywords are those of [`solve`](@ref)`(Feautrier(), spec, …)`, and `τdiv` (the differential form of the radiative
 equilibrium applies below this Rosseland depth) and `lowerboundary` (the number of depths at the bottom without the
@@ -246,7 +246,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     spec.lte || all(t -> !isline(t) || t.mode == 0, atoms.transitions) ||
-        throw(ArgumentError("the radiative rates of lines are not implemented yet"))
+        throw(ArgumentError("the linearized equations of lines that are not in detailed balance are not implemented yet"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
     radiationpressure == 1 || throw(ArgumentError("only radiationpressure = 1 is implemented"))
