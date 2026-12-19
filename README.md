@@ -50,8 +50,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 ## Status
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
-as is the LTE-grey starting model of a star without molecules. Radiative transfer and the iterations to a converged
-model are not implemented yet.
+as are the LTE-grey starting model of a star without molecules and the solution of the transfer equation for it. The
+iterations to a converged model are not implemented yet.
 
 ```julia
 using StellarAtmospheres
@@ -145,6 +145,14 @@ Irwin partition functions, read from `data/irwin_bc.dat` (or `irwin_orig.dat` fo
 temperature: the cubic for the gradient is ill conditioned, and two gfortran builds of TLUSTY differ from each other by
 the same amount. Turbulent pressure, molecules (`ifmol`), the given mass scale
 (`idgrey = 3`), external irradiation and cool atmospheres are not implemented.
+
+`solve(Feautrier(), spec, atoms, model, freq)` solves the radiative transfer equation of a model at all the frequencies
+of the grid, as `RTEFR1` does with its default settings: a `Radiation` with the mean intensity, the Eddington factor and
+the diagonal approximate lambda operator at every frequency and depth, and the flux at the surface. The angle points are
+`Angles(nμ)`. For the model that the LTE stage of the hhe case starts from, it agrees with TLUSTY to 1e-8. That is the
+accuracy of the method itself: the Feautrier system is ill conditioned at small optical depths, and both programs differ
+from a high-precision solution by a few times 1e-9. Other formal solvers, external irradiation and disks are not
+implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
