@@ -1,0 +1,50 @@
+# Bugs and limitations
+
+Bugs of this package belong in its [issue tracker](https://github.com/barrettp/StellarAtmospheres.jl/issues). This page
+lists what is known about the program that it ports, and what the port does not do yet.
+
+## Slips of TLUSTY
+
+Each row is something that TLUSTY 208 does, and what the code does by default (`Corrected()`). `Tlusty208()` reproduces
+the program; see [Design](design.md).
+
+| `Tlusty208()` | `Corrected()` |
+| :--- | :--- |
+| Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
+| cross-sections and scattering and molecular opacities are rounded to single precision | double precision |
+| the middle Simpson weight of the frequency grid uses the single-precision `4./3.` | double precision |
+| a merged superline has its first point twice and its ends at its limits, because `0.99999999` is a single-precision literal (`sample`) | just inside its limits |
+| on a frequency grid without edges or lines (`ntail ≤ 0`), Simpson's correction of the weights goes over the grid twice and one point past its end | once |
+| the lower pressure point of the convective derivatives is displaced by `dift` | by `difp` |
+| a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
+| the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
+| the linearized equations (`integrate`, `differentiate`) have a Klein-Nishina correction of the electron scattering, which the formal solutions of the lambda iterations and the sums of the iterations that reuse a matrix (`converge`) do not | Thomson scattering in all |
+| the hydrostatic equilibrium at the surface leaves out how the radiative force changes with the density (`linearize`), because `BHE` never sets two of its switches | included |
+| the test for negligible mean intensities (`radzer`) takes the k-th frequency of the whole grid for the k-th linearized one | the frequency of that point |
+| from the 19th iteration on, one that follows an extrapolation reuses the matrix (`converge`) | every such iteration is complete |
+| the collisional ionization of the merged level of H I has Boltzmann factors of 1, computed with `EH/(1/kT)` (`collide`) | with `EH/kT`: a few percent less |
+| collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
+| the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
+| the derivatives of the rates upward out of a continuum leave out the occupation probability of the upper level (`linearize` in non-LTE) | they keep it, as the rate matrix does |
+| the approximate Stark profile of a He II line with a narrow Doppler core takes the crossover to its wings from whatever was computed before it (`DIVSTR`, `tabulate`): up to 60 per cent in a few profiles, 2 per cent in the mean intensity | its own crossover |
+| the van der Waals width of a Voigt line takes the number of the atom among the explicit ones for its atomic number | the atomic number |
+| the opacity distribution functions of the merged superlines of hydrogen are stored with an index that is never set (`ODFHYD`, `tabulate`), so these lines neither absorb nor emit: with the index corrected, TLUSTY's converged `hhe35nl` model is 516 K (1.6%) hotter at the surface, a difference that falls to 0.1% at a column mass of 0.06 g cm⁻² | stored |
+
+## Not yet ported
+
+| Part | Missing |
+| :--- | :--- |
+| Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
+| Equation of state | the molecular equilibrium of `ifmol > 0`, elements above zinc, the Opacity Project fractions |
+| Level populations | levels of iron-peak superlevels (`Superlevel`) |
+| Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`, `ibf` 50 to 99); evaluating one of these, or a user-defined or unknown switch, throws |
+| Frequency grid | lines with opacity distribution functions (mode 3 or 4, either sign), the grids of opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks, lines with Compton scattering |
+| Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, opacity sampling |
+| LTE-grey model | turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
+| Radiative transfer | other formal solvers, external irradiation, disks |
+| Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
+| Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
+| Linearized equations | the tridiagonal operator; convection and microturbulence; lines that are not in detailed balance, out of LTE |
+| Frequency sums | leaving line frequencies out of the hydrostatic sum where the radiative force is large (`RADPRE`) |
+| Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
+| Other programs | accretion disks, spectrum synthesis (Synspec) |
