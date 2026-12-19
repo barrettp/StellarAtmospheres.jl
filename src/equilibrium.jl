@@ -249,6 +249,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
                  bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
+    spec.object isa Star || throw(ArgumentError("the linearization of accretion disks is not implemented"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
     radiationpressure == 1 || throw(ArgumentError("only radiationpressure = 1 is implemented"))

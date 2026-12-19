@@ -96,19 +96,90 @@ function differentiate(::typeof(planck), ν::Real, T::Real)
 end
 
 """
-    solve(Feautrier(), angles, ν, m, T, ρ, χ, η, σ) -> Radiation
+What closes the transfer equation at the two ends of the depth grid: [`Semiinfinite`](@ref) for a stellar atmosphere,
+[`Midplane`](@ref) for a disk.
+"""
+abstract type Boundary end
+
+"""
+    Semiinfinite()
+
+A stellar atmosphere: the optical depth above the first point is that of the column above it, and at the last point the
+intensity is that of the diffusion approximation.
+"""
+struct Semiinfinite <: Boundary end
+
+"""
+    Midplane()
+
+One side of a disk, from its surface to its central plane: nothing lies above the first point, and the radiation field is
+symmetric about the last one.
+"""
+struct Midplane <: Boundary end
+
+# the boundary of the model of an object
+bound(::Star; kw...) = Semiinfinite()
+
+function bound(::Disk; zsymmetry::Integer = 9, kw...)
+    zsymmetry >= 0 || throw(ArgumentError("disks without symmetry about the central plane (ifz0 < 0) are not implemented"))
+    Midplane()
+end
+
+# the optical depth above the first point, in the vertical direction
+overlying(::Semiinfinite, κ, m) = κ * m / 2
+overlying(::Midplane, κ, m) = zero(κ * m)
+
+# the last row of the Feautrier system for the intensities u, coupled to the row above by a = μ/Δτ
+function terminate!(::Semiinfinite, B, u, D, S, ε, angles, Δτ, Bν, ∂B)
+    μ, w, n = angles.μ, angles.w, length(angles)
+    nd = size(u, 2)
+    for i in 1:n                                 # the diffusion approximation
+        a = μ[i] / Δτ
+        b = 1 / (2a)
+        for j in 1:n
+            B[i, j] = -ε * w[j] * b - a * D[i, j, nd-1]
+        end
+        B[i, i] += a + b + 1
+        u[i, nd] = b * S + Bν + μ[i] * ∂B + a * u[i, nd-1]
+    end
+end
+
+function terminate!(::Midplane, B, u, D, S, ε, angles, Δτ, Bν, ∂B)
+    μ, w, n = angles.μ, angles.w, length(angles)
+    nd = size(u, 2)
+    for i in 1:n                                 # no flux through the central plane, to second order in Δτ
+        a = μ[i] / Δτ
+        b = 1 / (2a)
+        for j in 1:n
+            B[i, j] = -ε * w[j] * b - a * D[i, j, nd-1]
+        end
+        B[i, i] += a + b
+        u[i, nd] = b * S + a * u[i, nd-1]
+    end
+end
+
+# the last row of the system for the mean intensity, (a, b, s), with h = 1/Δτ and the Eddington factors
+function terminate(::Semiinfinite, h, fKabove, fK, fH, s, Bν, ∂B)
+    2h^2 * fKabove, 1 + 2h * fH + 2h^2 * fK, s + h * (Bν + 2 * ∂B / 3)
+end
+
+terminate(::Midplane, h, fKabove, fK, fH, s, Bν, ∂B) = 2h^2 * fKabove, 1 + 2h^2 * fK, s
+
+"""
+    solve(Feautrier(), angles, ν, m, T, ρ, χ, η, σ; boundary = Semiinfinite()) -> Radiation
 
 The radiation field at frequency `ν` (subroutine `RTEFR1`) of an atmosphere with column masses `m`, temperatures `T`
 and densities `ρ` at its depth points, from the surface down, with the extinction `χ` (absorption less stimulated
 emission plus scattering), the thermal emissivity `η` and the scattering coefficient `σ`, per cm³. No radiation falls
-on the surface; at the bottom the intensity is that of the diffusion approximation.
+on the surface. With `boundary = Semiinfinite()` the intensity at the bottom is that of the diffusion approximation;
+with [`Midplane`](@ref) the last point is the central plane of a disk.
 
 A first solution for the intensities at each of the `angles` gives the Eddington factors. A second one, for the mean
 intensity with these factors, has the scattered part of the first mean intensity in its source function (`ilmcor = 3`),
 and gives the approximate lambda operator.
 """
 function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::AbstractVector, ρ::AbstractVector,
-               χ::AbstractVector, η::AbstractVector, σ::AbstractVector)
+               χ::AbstractVector, η::AbstractVector, σ::AbstractVector; boundary::Boundary = Semiinfinite())
     nd = length(m)
     nd >= 3 || throw(ArgumentError("the transfer equation needs at least three depth points"))
     all(v -> length(v) == nd, (T, ρ, χ, η, σ)) || throw(DimensionMismatch("all depth columns must have $nd points"))
@@ -118,7 +189,7 @@ function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::Abst
     ε = R[σ[i] / χ[i] for i in 1:nd]                                   # scattering fraction
     κ = R[χ[i] / ρ[i] for i in 1:nd]                                   # extinction per gram
     Δτ = R[(m[i+1] - m[i]) / 2 * (κ[i+1] + κ[i]) for i in 1:nd-1]
-    τ₀ = κ[1] * m[1] / 2                                               # optical depth above the first point
+    τ₀ = overlying(boundary, κ[1], m[1])                               # optical depth above the first point
     Bν = planck(ν, T[nd])
     ∂B = (Bν - planck(ν, T[nd-1])) / Δτ[nd-1]
 
@@ -161,15 +232,7 @@ function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::Abst
         ldiv!(F, view(D, :, :, id))
         ldiv!(F, view(u, :, id))
     end
-    for i in 1:n                                 # lower boundary: the diffusion approximation
-        a = μ[i] / Δτ[nd-1]
-        b = 1 / (2a)
-        for j in 1:n
-            B[i, j] = -ε[nd] * w[j] * b - a * D[i, j, nd-1]
-        end
-        B[i, i] += a + b + 1
-        u[i, nd] = b * S[nd] + Bν + μ[i] * ∂B + a * u[i, nd-1]
-    end
+    terminate!(boundary, B, u, D, S[nd], ε[nd], angles, Δτ[nd-1], Bν, ∂B)
     ldiv!(lu!(B), view(u, :, nd))
     for id in nd-1:-1:1
         mul!(view(u, :, id), view(D, :, :, id), view(u, :, id + 1), true, true)
@@ -195,10 +258,7 @@ function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::Abst
         c[id] = γ * fK[id+1]
         b[id] = (α + γ) * fK[id] + 1
     end
-    h = 1 / Δτ[nd-1]
-    a[nd] = 2h^2 * fK[nd-1]
-    b[nd] = 1 + 2h * fHlower + 2h^2 * fK[nd]
-    s[nd] += h * (Bν + 2 * ∂B / 3)
+    a[nd], b[nd], s[nd] = terminate(boundary, 1 / Δτ[nd-1], fK[nd-1], fK[nd], fHlower, s[nd], Bν, ∂B)
 
     d, J, z = zeros(R, nd), zeros(R, nd), zeros(R, nd)      # J[i] = J′[i] + d[i] J[i+1], z the inverse pivots
     z[1] = 1 / b[1]
@@ -228,13 +288,14 @@ end
 The radiation field at the frequencies `ν`, for matrices (frequency, depth) `χ`, `η` and `σ`.
 """
 function solve(method::Feautrier, angles::Angles, ν::AbstractVector, m::AbstractVector, T::AbstractVector,
-               ρ::AbstractVector, χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix)
+               ρ::AbstractVector, χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix;
+               boundary::Boundary = Semiinfinite())
     nν, nd = length(ν), length(m)
     size(χ) == size(η) == size(σ) == (nν, nd) || throw(DimensionMismatch("expected $nν frequencies at $nd depths"))
     J, fK, Λ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     fH, fHlower, H, q₀ = zeros(nν), zeros(nν), zeros(nν), zeros(nν)
     for ij in 1:nν
-        r = solve(method, angles, ν[ij], m, T, ρ, view(χ, ij, :), view(η, ij, :), view(σ, ij, :))
+        r = solve(method, angles, ν[ij], m, T, ρ, view(χ, ij, :), view(η, ij, :), view(σ, ij, :); boundary)
         J[ij, :], fK[ij, :], Λ[ij, :] = r.J, r.fK, r.Λ
         fH[ij], fHlower[ij], H[ij], q₀[ij] = r.fH, r.fHlower, r.H, r.q₀
     end
@@ -243,7 +304,6 @@ end
 
 # the settings of the formal solution for which only one value is implemented
 function restrict(spec::Spec; scheme, lowerbc, λcorrection, ali, Trad)
-    spec.object isa Star || throw(ArgumentError("the radiative transfer of accretion disks is not implemented"))
     scheme == 0 || throw(ArgumentError("only the Feautrier method (isplin = 0) is implemented"))
     0 < lowerbc < 4 || throw(ArgumentError("lower boundary condition ibc = $lowerbc is not implemented"))
     λcorrection == 3 || throw(ArgumentError("Λ* correction ilmcor = $λcorrection is not implemented"))
@@ -255,7 +315,7 @@ end
 function choose(spec::Spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
     (; ffedge = ifmoff > 0, bergfc, irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
-     ioph2p = spec.object.teff > 15000 ? 0 : h2plus)
+     ioph2p = foresee(behaviour(), spec.object) > 15000 ? 0 : h2plus)
 end
 
 """
@@ -296,7 +356,8 @@ function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
 
     χ, η, σ = opacify(atoms, table, model; profiles, sources...)
-    solve(method, Angles(nμ), table.ν, model.dm, model.temp, model.dens, χ, η, σ), χ
+    boundary = bound(spec.object; kw...)
+    solve(method, Angles(nμ), table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary), χ
 end
 
 # the extinction, thermal emissivity and scattering coefficient of a model, matrices (frequency, depth)

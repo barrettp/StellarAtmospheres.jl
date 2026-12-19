@@ -105,6 +105,34 @@ function neutralize(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real =
     equilibrate(c, id, T, N, anerel)[1:5]
 end
 
+"A mass density (g cm⁻³), to solve for the electron density at fixed density instead of fixed particle number."
+struct Density{T<:Real}
+    ρ::T
+end
+
+const DENSITY_TOLERANCE = 1e-5
+const DENSITY_ITERATIONS = 30
+
+"""
+    neutralize(c::Abundances, id, T, Density(ρ), anerel) -> (N, ne, anerel)
+
+The particle density `N`, electron density and `ne / N` of a gas of mass density `ρ` at temperature `T` (`RHONEN`):
+the mean mass per particle is iterated together with the electron density.
+"""
+function neutralize(c::Abundances, id::Integer, T::Real, d::Density, anerel::Real)
+    hmass = constants().HMASS
+    μ = c.wmm[id] * (1 - anerel) / hmass          # mass per particle in units of that of hydrogen
+    N = ne = 0.0
+    for it in 1:DENSITY_ITERATIONS
+        N = d.ρ / μ / hmass
+        guess, previous = anerel * N, μ
+        ne, anerel, ah = neutralize(c, id, T, N, anerel)
+        μ = c.wmy[id] * ah / N
+        abs((ne - guess) / guess) < DENSITY_TOLERANCE && abs((μ - previous) / previous) < DENSITY_TOLERANCE && break
+    end
+    N, ne, anerel
+end
+
 # `neutralize` with the stage fractions `rr` of the last Saha iteration as sixth value, and the number density,
 # partition function and logarithmic derivative of H₂ as seventh
 function equilibrate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0)

@@ -104,7 +104,7 @@ called with all the keywords of a keyword file. An explicit H⁻ ion in `spec` s
 Not implemented: turbulent pressure in the convective model, the depth scale `idgrey = 3`, external irradiation, models cooler than
 the limits of [`neutralize`](@ref) and [`absorb`](@ref), and opacity tables.
 """
-function solve(spec::Spec{T}, atoms::Atoms, abund::Abundances, freq::Frequencies;
+function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Frequencies;
                  nd::Integer = 70, greynd::Integer = 0, τ₁::Real = 1e-7, τₙ::Real = 316.0, depthmode::Integer = 0,
                  hmix::Real = -1.0, turbpressure::Integer = 1, ξ::Real = 0.0, table::Integer = 0, Trad::Real = 0.0,
                  albedo::Real = 0.0, ionization0::Real = 1.0, radiationpressure::Integer = 1, κR₀::Real = 0.4,
@@ -112,7 +112,6 @@ function solve(spec::Spec{T}, atoms::Atoms, abund::Abundances, freq::Frequencies
                  δP::Real = 0.01, fixmass::Integer = 1, popzero::Real = 1e-20, bergfc::Real = 1.0, ifmoff::Integer = 0,
                  hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
                  h2plus::Integer = 1, topdepth::Integer = 31, Tsurf::Real = 0.0, mltype::Integer = 1, kw...) where {T}
-    spec.object isa Star || throw(ArgumentError("the LTE-grey model of accretion disks is not implemented"))
     star = spec.object
     hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
     aconml, bconml, cconml = mix(mltype)

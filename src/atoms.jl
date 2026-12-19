@@ -184,8 +184,7 @@ level energy units and defaults, the frequency window (`frlmin`, `frlmax`) and t
 that switch lines off, the hydrogen-line profile modes (`ihydpr`), the opacity-table treatment (`ioptab`),
 the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the hydrogen continua.
 
-The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, which has no
-single `Teff`, it stays 0.
+The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, the `Teff` of its annulus.
 """
 function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Integer = 0, sampling::Integer = 0,
                hydrogenprofile::Integer = 0, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0, νlmin::Real = 1e13,
@@ -193,8 +192,8 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
     sampling = spec.ltgrey ? 0 : sampling                     # NSTPAR: no opacity sampling for the LTE-grey model
     frlmin = scale(νlmin, FREQUENCY_UNIT_LINE)
     frlmax = scale(νlmax, FREQUENCY_UNIT_CONTINUUM)
-    frlmax == 0 && (frlmax = max(FREQUENCY_UNIT_TEFF * νlinemax * (spec.object isa Star ? spec.object.teff : 0.0), FREQUENCY_LYMAN))
-    teff = spec.object isa Star ? spec.object.teff : 0.0
+    frlmax == 0 && (frlmax = max(FREQUENCY_UNIT_TEFF * νlinemax * foresee(behaviour(), spec.object), FREQUENCY_LYMAN))
+    teff = emit(spec.object)
     ions = tabulate(spec)
     explicit = [i for i in spec.ions if i.ilast == 0]
     nlev = isempty(ions) ? 0 : ions[end].nnext

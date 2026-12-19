@@ -30,6 +30,9 @@ the program; see [Design](design.md).
 | the profiles of the lines are computed once, from the model that the iterations start with (`converge`): recomputing them changes the converged `hhe35nl` model by up to 0.5% in temperature and densities and 33% in some populations | from every model |
 | the van der Waals width of a Voigt line takes the number of the atom among the explicit ones for its atomic number | the atomic number |
 | the opacity distribution functions of the merged superlines of hydrogen are stored with an index that is never set (`ODFHYD`, `tabulate`), so these lines neither absorb nor emit: with the index corrected, TLUSTY's converged `hhe35nl` model is 516 K (1.6%) hotter at the surface, a difference that falls to 0.1% at a column mass of 0.06 g cm⁻² | stored |
+| for a disk, the largest line frequency (`frlmax`) is set, and the H₂⁺ and other molecular opacities of hot stars are kept, as if its effective temperature were 0, which it is until `INPDIS` has run; lines above 3.288×10¹⁵ Hz, such as the Lyman lines of He II, are left out | set from the disk's temperature |
+| the grey disk model divides the surface Eddington factor by 0.57753 where the other terms have 0.57735 for 1/√3 | 1/√3 in all |
+| the grey disk model corrects its temperatures although `Tdisk` gives them, and ends in not-a-numbers | isothermal |
 
 ## Not yet ported
 
@@ -39,13 +42,14 @@ the program; see [Design](design.md).
 | Equation of state | the molecular equilibrium of `ifmol > 0`, elements above zinc, the Opacity Project fractions |
 | Level populations | levels of iron-peak superlevels (`Superlevel`) |
 | Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`, `ibf` 50 to 99); evaluating one of these, or a user-defined or unknown switch, throws |
-| Frequency grid | lines with opacity distribution functions (mode 3 or 4, either sign), the grids of opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`) and of accretion disks, lines with Compton scattering |
+| Frequency grid | lines with opacity distribution functions (mode 3 or 4, either sign), the grids of opacity-table and opacity-sampling models (`ioptab > 0`, `ispodf ≥ 1`), lines with Compton scattering |
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, opacity sampling |
 | LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
-| Radiative transfer | other formal solvers, external irradiation, disks |
+| Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
+| Accretion disks | the linearized equations and the iterations to a converged model, line profiles, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
 | Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator; convection and microturbulence |
 | Frequency sums | leaving line frequencies out of the hydrostatic sum where the radiative force is large (`RADPRE`) |
 | Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
-| Other programs | accretion disks, spectrum synthesis (Synspec) |
+| Other programs | spectrum synthesis (Synspec) |

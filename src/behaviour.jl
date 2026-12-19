@@ -1,8 +1,8 @@
 # Where TLUSTY 208 departs from what it evidently means to compute, the code can do either. Which one is a setting of
 # its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
 # Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
-# `rescale` (atoms.jl), `edge` (opacity.jl) and `displace` (convection.jl), and `store`, `reckon`, `recount` and
-# `redirect` below.
+# `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee` (disk.jl) and `project` and `hold`
+# (slab.jl), and `store`, `reckon`, `recount` and `redirect` below.
 
 """
     Behaviour
@@ -27,7 +27,11 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - the Boltzmann factors in the collisional ionization of the merged level of hydrogen are computed with `EH/(1/kT)`
   instead of `EH/kT`, and so are 1;
 - collisional excitation of hydrogen into the merged level also counts as ionization;
-- the collisional rate into an averaged n = 2 level of He I is taken from the ground state, whatever the lower level.
+- the collisional rate into an averaged n = 2 level of He I is taken from the ground state, whatever the lower level;
+- for a disk, the largest line frequency and the switch-off of the molecular opacities of hot stars are decided before
+  its effective temperature is known, as if it were 0;
+- the surface Eddington factor of the grey disk model is computed with 0.57753 in place of 1/√3;
+- the temperatures of the grey disk model are corrected even when `Tdisk` gives them.
 """
 struct Tlusty208 <: Behaviour end
 
@@ -38,7 +42,8 @@ The default. Sc II has its own table; values keep double precision; the pressure
 charge scaling is applied once to a cross-section at threshold, so that a continuum without a threshold takes that of
 the one before it unchanged; the pseudo-continuum of a hydrogen level above the third ends at the edge of its own
 transition; the Boltzmann factors of the merged level use `EH/kT`; excitation into the merged level is counted once;
-and the rate into an averaged n = 2 level of He I is from its own lower level.
+the rate into an averaged n = 2 level of He I is from its own lower level; the defaults that depend on the effective
+temperature of a disk use it; the grey disk model uses 1/√3 throughout; and a given `Tdisk` makes it isothermal.
 """
 struct Corrected <: Behaviour end
 
