@@ -11,17 +11,7 @@ const GFREE_G3 = (5.7917786e-1, 3.7542343e-2, 1.3983474e-5)
 const GFREE_G4 = (3.4169006e-1, 1.1852264e-2)
 const GFREE_G5 = (6.70e-3, 1.12e-2)
 
-# He⁻ free-free absorption (OPADD): the coefficients of 1/ν⁰, 1/ν and 1/ν² in the three terms
-const HEMINUS_FF = ((3.397e-46, -5.216e-31, 7.039e-15), (-4.116e-42, 1.067e-26, 8.135e-11), (5.081e-37, -8.724e-23, -5.659e-8))
-
-# Rayleigh scattering by H I (OPADD) and by He I: the fits and the frequencies above which they stay constant
-const RAYLEIGH_H = (5.799e-13, 1.422e-6, 2.784)
-const RAYLEIGH_H_MAX = 2.463e15
-const RAYLEIGH_HE = (degrade(5.484e-14), degrade(2.44e5), degrade(5.94e10), degrade(2.90e5))
-const RAYLEIGH_HE_MAX = degrade(5.150e15)
-
 const MEGABARN = 1e-18               # cm² per 10⁻¹⁸ cm², the unit of the tabulated cross-sections
-const GAUNT_MAX_N = 10               # the hydrogenic levels above this one have a Gaunt factor of one
 const HEPHOT_EDGE = -0.001           # tolerance of the threshold in log10 frequency (HEPHOT)
 const HELIUM_WEIGHT_TOLERANCE = 0.01 # added to the statistical weight before it is truncated to an integer
 const PSEUDO_CONTINUUM_WIDTH = degrade(0.95)   # the Gaunt factor of the hydrogenic cross-section is interpolated between this fraction of the edge and the edge
@@ -294,15 +284,15 @@ function Base.merge(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVe
     K = constants()
     ph2, ehb = K.SIH0 * 2.0, K.EH_K_SP
     merged = [i for (i, l) in enumerate(atoms.levels) if l.mode isa MergedLevel]
-    sgm = zeros(NLMX, length(merged))
+    sgm = zeros(MAXLEVEL, length(merged))
     for (m, ii) in enumerate(merged)
         ch = Float64(atoms.ions[atoms.levels[ii].ion].iz)^2
         ii0 = atoms.levels[ii-1].n + 1
         ex = ehb * ch * (1 / T)
-        s = [exp(ex / (i * i)) * wnhint[i] / Float64(i)^3 for i in ii0:NLMX]
+        s = [exp(ex / (i * i)) * wnhint[i] / Float64(i)^3 for i in ii0:MAXLEVEL]
         sums = reverse(cumsum(reverse(s)))
         sgem = ph2 * ch * ch / g[ii]
-        for i in 1:NLMX
+        for i in 1:MAXLEVEL
             sgm[i, m] = (i < ii0 ? sums[1] : sums[i-ii0+1]) * sgem
         end
     end
@@ -381,7 +371,7 @@ function absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::Abstra
             fr < tr.νcut && (σ = 0.0)
             if levels[ii].mode isa MergedLevel
                 isu = trunc(Int, sqrt(frch(ii) * frinv)) + 1
-                isu <= NLMX || throw(ArgumentError("frequency $fr is too low for the merged level $ii"))
+                isu <= MAXLEVEL || throw(ArgumentError("frequency $fr is too low for the merged level $ii"))
                 σ = sgm[isu, imrg[ii]] * fr3inv
             end
             σ <= 0 && continue

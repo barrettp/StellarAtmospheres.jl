@@ -72,7 +72,7 @@ end
 One record of the ion table. A record with `ilast == 0` is an explicit ion of the element with atomic number
 `atom` and charge `charge` (0 = neutral), with `nlevels` levels read from `file`. A record with `ilast > 0`
 is the highest ionization stage of an element, a single level whose statistical weight is `ilast`.
-`extra` is `nothing`, an [`UpperSum`](@ref) or an [`ODFSpec`](@ref). A negative number of levels in the deck
+`extra` is `nothing`, an [`UpperSum`](@ref) or an [`ODFSpec`](@ref). A negative number of levels in the input file
 (`lte = true`) keeps all levels of the ion in LTE.
 """
 struct IonSpec{E}
@@ -147,14 +147,14 @@ end
 
 Complete specification of a TLUSTY run: the object (`Star` or `Disk`), the LTE and grey-start flags, the
 chemical elements and the explicit ions. This is what the `.5` input file of the Fortran code contains, without the
-keywords, which are arguments of the functions that use them (see `parse(Keywords, text)`). The optional parts of the deck
+keywords, which are arguments of the functions that use them (see `parse(Keywords, text)`). The optional parts of the input file
 are `changes` (population mapping from an old model), `blanketing` and `grid`.
 """
 struct Spec{T<:Real,O<:Object}
     object::O
     lte::Bool
     ltgrey::Bool
-    keywordfile::String          # name of the keyword file as given in the deck ("" if none)
+    keywordfile::String          # name of the keyword file as given in the input file ("" if none)
     nfread::Int
     iabset::Int
     pfmode::Int                  # 2 if the number of atoms was given as a negative number, else 0

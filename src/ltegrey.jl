@@ -81,7 +81,7 @@ function interpolate(x::AbstractVector, y::AbstractVector, xx::AbstractVector, n
 end
 
 """
-    solve(spec, atoms, chem, freq) -> Model
+    solve(spec, atoms, abund, freq) -> Model
 
 The LTE-grey model atmosphere that starts a TLUSTY run (`LTEGR`): temperature from the grey law with the Hopf
 function, and the hydrostatic equation integrated on a logarithmic Rosseland-depth scale by a predictor-corrector
@@ -97,13 +97,13 @@ With `hmix0 > 0` the temperature of the convectively unstable layers is correcte
 The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `nd`, `greynd`, `τ₁`, `τₙ`, `depthmode`,
 `hmix`, `turbpressure`, `ξ`, `table`, `Trad`, `albedo`, `ionization0`, `radiationpressure`, `κR₀`, `nconv`, `logderivatives`,
 `entropy`, `δTderiv`, `δP`, `fixmass`, `popzero`, `bergfc`, `ifmoff`, `hminus`, `heminus`, `rayleighH`, `rayleighHe`, `h2plus`,
-`topdepth`, `Tsurf` and `mltype`. Other keywords are ignored, so `solve(spec, atoms, chem, freq; keywords...)` can be
+`topdepth`, `Tsurf` and `mltype`. Other keywords are ignored, so `solve(spec, atoms, abund, freq; keywords...)` can be
 called with all the keywords of a keyword file. An explicit H⁻ ion in `spec` switches `hminus` off.
 
 Not implemented: turbulent pressure in the convective model, the depth scale `idgrey = 3`, external irradiation, models cooler than
 the limits of [`neutralize`](@ref) and [`absorb`](@ref), and opacity tables.
 """
-function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
+function solve(spec::Spec{T}, atoms::Atoms, abund::Abundances, freq::Frequencies;
                  nd::Integer = 70, greynd::Integer = 0, τ₁::Real = 1e-7, τₙ::Real = 316.0, depthmode::Integer = 0,
                  hmix::Real = -1.0, turbpressure::Integer = 1, ξ::Real = 0.0, table::Integer = 0, Trad::Real = 0.0,
                  albedo::Real = 0.0, ionization0::Real = 1.0, radiationpressure::Integer = 1, κR₀::Real = 0.4,
@@ -123,7 +123,7 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
 
     nd0 = nd
     nd = greynd == 0 ? nd0 : greynd
-    nd <= length(chem.wmm) || throw(ArgumentError("the grey model has more depth points than the abundance tables"))
+    nd <= length(abund.wmm) || throw(ArgumentError("the grey model has more depth points than the abundance tables"))
     grav = weigh(star)
     teff = star.teff
     K = constants()
@@ -157,7 +157,7 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
     function rosseland(id, Tm, ne, rho)
         wop, wn = weigh(atoms, ne, Tm; bergfc = bergfc)
         sbf, _, g = balance(atoms, ne, Tm, wn)
-        pop = populate(atoms, chem, id, ne, Tm, rho / chem.wmm[id]; bergfc = bergfc, popzer = popzero)
+        pop = populate(atoms, abund, id, ne, Tm, rho / abund.wmm[id]; bergfc = bergfc, popzer = popzero)
         c = absorb(atoms, freq.ν, Tm, ne, pop, wop, wn, g, sbf; ffedge = ifmoff > 0, bergfc = bergfc,
                       irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
                       ioph2p = star.teff > 15000 ? 0 : h2plus)
@@ -170,8 +170,8 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
         x = hopf0 > 0 ? hopf0 : approximate(taur)
         Tm = (0.75 * t4 * (taur + x))^0.25
         an = p / Tm / bolk
-        ne, anerel, = neutralize(chem, id, Tm, an, anerel)
-        rho = chem.wmm[id] * (an - ne)
+        ne, anerel, = neutralize(abund, id, Tm, an, anerel)
+        rho = abund.wmm[id] * (an - ne)
         wop, wn = weigh(atoms, ne, Tm; bergfc = bergfc)
         sbf, _, g = balance(atoms, ne, Tm, wn)
         (; T = Tm, ne, rho, abross = rosseland(id, Tm, ne, rho), an)
@@ -216,7 +216,7 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
         temp0[i] = s.T
         elec0[i] = s.ne
         depth[i] = (ptot - prad0) / grav
-        dens0[i] = chem.wmm[i] * (s.an - s.ne)
+        dens0[i] = abund.wmm[i] * (s.an - s.ne)
         ptotal[i] = ptot
         pgs[i] = p
         abrosd[i] = s.abross
@@ -242,7 +242,7 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
         icon0 = zeros(Int, nd)
         errt = CONVECTION_TOLERANCE
         deltc = delt0 = chant0 = pgm = pradm = 0.0
-        mixing(id, t0, pt0, pg0, pr0, ab0, delr) = mix(chem, id, t0, pt0, pg0, pr0, ab0, delr;
+        mixing(id, t0, pt0, pg0, pr0, ab0, delr) = mix(abund, id, t0, pt0, pg0, pr0, ab0, delr;
             hmix = hmix, grav, flux = flxto0, aconml, bconml, cconml,
             dift = δTderiv, difp = δP, ifentr = entropy, anerel)
         for iconit in 1:nconit
@@ -309,16 +309,16 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
                 pgs[id] = pgas
             end
             # new electron density, density, opacity and column mass
-            anerel = elec[1] / (dens[1] / chem.wmm[1] + elec[1])
+            anerel = elec[1] / (dens[1] / abund.wmm[1] + elec[1])
             for id in 1:nd
                 Tk = temp[id]
                 itint = 0
                 while true
                     itint += 1
                     an = pgs[id] / Tk / bolk
-                    ne, anerel, = neutralize(chem, id, Tk, an, anerel)
+                    ne, anerel, = neutralize(abund, id, Tk, an, anerel)
                     elec[id] = ne
-                    dens[id] = chem.wmm[id] * (an - ne)
+                    dens[id] = abund.wmm[id] * (an - ne)
                     abros = rosseland(id, Tk, ne, dens[id])
                     ptold = ptotal[id]
                     if fixmass > 0
@@ -331,10 +331,10 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
                 end
             end
         end
-        totn = dens ./ chem.wmm[1:nd] .+ elec
+        totn = dens ./ abund.wmm[1:nd] .+ elec
         popul = zeros(length(atoms.levels), nd)
         for id in 1:nd
-            popul[:, id] = populate(atoms, chem, id, elec[id], temp[id], dens[id] / chem.wmm[id];
+            popul[:, id] = populate(atoms, abund, id, elec[id], temp[id], dens[id] / abund.wmm[id];
                                        bergfc = bergfc, popzer = popzero)
         end
         return Model(dm, temp, elec, dens; totn, popul)
@@ -344,7 +344,7 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
     tauf, taul, tau2 = τ₁, τₙ, τₙ - 1
     g = spec.grid
     if idepth == 1
-        (g === nothing || g.mode != 1) && throw(ArgumentError("idgrey = 1 needs the depth record of the deck"))
+        (g === nothing || g.mode != 1) && throw(ArgumentError("idgrey = 1 needs the depth record of the input file"))
         tauf, tau2, taul = g.values[1], g.values[2], g.values[3]
     end
     if idepth <= 1
@@ -357,7 +357,7 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
             tauout = [dml0 + (i - 1) * dlgm for i in 1:nd0]
         end
     else
-        (g === nothing || g.mode != 2) && throw(ArgumentError("idgrey = 2 needs the depth record of the deck"))
+        (g === nothing || g.mode != 2) && throw(ArgumentError("idgrey = 2 needs the depth record of the input file"))
         tauout = log.(g.values[1:nd0])
     end
     tauin = log.(tau)
@@ -365,12 +365,12 @@ function solve(spec::Spec{T}, atoms::Atoms, chem::Chemistry, freq::Frequencies;
     temp = interpolate(tauin, temp0, tauout, 3)
     elec = interpolate(tauin, elec0, tauout, 3; logy = true)
     dens = interpolate(tauin, dens0, tauout, 3; logy = true)
-    totn = dens ./ chem.wmm[1:nd0] .+ elec
+    totn = dens ./ abund.wmm[1:nd0] .+ elec
 
     # LTE populations at the final points
     popul = zeros(length(atoms.levels), nd0)
     for id in 1:nd0
-        popul[:, id] = populate(atoms, chem, id, elec[id], temp[id], dens[id] / chem.wmm[id];
+        popul[:, id] = populate(atoms, abund, id, elec[id], temp[id], dens[id] / abund.wmm[id];
                                    bergfc = bergfc, popzer = popzero)
     end
     Model(dm, temp, elec, dens; totn, popul)

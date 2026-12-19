@@ -3,19 +3,18 @@
 
 The continuum frequency grid of an atmosphere model (`INIFRC`): the frequencies `ν` in decreasing order, the
 Simpson quadrature weights `w` for integrals over frequency, `wch` the part of the weights that belongs to
-the intervals (used by the linearization), `ijx` (1 for the end points of Simpson intervals and the
-points next to an ionization edge, 2 for the interior points), `ijfl` the grid point just above the edge of
-each level (0 if the edge is outside the grid), and `ifr0`, `ifr1` the first and last grid point at which
-each continuum transition acts (0 for lines).
+the intervals (used by the linearization). `index` is 1 for the end points of Simpson intervals and the points
+next to an ionization edge, and 2 for the interior points (`IJX` of TLUSTY). `level` has for each level the grid
+point just above its ionization edge, 0 if the edge is outside the grid (`IJFL`). `range` has for each transition the
+grid points at which its continuum acts, empty for lines (`IFR0` and `IFR1`).
 """
 struct Frequencies{T<:Real}
     ν::Vector{T}
     w::Vector{T}
     wch::Vector{T}
-    ijx::Vector{Int}
-    ijfl::Vector{Int}
-    ifr0::Vector{Int}
-    ifr1::Vector{Int}
+    index::Vector{Int}
+    level::Vector{Int}
+    range::Vector{UnitRange{Int}}
 end
 
 Base.length(f::Frequencies) = length(f.ν)
@@ -92,13 +91,13 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
 
     ens = arrange([l.E for l in levels])
     frlev = [levels[ens[nlevel-il+1]].E / constants().PLANCK for il in 1:nlevel]
-    ijfl = zeros(Int, nlevel)
+    level = zeros(Int, nlevel)
 
     nmax = max(nfread, abs(nend) + 1) + 2nlevel + abs(nend) + 8
     ν = zeros(T, nmax)
     wco = zeros(T, nmax)
     wch = zeros(T, nmax)
-    ijx = zeros(Int, nmax)
+    index = zeros(Int, nmax)
 
     ν[1] = νmax <= 0 ? 8e11 * teff : νmax
     il0 = 1
@@ -123,29 +122,29 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         if ntail == -1 || Δνtail == 0
             n1 = nfreqc
             ν[n1] = νmin
-            ijx[1] = ijx[n1] = 1
+            index[1] = index[n1] = 1
             d121 = (ν[1] / ν[n1])^(1 / (n1 - 1))
             for ij in 2:n1-1
                 ν[ij] = ν[ij-1] / d121
-                ijx[ij] = 2
+                index[ij] = 2
             end
             simpson!(2, n1 - 1, ν[1] - ν[2])
         else
             n1 = -ntail
             ν[n1] = Δνtail * ν[1]
-            ijx[1] = ijx[n1] = 1
+            index[1] = index[n1] = 1
             d121 = (ν[1] / ν[n1])^(1 / (n1 - 1))
             for ij in 2:n1-1
                 ν[ij] = ν[ij-1] / d121
-                ijx[ij] = 2
+                index[ij] = 2
             end
             simpson!(2, n1 - 1, ν[1] - ν[2])
             n2 = nfreqc
-            ijx[n1] = ijx[n1+1] = 1
+            index[n1] = index[n1+1] = 1
             d121 = (ν[n1] / νmin)^(1 / (n2 - n1))
             for ij in n1+1:n2
                 ν[ij] = ν[ij-1] / d121
-                ijx[ij] = 2
+                index[ij] = 2
             end
             simpson!(n1 + 1, n2 - 1, ν[n1] - ν[n1+1])
         end
@@ -156,24 +155,24 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         nend1 = nend ÷ 2 + 1
         xend = 1 / (nend1 - 1)
         ν[nend1] = ν[1] - (1 - Δνtail) * (ν[1] - ν[nend])
-        ijx[nend+1] = 1
+        index[nend+1] = 1
 
         # high-frequency tail: a two-part Simpson integration, first from the highest frequency to the division
-        ijx[1] = ijx[nend1] = 1
+        index[1] = index[nend1] = 1
         d121 = icompt > 0 ? (ν[1] / ν[nend1])^xend : xend * (ν[1] - ν[nend1])
         for ij in 2:nend1-1
             ν[ij] = icompt > 0 ? ν[ij-1] / d121 : ν[ij-1] - d121
-            ijx[ij] = 2
+            index[ij] = 2
         end
         simpson!(2, nend1 - 1, ν[1] - ν[2])
 
         # then from the division to the first edge
         if nend1 < nend
-            ijx[nend] = ijx[nend+1] = 1
+            index[nend] = index[nend+1] = 1
             d121 = icompt > 0 ? (ν[nend1] / ν[nend])^xend : xend * (ν[nend1] - ν[nend])
             for ij in nend1+1:nend-1
                 ν[ij] = icompt > 0 ? ν[ij-1] / d121 : ν[ij-1] - d121
-                ijx[ij] = 2
+                index[ij] = 2
             end
             simpson!(nend1 + 1, nend - 1, ν[nend1] - ν[nend1+1])
         end
@@ -185,7 +184,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         wco[nend+1] += haend
         wch[1] = 0
         wch[nend] = haend
-        ijfl[ens[nlevel]] = nend
+        level[ens[nlevel]] = nend
         il0 = nlevel
         νmin <= 0 && (νmin = 1e12)
         frclst = frlev[il0]
@@ -201,24 +200,24 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
                 nfreqc += 2
                 ν[nfreqc-1] = (1 + dfedg) * frclst
                 ν[nfreqc] = (1 - dfedg) * frclst
-                ijx[nfreqc-1] = ijx[nfreqc] = 1
+                index[nfreqc-1] = index[nfreqc] = 1
                 wco[nfreqc] += (ν[nfreqc-1] - ν[nfreqc]) / 2
                 wco[nfreqc-1] += (ν[nfreqc-2] - ν[nfreqc]) / 2
                 wco[nfreqc-2] += (ν[nfreqc-2] - ν[nfreqc-1]) / 2
                 wch[nfreqc-1] = (ν[nfreqc-1] - ν[nfreqc]) / 2
                 wch[nfreqc-2] = (ν[nfreqc-2] - ν[nfreqc-1]) / 2
-                ijfl[ens[nlevel-il0+1]] = nfreqc - 1
+                level[ens[nlevel-il0+1]] = nfreqc - 1
                 for il in il0+1:nlevel
                     ils = ens[nlevel-il+1]
-                    ijfl[ils] = frlev[il] < νmin ? 0 : nfreqc - 1
+                    level[ils] = frlev[il] < νmin ? 0 : nfreqc - 1
                 end
                 d121 = xend * (ν[nfreqc] - νmin)
                 for ij in nfreqc+1:nfreqc+nend-1
                     ν[ij] = ν[ij-1] - d121
-                    ijx[ij] = 2
+                    index[ij] = 2
                     wch[ij] = 0
                 end
-                ijx[nfreqc+nend-1] = 1
+                index[nfreqc+nend-1] = 1
                 for ij in nfreqc+1:2:nfreqc+nend-2
                     wco[ij] = fth * d121
                     wco[ij-1] += third * d121
@@ -233,7 +232,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
             if frc0 > df0
                 nfreqc += 1
                 ν[nfreqc] = frc0
-                ijx[nfreqc] = 2
+                index[nfreqc] = 2
                 wco[nfreqc] += (ν[nfreqc-1] - ν[nfreqc]) / 2
                 wco[nfreqc-1] += (ν[nfreqc-1] - ν[nfreqc]) / 2
                 wch[nfreqc-1] = (ν[nfreqc-1] - ν[nfreqc]) / 2
@@ -241,16 +240,16 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
                 nfreqc += 2
                 ν[nfreqc-1] = frtl
                 ν[nfreqc] = (1 - dfedg) * frlev[il0]
-                ijx[nfreqc-1] = ijx[nfreqc] = 1
+                index[nfreqc-1] = index[nfreqc] = 1
                 wco[nfreqc] += (ν[nfreqc-1] - ν[nfreqc]) / 2
                 wco[nfreqc-1] += (ν[nfreqc-2] - ν[nfreqc]) / 2
                 wco[nfreqc-2] += (ν[nfreqc-2] - ν[nfreqc-1]) / 2
                 wch[nfreqc-1] = (ν[nfreqc-1] - ν[nfreqc]) / 2
                 wch[nfreqc-2] = (ν[nfreqc-2] - ν[nfreqc-1]) / 2
-                ijfl[ens[nlevel-il0+1]] = nfreqc - 1
+                level[ens[nlevel-il0+1]] = nfreqc - 1
                 il0 += 1
             else
-                ijfl[ens[nlevel-il0+1]] = nfreqc - 1
+                level[ens[nlevel-il0+1]] = nfreqc - 1
                 il0 += 1
             end
         end
@@ -258,17 +257,17 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
 
     # first and last grid point of each continuum
     nt = length(atoms.transitions)
-    ifr0 = zeros(Int, nt)
-    ifr1 = zeros(Int, nt)
+    ranges = fill(1:0, nt)
     for (k, t) in enumerate(atoms.transitions)
         isline(t) && continue
-        ifr0[k] = 1
+        stop = 0
         fr01 = abs(t.mode) in (5, 15) ? t.νcut : t.ν
         for ij in 1:nfreqc
-            ν[ij] >= fr01 && (ifr1[k] = ij)
+            ν[ij] >= fr01 && (stop = ij)
         end
+        ranges[k] = 1:stop
     end
-    Frequencies{T}(ν[1:nfreqc], wco[1:nfreqc], wch[1:nfreqc], ijx[1:nfreqc], ijfl, ifr0, ifr1)
+    Frequencies{T}(ν[1:nfreqc], wco[1:nfreqc], wch[1:nfreqc], index[1:nfreqc], level, ranges)
 end
 
 function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,

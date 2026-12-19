@@ -2,13 +2,6 @@
 # transition: the Peach, Henry, Butler and DETAIL fits, the tables, the fits of Verner et al., Werner's Gaunt factors
 # and Koester's fits to He I.
 
-include("vernerphotoion.jl")
-include("helium1coeff.jl")
-
-# Werner's Gaunt factors of the levels n = 1 to 3: the sign of the correction, then the coefficients
-const WERNER = ((1.0, degrade(0.9916), 2.71852e13, 2.26846e30), (-1.0, degrade(1.1050), 2.37490e14, 4.07677e28),
-                (-1.0, degrade(1.1010), 0.98632e14, 1.03540e28))
-
 """
     absorb(xsection::Peach, x) -> σ
 
@@ -54,23 +47,22 @@ function absorb(t::Tabular, x::Real)
     MEGABARN * exp(constants().LN10 * interpolate(x, t.x, t.logσ))
 end
 
-# a Verner fit for the ion `i` of the table `f`, at the photon energy `e` in eV; `xl` is 1 if the fit of the inner shells
-# has one more power of the energy
-function fit(f, i::Integer, e::Real, xl::Real)
-    if e < f.emx[i]
-        xx = e / f.e0[i] - f.y0[i]
-        yy = sqrt(xx * xx + f.y1[i] * f.y1[i])
-        aa = (xx - 1.0) * (xx - 1.0) + f.yw[i] * f.yw[i]
-        bb = yy^(0.5 * f.pv[i] - 5.5)
-        cc = (1.0 + sqrt(yy / f.ya[i]))^f.pv[i]
-        f.s0[i] * MEGABARN * (aa * bb / cc)
+# a Verner fit at the photon energy `e` in eV; `xl` is 1 if the fit of the inner shells has one more power of the energy
+function fit(f::VernerFit, e::Real, xl::Real)
+    if e < f.emx
+        xx = e / f.e0 - f.y0
+        yy = sqrt(xx * xx + f.y1 * f.y1)
+        aa = (xx - 1.0) * (xx - 1.0) + f.yw * f.yw
+        bb = yy^(0.5 * f.pv - 5.5)
+        cc = (1.0 + sqrt(yy / f.ya))^f.pv
+        f.s0 * MEGABARN * (aa * bb / cc)
     else
-        yy = e / f.e95[i]
-        q = 0.5 * f.p95[i] - 5.5 - xl
-        aa = (yy - 1.0) * (yy - 1.0) + f.yw95[i] * f.yw95[i]
+        yy = e / f.e95
+        q = 0.5 * f.p95 - 5.5 - xl
+        aa = (yy - 1.0) * (yy - 1.0) + f.yw95 * f.yw95
         bb = yy^q
-        cc = (1.0 + sqrt(yy / f.y95[i]))^f.p95[i]
-        f.s95[i] * MEGABARN * (aa * bb / cc)
+        cc = (1.0 + sqrt(yy / f.y95))^f.p95
+        f.s95 * MEGABARN * (aa * bb / cc)
     end
 end
 
@@ -82,21 +74,12 @@ atom, `iz` of TLUSTY) of the element with atomic number `atom` (function `VERNER
 and Verner and Yakovlev (1995) for hydrogen to silicon, sulfur, argon, calcium and iron.
 """
 function absorb(::Verner, atom::Integer, charge::Integer, ν::Real)
+    fits = ELEMENTS[atom].verner
+    1 <= charge <= length(fits) ||
+        throw(ArgumentError("no Verner fit for stage $charge of the element with atomic number $atom"))
     K = constants()
     e = K.PLANCK / K.EV * ν
-    if atom <= 14
-        fit(VERNER_LIGHT, VERNER_OFFSET[atom] + charge, e, atom - charge >= 10 ? 1.0 : 0.0)
-    elseif atom == 26
-        fit(VERNER_FE, charge, e, charge <= 16 ? 1.0 : 0.0)
-    elseif atom == 16
-        fit(VERNER_S, charge, e, charge <= 6 ? 1.0 : 0.0)
-    elseif atom == 18
-        fit(VERNER_AR, charge, e, charge <= 8 ? 1.0 : 0.0)
-    elseif atom == 20
-        fit(VERNER_CA, charge, e, charge <= 10 ? 1.0 : 0.0)
-    else
-        throw(ArgumentError("no Verner fit for the element with atomic number $atom"))
-    end
+    fit(fits[charge], e, atom - charge >= 10 ? 1.0 : 0.0)
 end
 
 """

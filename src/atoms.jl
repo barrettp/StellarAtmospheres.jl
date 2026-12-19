@@ -1,17 +1,15 @@
 # The explicit atomic model of a run: all energy levels and all transitions of all explicit ions, numbered
-# globally, as TLUSTY's INITIA and RDATA build them from the ion table of the deck and the ion data files.
+# globally, as TLUSTY's INITIA and RDATA build them from the ion table of the input file and the ion data files.
 #
 # `AtomicData` (atomic.jl) holds what a data file says; this file applies the rest of the specification
 # (level numbering, frequency limits, line-profile options, default oscillator strengths, collision codes).
-
-include("hydrogenic.jl")
 
 const LINE_TSTD = 0.75          # standard temperature of a line profile, in units of Teff
 const LINE_XMAX = 4.55         # default extent of a line profile in Doppler widths
 const RDATA_SIGMA0 = 2.815e-20   # threshold cross-section that RDATA assigns to hydrogenic continua without a given one (at 10¹⁶ Hz, in cm²)
 
-"Highest hydrogenic level considered (`NLMX`)."
-const NLMX = 80
+"Highest principal quantum number of the hydrogenic levels that are considered (`NLMX` of TLUSTY)."
+const MAXLEVEL = 80
 
 # statistical weights of the ground states of the last ionization stage, indexed by the number of electrons
 const GROUND_WEIGHT = (
@@ -115,16 +113,16 @@ function classify(icol::Integer, tables, continuum::Bool)
     end
 end
 
-# Oscillator strength of a transition to a merged level: the rest of the series up to NLMX.
+# Oscillator strength of a transition to a merged level: the rest of the series up to MAXLEVEL.
 function fuse(nlow::Integer, njm1::Integer)
     f = 0.0
-    j20 = min(20, NLMX)
+    j20 = min(20, MAXLEVEL)
     for j in njm1:j20
         f += HYDROGENIC_OSCILLATOR[nlow, j]
     end
-    if NLMX > 20
+    if MAXLEVEL > 20
         xii = float(nlow)^2
-        tail = sum((j / (j^2 - xii))^3 for j in 21:NLMX)
+        tail = sum((j / (j^2 - xii))^3 for j in 21:MAXLEVEL)
         xitr = (400.0 - xii) / 20.0
         f += HYDROGENIC_OSCILLATOR[nlow, 20] * tail * xitr^3
     end

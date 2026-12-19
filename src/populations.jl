@@ -14,7 +14,7 @@ const HM_XMAX = 2.154e4
 """
     occupy(ne, T; bergfc = 1.0) -> (wnhint, a)
 
-Occupation probabilities `wnhint[n]` of the hydrogenic levels `n = 1:NLMX` (Hummer and Mihalas 1988, eqs. 4.26
+Occupation probabilities `wnhint[n]` of the hydrogenic levels `n = 1:MAXLEVEL` (Hummer and Mihalas 1988, eqs. 4.26
 and 4.39, with an approximate `Q(β)` by Hummer), for electron density `ne` and temperature `T`, together with
 the correlation parameter `a`. `bergfc` scales the microfield parameter. This is the first part of `WNSTOR`.
 """
@@ -27,8 +27,8 @@ function occupy(ne::Real, T::Real; bergfc::Real = 1.0)
     c1 = p1 * x                                   # z = 1: the term with (z - 1) vanishes
     c2 = p2 * x
     beta0 = cb * exp(f23 * log(ne))
-    wnhint = zeros(NLMX)
-    for n in 1:NLMX
+    wnhint = zeros(MAXLEVEL)
+    for n in 1:MAXLEVEL
         xn = Float64(n)
         xkn = xn <= tkn ? 1.0 : (xn1 = 1 / (xn + 1); ckn * xn * xn1 * xn1)
         xi2 = 1 / (xn * xn)
@@ -105,7 +105,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
             if levels[i].mode isa MergedLevel
                 e = K.EH * qz * qz / tk
                 sum = 0.0
-                for j in nl1up:NLMX
+                for j in nl1up:MAXLEVEL
                     xi = Float64(j * j)
                     sum += xi * exp(e / xi) * wnhint[j]
                 end
@@ -138,7 +138,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
         else                                        # occupation probability form
             e = K.EH * qz * qz / tk
             sum = 0.0
-            for j in levels[nlst].n+1:NLMX
+            for j in levels[nlst].n+1:MAXLEVEL
                 xi = Float64(j * j)
                 sum += xi * exp(e / xi) * wnhint[j]
             end
@@ -149,7 +149,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
 end
 
 """
-    populate(atoms, chemistry, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
+    populate(atoms, abundances, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
 
 LTE populations of the explicit levels at depth `id`, for electron density `ne`, temperature `T` and density
 `heavy` of the particles other than electrons. Within an atom the populations follow from the Saha-Boltzmann
@@ -157,7 +157,7 @@ factors, and are normalized so that all levels, including the upper sums, add up
 Populations below `popzer` of the atom's total are set to zero, together with the levels of an ion below a
 zero one, as `STEQEQ` does at the start of a model (`ITER = 0`).
 """
-function populate(atoms::Atoms, chem::Chemistry, id::Integer, ne::Real, T::Real, heavy::Real;
+function populate(atoms::Atoms, abund::Abundances, id::Integer, ne::Real, T::Real, heavy::Real;
                      bergfc::Real = 1.0, popzer::Real = 1e-20)
     wop, wnhint = weigh(atoms, ne, T; bergfc)
     sbf, usum, _ = balance(atoms, ne, T, wnhint)
@@ -172,7 +172,7 @@ function populate(atoms::Atoms, chem::Chemistry, id::Integer, ne::Real, T::Real,
         end
         first = ions[1][2].nfirst
         total = sum(rel[first:top]) + sum(ne * usum[k] * rel[i.nnext] for (k, i) in ions)
-        popm = heavy / chem.ytot[id] * chem.abundance[atom, id]
+        popm = heavy / abund.ytot[id] * abund.abundance[atom, id]
         pop[first:top] .= popm .* rel[first:top] ./ total
         small = pop[first:top] ./ popm .< popzer
         pop[first:top][small] .= 0.0

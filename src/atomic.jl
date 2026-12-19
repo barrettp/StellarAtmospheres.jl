@@ -234,20 +234,20 @@ struct Unknown <: XSection
 end
 
 """
-    take!(deck, XSection, ibf) -> XSection
+    take!(records, XSection, ibf) -> XSection
 
 Read the cross-section that the switch `ibf` of a continuum record selects, with the records that follow the
 transition record in the file (four numbers for `IBF` = 2 to 4, six for `IBF` = 6, and the table of `IBF` > 100).
 """
-function Base.take!(d::Deck, ::Type{XSection}, ibf::Integer)
+function Base.take!(recs::Records, ::Type{XSection}, ibf::Integer)
     ibf < 0 && return UserDefined()
     ibf <= 1 && return Hydrogenic(ibf == 1)
     if 2 <= ibf <= 4
-        v = scan.(Float64, take!(d, 4))
+        v = scan.(Float64, take!(recs, 4))
         return ibf == 2 ? Peach(v...) : ibf == 3 ? Henry(v...) : Butler(v[1], v[2], v[3])
     end
     ibf == 5 && return Verner()
-    ibf == 6 && return Detailed(Tuple(scan.(Float64, take!(d, 6))))
+    ibf == 6 && return Detailed(Tuple(scan.(Float64, take!(recs, 6))))
     ibf == 7 && return Werner()
     ibf == 9 && return OpacityProject()
     ibf == 10 && return Helium(0)
@@ -257,8 +257,8 @@ function Base.take!(d::Deck, ::Type{XSection}, ibf::Integer)
     ibf == 23 && return Koester(3)
     if ibf > 100
         nfit = ibf - 100
-        x = scan.(Float64, take!(d, nfit))
-        logσ = scan.(Float64, take!(d, nfit))
+        x = scan.(Float64, take!(recs, nfit))
+        logσ = scan.(Float64, take!(recs, nfit))
         return Tabular(x, logσ)
     end
     50 <= ibf <= 99 && return Precomputed(ibf)
@@ -427,13 +427,13 @@ end
 # frequencies may be given as wavelengths in Angstrom (values below 1e10)
 normalize(x::Real) = x < FREQUENCY_MIN ? constants().LIGHT / x : x
 
-function collide!(d::Deck, ncol::Integer)
+function collide!(recs::Records, ncol::Integer)
     out = TabularCollision{Float64}[]
     for _ in 1:ncol
-        h = take!(d, 2)
+        h = take!(recs, 2)
         kind, n = scan(Int, h[1]), scan(Int, h[2])
-        temps = scan.(Float64, take!(d, n))
-        rates = scan.(Float64, take!(d, n))
+        temps = scan.(Float64, take!(recs, n))
+        rates = scan.(Float64, take!(recs, n))
         push!(out, TabularCollision(decode(Target, kind), temps, rates))
     end
     out
@@ -455,17 +455,17 @@ end
 # the range of the frequency points between `IFRQ0` and `IFRQ1`; empty if both are zero
 points(ifrq0::Integer, ifrq1::Integer) = ifrq0 == 0 && ifrq1 == 0 ? (1:0) : (ifrq0:ifrq1)
 
-function penetrate!(d::Deck, jup::Integer)
-    et = scan(Float64, take!(d, 1)[1])
-    v = take!(d, 3)
+function penetrate!(recs::Records, jup::Integer)
+    et = scan(Float64, take!(recs, 1)[1])
+    v = take!(recs, 3)
     nmax, iz, nsh = scan(Int, v[1]), scan(Int, v[2]), scan(Int, v[3])
-    ss = scan(Float64, take!(d, 1)[1])
-    nax = scan(Int, take!(d, 1)[1])
-    dx = scan(Float64, take!(d, 1)[1])
-    b = [scan(Float64, take!(d, 1)[1]) for _ in 1:nax]
+    ss = scan(Float64, take!(recs, 1)[1])
+    nax = scan(Int, take!(recs, 1)[1])
+    dx = scan(Float64, take!(recs, 1)[1])
+    b = [scan(Float64, take!(recs, 1)[1]) for _ in 1:nax]
     a = zeros(11, nax)
     for j in 1:nax, i in 1:11
-        a[i, j] = scan(Float64, take!(d, 1)[1])
+        a[i, j] = scan(Float64, take!(recs, 1)[1])
     end
     InnerShell(et, nmax, iz, nsh, ss, dx, b, a)
 end
@@ -479,64 +479,64 @@ their continuation records. `ispodf >= 1` drops repeated ODF line records (|`mod
 as TLUSTY does when ODFs are used.
 """
 function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} = nothing, ispodf::Integer = 0)
-    d = Deck(io; comments = false)
-    d.pos = 2                                   # the first record is a label
+    recs = Records(io; comments = false)
+    recs.pos = 2                                   # the first record is a label
 
     # ---- levels
     levels = LevelData{Int,Float64}[]
-    while !eof(d) && (nlevels === nothing ? !startswith(d.records[d.pos], "*") : length(levels) < nlevels)
-        v = take!(d, 7)                         # the sixth value is the obsolete FRODF
+    while !eof(recs) && (nlevels === nothing ? !startswith(recs.lines[recs.pos], "*") : length(levels) < nlevels)
+        v = take!(recs, 7)                         # the sixth value is the obsolete FRODF
         push!(levels, LevelData(scan(Float64, v[1]), scan(Float64, v[2]), scan(Int, v[3]), String(v[4]),
                                 decode(Dissolution, scan(Int, v[5])), scan(Int, v[7])))
     end
     nlev = length(levels)
-    while !eof(d)                               # skip surplus levels and the section label
-        r = d.records[d.pos]; d.pos += 1
+    while !eof(recs)                               # skip surplus levels and the section label
+        r = recs.lines[recs.pos]; recs.pos += 1
         startswith(r, "*") && break
     end
 
     # ---- continuum transitions
     continuum = ContinuumData{Int,Float64}[]
     sawlabel = false
-    while !eof(d)
-        rec = d.records[d.pos]
+    while !eof(recs)
+        rec = recs.lines[recs.pos]
         if startswith(rec, "*")
-            d.pos += 1; sawlabel = true
+            recs.pos += 1; sawlabel = true
             break
         end
         vals = tokenize(rec)
         if isempty(vals)
-            d.pos += 1
+            recs.pos += 1
             continue
         end
         t = decode(vals)
         t === nothing && throw(ArgumentError("cannot read continuum transition record: $rec"))
-        d.pos += 1
+        recs.pos += 1
         mode = t.mode
         ν = nothing
         if abs(mode) > 100
             mode = mode > 0 ? mode - 100 : mode + 100
-            ν = normalize(scan(Float64, take!(d, 1)[1]))
+            ν = normalize(scan(Float64, take!(recs, 1)[1]))
         end
         νcut = nothing
         if abs(mode) == 5 || abs(mode) == 15
-            νcut = normalize(scan(Float64, take!(d, 1)[1]))
+            νcut = normalize(scan(Float64, take!(recs, 1)[1]))
         end
         if t.ifancy == 15
-            xsection = penetrate!(d, t.jj)
+            xsection = penetrate!(recs, t.jj)
             push!(continuum, ContinuumData(t.ii, t.jj, mode, xsection, t.icolis, points(t.ifrq0, t.ifrq1), t.osc,
                                            ν, νcut, TabularCollision{Float64}[]))
             continue
         end
-        xsection = take!(d, XSection, t.ifancy)
-        tables = collide!(d, t.ncol)
+        xsection = take!(recs, XSection, t.ifancy)
+        tables = collide!(recs, t.ncol)
         push!(continuum, ContinuumData(t.ii, t.jj, mode, xsection, t.icolis, points(t.ifrq0, t.ifrq1), t.osc,
                                        ν, νcut, tables))
         nlevels !== nothing && t.ii >= nlev && break
     end
     if !sawlabel
-        while !eof(d)                           # skip records up to the label of the line section
-            r = d.records[d.pos]; d.pos += 1
+        while !eof(recs)                           # skip records up to the label of the line section
+            r = recs.lines[recs.pos]; recs.pos += 1
             startswith(r, "*") && break
         end
     end
@@ -544,16 +544,16 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
     # ---- line transitions
     lines = LineData{Int,Float64}[]
     iip = jjp = 0
-    while !eof(d)
-        rec = d.records[d.pos]
+    while !eof(recs)
+        rec = recs.lines[recs.pos]
         t = decode(tokenize(rec))
         t === nothing && break
-        d.pos += 1
+        recs.pos += 1
         ii, jj, mode = t.ii, t.jj, t.mode
         if ispodf >= 1
             repeated = ii == iip && jj == jjp
             if repeated && abs(mode) in (3, 4)
-                collide!(d, t.ncol)
+                collide!(recs, t.ncol)
                 continue
             end
             iip, jjp = ii, jj
@@ -561,60 +561,60 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
         ν = nothing
         if abs(mode) > 100
             mode = mode > 0 ? mode - 100 : mode + 100
-            ν = normalize(scan(Float64, take!(d, 1)[1]))
+            ν = normalize(scan(Float64, take!(recs, 1)[1]))
         end
         if nlevels !== nothing && jj > nlev       # transition to a level that is not used
             if abs(mode) == 2
-                take!(d, 7)
+                take!(recs, 7)
             else
-                abs(mode) == 1 && take!(d, 1)
-                abs(t.ifancy) == 1 && take!(d, 1)
+                abs(mode) == 1 && take!(recs, 1)
+                abs(t.ifancy) == 1 && take!(recs, 1)
             end
-            collide!(d, t.ncol)
+            collide!(recs, t.ncol)
             continue
         end
         sampling = nothing
         superline = nothing
         damping = nothing
         if abs(mode) == 2
-            v = take!(d, 7)
+            v = take!(recs, 7)
             superline = Superline((scan(Int, v[1]), scan(Int, v[2]), scan(Int, v[3])),
                                   (scan(Float64, v[4]), scan(Float64, v[5]), scan(Float64, v[6])),
                                   scan(Int, v[7]))
         elseif mode != 0 && abs(mode) != 3 && abs(mode) != 4
-            v = take!(d, 5)
+            v = take!(recs, 5)
             varying, scheme, nν = scan(Bool, v[1]), scan(Int, v[2]), scan(Int, v[3])
             xmax, T_std = scan(Float64, v[4]), scan(Float64, v[5])
             if abs(t.ifancy) == 1
-                w = scan.(Float64, take!(d, 5))
+                w = scan.(Float64, take!(recs, 5))
                 damping = Damping(w...)
             end
             grid = nothing
             if scheme == 4
                 n = xmax < 0 ? nν : 2nν - 1     # XMAX >= 0 (0 means the default 4.55) is doubled to a full profile of 2nν-1 points
-                w = scan.(Float64, take!(d, 2n))
+                w = scan.(Float64, take!(recs, 2n))
                 grid = (w[1:n], w[n+1:2n])
             end
             sampling = Sampling(varying, scheme, nν, xmax, T_std, grid)
         end
         profile, exact = decode(Profile, t.ifancy, damping)
-        tables = collide!(d, t.ncol)
+        tables = collide!(recs, t.ncol)
         push!(lines, LineData(ii, jj, mode, profile, exact, t.icolis, points(t.ifrq0, t.ifrq1), t.osc, t.cpar,
                               ν, sampling, superline, tables))
     end
 
     # ---- energy bands of iron-peak superlevels
     bands = nothing
-    if !eof(d) && startswith(d.records[d.pos], "*") && occursin("nergy bands", d.records[d.pos])
-        d.pos += 1
-        nev = scan(Int, take!(d, 1)[1])
-        even = scan.(Float64, take!(d, nev))
-        nod = scan(Int, take!(d, 1)[1])
-        odd = scan.(Float64, take!(d, nod))
+    if !eof(recs) && startswith(recs.lines[recs.pos], "*") && occursin("nergy bands", recs.lines[recs.pos])
+        recs.pos += 1
+        nev = scan(Int, take!(recs, 1)[1])
+        even = scan.(Float64, take!(recs, nev))
+        nod = scan(Int, take!(recs, 1)[1])
+        odd = scan.(Float64, take!(recs, nod))
         bands = (even, odd)
     end
 
-    AtomicData{Int,Float64}(levels, continuum, lines, bands, d.records[d.pos:end])
+    AtomicData{Int,Float64}(levels, continuum, lines, bands, recs.lines[recs.pos:end])
 end
 
 Base.read(path::AbstractString, ::Type{AtomicData}; kw...) = open(io -> read(io, AtomicData; kw...), path)
