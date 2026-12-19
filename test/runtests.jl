@@ -804,6 +804,72 @@ end
     end
 end
 
+@testset "Line profiles" begin
+    rows = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "profiles.txt")))
+    row(tag) = [parse.(Float64, split(l)[2:end]) for l in rows if startswith(l, tag * " ")]
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nc.7"), Model)         # the model that TLUSTY starts from
+    nd = length(model.dm)
+    profiles = tabulate(spec, a, abund, model, freq; kw...)
+    # the entry of the line k at its own point ij
+    entry(p, k, ij) = only(e for e in p.start[ij]:p.start[ij+1]-1 if p.transitions[p.line[e]] == k)
+    @testset "Voigt function" begin
+        integral(a, v, h = 1e-3) = a / π * h * sum(exp(-y^2) / ((v - y)^2 + a^2) for y in -10:h:10)
+        for (v, α) in ((0.0, 0.1), (1.0, 0.5), (3.0, 1.0), (6.0, 0.1))
+            @test StellarAtmospheres.convolve(v, α) ≈ integral(α, v) rtol = 1e-5
+        end
+    end
+    @testset "against TLUSTY" begin
+        @test length(profiles.transitions) == 134                  # the three merged superlines are left out
+        P = row("P")
+        @test length(P) == 804
+        @test all(isapprox(profiles.σ[entry(profiles, Int(k), Int(ij)), Int(id)], φ; rtol = 2e-7, atol = 1e-37)
+                  for (k, ij, id, φ) in P)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1,
+                                            rayleighHe = 1, h2plus = 1)
+        χ, η, _ = StellarAtmospheres.opacify(a, tabulate(a, freq), model; profiles, sources...)
+        J = solve(Feautrier(), spec, a, model, freq; kw...).J
+        O = row("O")
+        @test length(O) > 900
+        @test all(isapprox(χ[Int(ij), Int(id)], x; rtol = 1e-7) for (ij, id, x, _, _) in O)
+        @test all(isapprox(η[Int(ij), Int(id)], x; rtol = 1e-7) for (ij, id, _, x, _) in O)
+        @test all(isapprox(J[Int(ij), Int(id)], x; rtol = 1e-7) for (ij, id, _, _, x) in O)
+    end
+    @testset "overlapping lines" begin
+        @test size(profiles.σ) == (length(profiles.line), nd) && all(>=(0), profiles.σ[:, end])
+        acting = diff(profiles.start)
+        @test sum(acting) == sum(length(freq.span[k]) for k in profiles.transitions) == length(profiles.line)
+        @test maximum(acting) == 8 && all(iszero, acting[1:1])
+    end
+    @testset "interpolated continua" begin
+        table, exact = tabulate(a, freq), tabulate(a, freq; bfinterp = 0)
+        c = freq.continuum
+        @test table.σ[1:c, :] == exact.σ[1:c, :] && table.rayleigh[1:c, :] == exact.rayleigh[1:c, :]
+        @test table.σ[c+1:end, :] != exact.σ[c+1:end, :]
+        # each line point lies on the straight line between the continuum points around it
+        for ij in (c + 1, length(freq))
+            i = findlast(>=(freq.ν[ij]), freq.ν[1:c])
+            x = (freq.ν[ij] - freq.ν[i+1]) / (freq.ν[i] - freq.ν[i+1])
+            @test table.σ[ij, :] ≈ x .* table.σ[i, :] .+ (1 - x) .* table.σ[i+1, :]
+        end
+    end
+    @testset "behaviour" begin
+        behaviour(Corrected()) do
+            c = tabulate(spec, a, abund, model, freq; kw...)
+            # only He II lines differ by more than rounding, where TLUSTY keeps a stale core-to-wing crossover
+            differ = [e for e in eachindex(c.line) if !isapprox(c.σ[e, :], profiles.σ[e, :]; rtol = 1e-6)]
+            lines = unique(c.transitions[c.line[differ]])
+            @test !isempty(lines) && all(k -> a.ions[a.transitions[k].ion].label == "He 2", lines)
+        end
+    end
+    @testset "unsupported cases" begin
+        @test_throws ArgumentError tabulate(spec, a, abund, model, freq; quasi = 1)
+    end
+end
+
 @testset "LTE-grey model" begin
     @testset "functions" begin
         @test integrate(0.5) ≈ 0.5597736 rtol = 1e-6

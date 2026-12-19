@@ -342,18 +342,32 @@ function section(atoms::Atoms, table, ij::Integer, j::Integer, dissolved, ne::Re
     σ
 end
 
+# the Rayleigh scattering cross-section of H I (atom 1) or He I (atom 2) at the frequency ν (OPADD)
+function scatter(atom::Integer, ν::Real)
+    K = constants()
+    if atom == 1
+        x = (K.LIGHT_SP / min(ν, RAYLEIGH_H_MAX))^2
+        store(behaviour(), (RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x)
+    else
+        x = (K.LIGHT_SP / min(ν, RAYLEIGH_HE_MAX))^2
+        store(behaviour(), RAYLEIGH_HE[1] / x / x * (1.0 + (RAYLEIGH_HE[2] + RAYLEIGH_HE[3] / (x - RAYLEIGH_HE[4])) / x)^2)
+    end
+end
+
 """
     CrossSections{T}
 
 The bound-free cross-sections that do not depend on depth, at the frequencies `ν` (the array `BFCS` of TLUSTY):
 `σ[ij, j]` in cm² is that of the continuum `atoms.transitions[transitions[j]]` at `ν[ij]`, zero below its
 pseudo-continuum edge. The column of a merged level is zero, since its cross-section depends on the depth.
+`rayleigh[ij, 1]` and `rayleigh[ij, 2]` are the Rayleigh scattering cross-sections of H I and He I.
 [`tabulate`](@ref) computes them.
 """
 struct CrossSections{T<:Real}
     ν::Vector{T}
     transitions::Vector{Int}
     σ::Matrix{T}
+    rayleigh::Matrix{T}
 end
 
 Base.show(io::IO, x::CrossSections) =
@@ -379,7 +393,7 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
             σ[ij, j] = fr < tr.νcut ? zero(T) : s
         end
     end
-    CrossSections{T}(collect(T, ν), transitions, σ)
+    CrossSections{T}(collect(T, ν), transitions, σ, T[scatter(i, ν) for ν in ν, i in 1:2])
 end
 
 """
@@ -405,7 +419,8 @@ bound-free (with the dissolved fraction of the pseudo-continua and the merged le
 of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
 H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) and `iophmi` (H⁻ bound-free and
 free-free, `absorb(Anion(), …)`, below 20000 K only), `ioph2p` (H₂⁺, `absorb(MolecularIon(), …)`, below 9000 K). `ffedge = true` is
-`ifmoff > 0`. Not included: molecules, lines, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
+`ifmoff > 0`. `lines = view(profiles, id)` adds the opacity of the lines of [`LineProfiles`](@ref) at the depth `id`, for a
+`table` of the same frequency grid. Not included: molecules, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
 """
 absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
        wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
@@ -423,7 +438,7 @@ stimulate!(::Nothing, ij, args...) = nothing
 function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
                wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
                bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
-               iophem::Integer = 0, ioph2p::Integer = 0)
+               iophem::Integer = 0, ioph2p::Integer = 0, lines = nothing)
     K = constants()
     hk, c14, sgff0, thomson = K.HK, K.LIGHT_UM, K.FF0, K.THOMSON
     ν = table.ν
@@ -444,6 +459,7 @@ function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
     # bound-free
     abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
+    populations = emitters(atoms, lines, T, pop, wop, g)
     for ij in 1:n
         fr = ν[ij]
         frinv = 1 / fr
@@ -486,15 +502,12 @@ function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop
         end
         a += ab0
         e += ab0
+        a, e = emit(lines, populations, ij, a, e)
         if irsct != 0 && ah != 0
-            frm = min(fr, RAYLEIGH_H_MAX)
-            x = (K.LIGHT_SP / frm)^2
-            scat[ij] = ah * store(b, (RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x) + scat[ij]
+            scat[ij] = ah * table.rayleigh[ij, 1] + scat[ij]
         end
         if irsche != 0 && ahe != 0
-            x = (K.LIGHT_SP / min(fr, RAYLEIGH_HE_MAX))^2
-            cs = RAYLEIGH_HE[1] / x / x * (1.0 + (RAYLEIGH_HE[2] + RAYLEIGH_HE[3] / (x - RAYLEIGH_HE[4])) / x)^2
-            scat[ij] += ahe * store(b, cs)
+            scat[ij] += ahe * table.rayleigh[ij, 2]
         end
         abso[ij] = a - e * xkf
         emis[ij] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)
