@@ -1504,6 +1504,67 @@ end
     @test isapprox(solve(corrected).ψ, solve(l).ψ; rtol = 1e-2)
 end
 
+@testset "Non-LTE iterations" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nc.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    lte = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)        # TLUSTY's LTE model, from which its own run starts
+    theirs = read(joinpath(REF, "hhe", "hhe35nc.7"), Model)     # and its converged non-LTE model
+    agrees(m) = all(all(isapprox.(getfield(m, f), getfield(theirs, f); rtol = 1e-5)) for f in (:temp, :elec, :dens)) &&
+                all(isapprox.(m.popul, theirs.popul; rtol = 1e-4))
+
+    c = converge(Feautrier(), spec, a, abund, lte, freq; kw...)
+    @testset "against TLUSTY" begin
+        @test c.converged && c.start === nothing
+        # the largest relative changes of all variables and of the temperature in TLUSTY's log, to three digits
+        changes = [0.613, 0.343, 0.268, 0.191, 0.147, 0.12, 0.0934, 0.0632, 0.0453, 0.0321, 0.0263, 0.0161, 0.0101,
+                   0.00639, 0.00607, 0.00375, 0.00231, 0.00148, 0.00131, 0.000808]
+        temperature = [0.0515, 0.0112, 0.00424, 0.00169, 0.0011, 7.59e-4, 6.13e-4, 6.79e-4, 4.08e-4, 2.72e-4, 1.55e-4,
+                       2.17e-4, 1.19e-4, 8.08e-5, 7.03e-5, 5.62e-5, 3.17e-5, 2.12e-5, 1.96e-5, 9.73e-6]
+        @test length(c.history) == length(changes)
+        @test all(isapprox.([h.change for h in c.history], changes; rtol = 1e-2))
+        @test all(isapprox.([h.temperature for h in c.history], temperature; rtol = 5e-2))
+        @test findall(h -> h.reused, c.history) == [5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20]
+        @test findall(h -> h.extrapolated, c.history) == [7, 11, 15, 19]
+        @test agrees(c.model)
+        @test c.radiation.J == solve(Feautrier(), spec, a, c.model, freq; kw...).J
+    end
+    @testset "LTE to non-LTE in memory" begin
+        chain = converge(Feautrier(), spec, a, abund, freq; kw...)
+        @test chain.converged && chain.start.converged && length(chain.start.history) == 11
+        @test chain.start.start === nothing
+        @test all(isapprox.(chain.start.model.temp, lte.temp; rtol = 3e-6))
+        @test length(chain.history) == length(c.history)
+        @test agrees(chain.model)
+    end
+    @testset "emptied levels" begin
+        # a raised cutoff empties four levels of He I after the first iteration and leaves others out of the rates; TLUSTY
+        # then stops improving at 0.003 and runs to the limit of 30 iterations
+        cut = converge(Feautrier(), spec, a, abund, lte, freq; kw..., popzero = 3e-13)
+        @test !cut.converged && length(cut.history) == 30
+        changes = [4.47, 0.275, 0.237, 0.193, 0.177, 0.156, 0.118, 0.0881, 0.0682, 0.0519, 0.0295, 0.0181, 0.0118,
+                   0.00865, 0.00845, 0.00619, 0.00494, 0.00422, 0.00427, 0.00363, 0.00341, 0.00327, 0.00332, 0.00313,
+                   0.00309, 0.00306, 0.00319, 0.00309, 0.00308, 0.00306]
+        @test all(isapprox.([h.change for h in cut.history], changes; rtol = 1e-2))
+        @test count(iszero, cut.model.popul) == 152         # the number of empty levels in TLUSTY's model
+    end
+    @testset "corrected behaviour" begin
+        corrected = behaviour(Corrected()) do
+            converge(Feautrier(), spec, a, abund, lte, freq; kw...)
+        end
+        @test corrected.converged
+        @test all(isapprox.(corrected.model.temp, c.model.temp; rtol = 1e-2))
+    end
+    @testset "settings of the iterations" begin
+        one = converge(Feautrier(), spec, a, abund, lte, freq; kw..., niter = 1)
+        @test !one.converged && length(one.history) == 1
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, lte, freq; kw..., nλ = 0)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, lte, freq; kw..., nλ = 7)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, lte, freq; kw..., zeroiter = 0)
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())

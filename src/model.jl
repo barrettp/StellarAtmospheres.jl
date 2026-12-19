@@ -32,6 +32,10 @@ function Model(dm::AbstractVector{T}, temp, elec, dens; totn = T[], zd = T[], po
     Model{T}(dm, temp, elec, dens, totn, zd, popul)
 end
 
+# the model with other populations
+Model(m::Model, popul::AbstractMatrix) =
+    Model(m.dm, m.temp, m.elec, m.dens; totn = m.totn, zd = m.zd, popul)
+
 "Number of depth points."
 Base.count(m::Model) = length(m.dm)
 "Number of levels with populations in the model (0 for a model without populations)."

@@ -1,7 +1,8 @@
 # The iterations of complete linearization to a converged model (the main program, RESOLV, SOLVE and ACCEL2 of TLUSTY):
 # each one linearizes the model, solves for the corrections of the variables and rebuilds the model from them. Some
 # iterations reuse the matrix of an earlier one (Kantorovich), some start from variables extrapolated from the last
-# four (Ng). The convective and non-LTE parts are not implemented.
+# four (Ng). Out of LTE the populations are brought into statistical equilibrium before each linearization. The
+# convective parts are not implemented.
 
 const NG_LAST_COMPLETE = 18     # TLUSTY makes no iteration after this one complete for following an extrapolation
 const NG_EARLIEST = 4           # an extrapolation needs four iterations
@@ -23,15 +24,20 @@ end
 """
     Convergence
 
-The result of [`converge`](@ref): the `model`, its `radiation` field, the `history` of the iterations and whether the
-largest relative change fell below the limit (`converged`).
+The result of [`converge`](@ref): the `model`, its `radiation` field, the `history` of the iterations, whether the
+largest relative change fell below the limit (`converged`) and, out of LTE, the result of the LTE iterations that made
+the model to start from (`start`; `nothing` if none were made).
 """
 struct Convergence{T<:Real,R<:Radiation}
     model::Model{T}
     radiation::R
     history::Vector{Iteration{T}}
     converged::Bool
+    start::Union{Nothing,Convergence{T,R}}
 end
+
+Convergence(model::Model{T}, radiation::R, history, converged) where {T,R<:Radiation} =
+    Convergence{T,R}(model, radiation, history, converged, nothing)
 
 function Base.show(io::IO, c::Convergence)
     print(io, "Convergence(", c.converged ? "converged" : "not converged", " after ", length(c.history), " iterations")
@@ -77,85 +83,111 @@ function extrapolate(x₀::AbstractArray, x₁::AbstractArray, x₂::AbstractArr
     @. (1 - a - b) * x₀ + a * x₁ + b * x₂
 end
 
-# the model of new variables ψ: its temperature, densities and LTE populations (INILAM and STEQEQ)
-function rebuild(model::Model, atoms::Atoms, abund::Abundances, ψ::AbstractMatrix, number::Integer; limitdensity,
-                 bergfc, popzero)
-    nd = length(model.dm)
-    wmm = abund.wmm[1:nd]
-    N, temp = ψ[number, :], ψ[number+TEMPERATURE_ROW, :]
-    elec = ψ[number+ELECTRON_ROW, :]
-    dens = clamp.(wmm .* (N .- elec), model.dens ./ limitdensity, model.dens .* limitdensity)
-    popul = reduce(hcat, [populate(atoms, abund, id, elec[id], temp[id], dens[id] / wmm[id]; bergfc,
-                                   popzer = popzero) for id in 1:nd])
-    totn = isempty(model.totn) ? model.totn : dens ./ wmm .+ elec
-    Model(model.dm, temp, elec, dens; totn, zd = model.zd, popul)
-end
-
 """
     converge(Feautrier(), spec, atoms, abund, model, freq) -> Convergence
     converge(Feautrier(), spec, atoms, abund, freq) -> Convergence
 
-Iterate complete linearization from the LTE `model`, or from the LTE-grey model, until no variable changes by more than
-a fraction `Δmax` or `niter` iterations are done. The `model` of the result has the variables of the last iteration.
+Iterate complete linearization from the `model`, until no variable changes by more than a fraction `Δmax` or `niter`
+iterations are done. Without a model the iterations start from the LTE-grey one; out of LTE (`spec.lte = false`) with
+`spec.ltgrey = false` they start from the converged LTE model instead, which is made first and returned as `start`.
+
+In LTE the `model` of the result has the variables of the last iteration. Out of LTE every iteration first brings the
+populations into statistical equilibrium with the radiation, `nλ` times (`nλtemp` times once no temperature changes by
+more than a fraction `Δmaxtemp`), and the result is that of one more such step after the last iteration.
 
 The keywords are those of [`linearize`](@ref) and [`solve`](@ref)`(linearization)`, `niter`, `Δmax`, `kantorovich`
 (the matrix is reused after this iteration, except where the variables are extrapolated; negative: in all iterations
 after its absolute value; zero: never), `ngstart` and `ngstep` (the first iteration with Ng extrapolation, at least 4 or
-0 for none, and the interval to the next ones), `popzero` and, for the grey model, those of `solve(spec, …)`. `ksng` and
-`ncorrection` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is complete
-because of the extrapolation schedule.
+0 for none, and the interval to the next ones), `popzero` and, for the grey model, those of `solve(spec, …)`. Out of LTE
+also those of [`irradiate`](@ref) and [`populate`](@ref), `zeroiter` (the iterations that choose the negligible levels)
+and `popzch` (level groups below this fraction of the atoms of their element do not count in the convergence). `ksng`,
+`ncorrection` and `ngformal` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is
+complete because of the extrapolation schedule.
 """
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model{T},
                   freq::Frequencies;
                   niter::Integer = 30, Δmax::Real = 1e-3, kantorovich::Integer = 4, ngstart::Integer = 7,
                   ngstep::Integer = 4, ksng::Integer = 0, ncorrection::Integer = -1, overrelax::Real = 1.0,
                   limitglobal::Real = 10.0, limittemp::Real = 1.25, limitdensity::Real = 10.0, popzero::Real = 1e-20,
-                  bergfc::Real = 1.0, kw...) where {T}
+                  popzch::Real = 1e-15, zeroiter::Integer = 1, nλ::Integer = 2, Δmaxtemp::Real = 0.01,
+                  nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0, kw...) where {T}
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))
     ncorrection <= 1 || throw(ArgumentError("the correction of the electron density (ielcor) is not implemented"))
+    spec.lte || zeroiter >= 1 ||
+        throw(ArgumentError("the negligible levels are chosen in the first iterations: zeroiter = $zeroiter"))
+    spec.lte || (nλ >= 1 && nλtemp >= 1) ||
+        throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ, nλtemp = $nλtemp"))
+    spec.lte || ngformal <= 0 || max(nλ, nλtemp) < ngformal ||
+        throw(ArgumentError("the acceleration of the Λ iterations (iacpp) is not implemented"))
     b = behaviour()
+    s = track(spec, T)
     history = Iteration{T}[]
     past = Matrix{T}[]                  # the variables of the latest iterations that were not extrapolated
     forms = nothing                     # the forms of the radiative equilibrium, chosen in the first iteration
     matrix = nothing
     converged = false
+    loops = nλ                          # the Λ iterations of each iteration
+    groups = spec.lte ? linearize(atoms) : lump(atoms)
+
+    # what iteration i does: whether it reuses the matrix, still empties populations and still chooses the levels
+    plan(i) = (reused = matrix !== nothing && isreused(b, i; kantorovich, ngstart, ngstep);
+               (; reused, kept = !reused && (ngstart == 0 || i < ngstart), zeroing = i <= zeroiter))
+    relax(model, p, loops) = relax!(s, method, spec, atoms, abund, model, freq; kw..., loops, p..., popzero, bergfc)
     # reused: TLUSTY then takes the opacities of the formal solutions, whose electron scattering is Thomson's, and not
     # those of the derivatives (ALISK2 in place of ALIST2)
-    linear(model, reused) = linearize(method, spec, atoms, abund, model, freq; bergfc, forms,
-                                      scattering = reused ? Corrected() : b, kw...)
-    remake(ψ, l) = rebuild(model, atoms, abund, ψ, length(l.equilibrium.points) + 1; limitdensity, bergfc, popzero)
+    linear(model, p, reused) =
+        linearize(method, spec, atoms, abund, model, freq; kw..., bergfc, forms,
+                  scattering = reused ? Corrected() : b, configure(s; p.kept, p.zeroing, popzero)...)
+    remake(model, ψ, l) = rebuild(s, model, atoms, abund, ψ, length(l.equilibrium.points) + 1, groups; limitdensity,
+                                  bergfc, popzero)
 
     for i in 1:niter
-        reused = matrix !== nothing && isreused(b, i; kantorovich, ngstart, ngstep)
+        p = plan(i)
         extrapolated = isaccelerated(i; ngstart, ngstep) && length(past) >= 3
+        model = relax(model, p, loops)
+        i == 1 && (forms = divide(s, method, spec, atoms, abund, freq; kw..., bergfc))
         if extrapolated
             # TLUSTY extrapolates from the variables of the formal solutions, before it forms the sums
-            l = linear(model, true)
-            model = remake(extrapolate(l.ψ, past[end], past[end-1], past[end-2]), l)
+            l = linear(model, p, true)
+            model = relax(remake(model, extrapolate(l.ψ, past[end], past[end-1], past[end-2]), l), p, loops)
         end
-        l = linear(model, reused)
+        l = linear(model, p, p.reused)
+        record!(s, l, atoms, abund, model; p.kept, p.zeroing, popzch)
         forms === nothing && (forms = (l.equilibrium.reint, l.equilibrium.redif))
         if !extrapolated
             push!(past, l.ψ)
             length(past) > 3 && popfirst!(past)
         end
-        reused ? (l = Linearization(matrix, l.rhs, l.ψ, l.equilibrium)) : (matrix = l.matrix)
+        p.reused ? (l = Linearization(matrix, l.rhs, l.ψ, l.equilibrium)) : (matrix = l.matrix)
         c = solve(l; overrelax, limitglobal, limittemp, limitdensity)
         number = length(l.equilibrium.points) + 1
-        change = maximum(abs, c.change)
-        push!(history, Iteration{T}(change, maximum(abs, view(c.change, number + TEMPERATURE_ROW, :)), reused,
-                                    extrapolated))
-        model = remake(c.ψ, l)
+        temperature = maximum(abs, view(c.change, number + TEMPERATURE_ROW, :))
+        change = maximum(abs, discount!(c.change, s, number + FIXED_ROWS))
+        push!(history, Iteration{T}(change, temperature, p.reused, extrapolated))
+        model = remake(model, c.ψ, l)
+        temperature < Δmaxtemp && (loops = nλtemp)
 
         converged = change <= Δmax
         (converged || !isfinite(change) || (i > 1 && change > DIVERGENCE)) && break
     end
+    # out of LTE the populations of the final model are those of its own radiation
+    all(h -> isfinite(h.change), history) && (model = relax(model, plan(length(history) + 1), 1))
 
     radiation = solve(method, spec, atoms, model, freq; bergfc, kw...)
     Convergence(model, radiation, history, converged)
 end
 
-converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...) =
+function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...)
+    spec.lte || spec.ltgrey || return resume(converge(method, thermalize(spec), atoms, abund, freq; kw...),
+                                             method, spec, atoms, abund, freq; kw...)
     converge(method, spec, atoms, abund, solve(spec, atoms, abund, freq; kw...), freq; kw...)
+end
+
+# the iterations from the model of earlier ones, which are kept with their result
+function resume(start::Convergence, method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
+                freq::Frequencies; kw...)
+    c = converge(method, spec, atoms, abund, start.model, freq; kw...)
+    typeof(c)(c.model, c.radiation, c.history, c.converged, start)
+end
