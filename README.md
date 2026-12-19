@@ -59,7 +59,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
 iterations of complete linearization to a converged LTE model without convection. Of non-LTE, the collisional rates,
-the radiative rates of the continua and the statistical equilibrium are implemented.
+the radiative rates of the continua, the statistical equilibrium and the frequency sums of the first linearization are
+implemented, but not yet the linearized rate equations.
 
 ```julia
 using StellarAtmospheres
@@ -169,8 +170,8 @@ derivatives with respect to the temperature, the electron density and the popula
 Rosseland depth that divides the two forms. `linearize(atoms)` gives those levels and `linearize(atoms, freq)` the
 frequencies whose mean intensities stay linearization variables. The derivatives of the opacity at one depth are
 `differentiate(atoms, table, T, …)`, a `Gradient`; `relate` gives how the other level populations follow the linearized
-ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The
-linearization of non-LTE levels, the tridiagonal operator and the derivatives of line opacities are not implemented.
+ones. On the hhe case the derivatives agree with TLUSTY to 6e-13 and the sums to 3e-8. The tridiagonal operator and
+the derivatives of line opacities are not implemented.
 
 `linearize(Feautrier(), spec, atoms, abund, model, freq)` assembles the linearized equations, as `MATGEN` does: a
 `Linearization` with a `BlockTridiagonal` matrix, the right-hand side and the values of the variables, which are at each
@@ -215,6 +216,23 @@ out the ions that are negligible at a depth. Passing the rates of the iteration 
 repeats TLUSTY's lambda iteration. On the hhe case the rates and populations of two such iterations from the LTE model
 agree with TLUSTY to 1e-7, the accuracy of its radiation field. The radiative rates of lines that are not in detailed
 balance, levels forced to LTE and the other choices of reference level (`refmode`) are not implemented.
+
+For a non-LTE `spec`, `integrate` takes as variables the total populations of the level groups of `lump(atoms)`, which
+are the levels of an ion with the same group code in its data file (19 groups of the 39 levels in the hhe case). The
+result also has `kinetics`, the sums of the rate equations: the radiative rates in the radiation field of the
+linearization, the temperature derivative of the downward ones and the derivatives that come through the approximate
+lambda operator.
+
+```julia
+result = integrate(Feautrier(), spec, atoms, abund, model, freq; previous = radiative, reference = previous.popul)
+result.kinetics.rates          # radiative rates without preconditioning, (transition, depth)
+result.kinetics.B              # derivatives of the rate equations, (variable, level group, depth)
+```
+
+Here `radiative` are the rates of the last lambda iteration and `previous` the model that it started from, whose
+populations choose the reference level of each element, as in TLUSTY. On the hhe case all these sums agree with TLUSTY
+to 5e-7 or better. The linearized rate equations themselves, and TLUSTY's removal before the linearization of the levels
+that are negligible at every depth (`PZERT`, which changes nothing with the default `popzero`), are not implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine

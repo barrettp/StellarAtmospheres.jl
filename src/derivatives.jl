@@ -1,8 +1,9 @@
 # The derivatives of the continuum opacity and emissivity with respect to the temperature, the electron density and
 # the populations of the linearized levels, after OPACFD of TLUSTY, and the choice of the linearized levels and
-# frequencies (LEVSET, REFLEV, INIFRC). Only the linearization of an LTE model is implemented.
+# frequencies (LEVSET, REFLEV, INIFRC).
 
 const SAHA_EXPONENT = 1.5         # the Saha-Boltzmann factor goes as T^(-3/2)
+const SHARED_GROUP = -100         # a group code (IMODL) below this joins the levels of an ion that have it
 const ALL_POINTS = 100            # a linearized range of a continuum that ends here or later takes in all higher points
 const COMPTON = 8.0935e-21        # h / mₑc² in Hz⁻¹ (XCON of COMSET)
 
@@ -16,7 +17,8 @@ const FIXED_ROWS = 2
 
 The derivatives `χ` of the extinction (absorption less stimulated emission plus scattering) and `η` of the thermal
 emissivity, per cm³, at one depth point. They are matrices (variable, frequency); the variables are the temperature,
-the electron density and then the populations of the linearized levels, in the order of [`linearize`](@ref)`(atoms)`.
+the electron density and then the populations of the linearized levels, in the order of [`linearize`](@ref)`(atoms)`
+for an LTE model, or the total populations of the level groups of [`lump`](@ref)`(atoms)` for a non-LTE one.
 """
 struct Gradient{T<:Real}
     χ::Matrix{T}
@@ -38,6 +40,27 @@ The levels whose populations are linearization variables for an LTE model (`LEVS
 level of each explicit ion and the level above the last one. The other levels follow these (see [`relate`](@ref)).
 """
 linearize(atoms::Atoms) = sort!(unique!(Int[n for ion in atoms.ions for n in (ion.nfirst, ion.nnext)]))
+
+"""
+    lump(atoms) -> Vector{Vector{Int}}
+
+The groups of levels whose total populations are the linearization variables of a non-LTE model (`LEVSET` with
+`iflev = 0`): the levels of an ion that have the same group code in the data file (`IMODL < -100`) form one group, and
+every other level is a group of its own. Within a group the ratios of the populations stay fixed while the equations
+are linearized. Levels that are in LTE or follow another level are not implemented.
+"""
+function lump(atoms::Atoms)
+    any(l -> l.lte || !(l.group == 0 || l.group < SHARED_GROUP), atoms.levels) &&
+        throw(ArgumentError("the linearization of levels in LTE or following other levels is not implemented"))
+    groups = Vector{Int}[]
+    shared = Dict{Tuple{Int,Int},Int}()             # the group of an ion with a group code
+    for (n, level) in enumerate(atoms.levels)
+        k = level.group < SHARED_GROUP ? get!(shared, (level.ion, level.group), length(groups) + 1) : length(groups) + 1
+        k > length(groups) && push!(groups, Int[])
+        push!(groups[k], n)
+    end
+    groups
+end
 
 """
     linearize(atoms, freq) -> Vector{Int}
@@ -120,6 +143,26 @@ function relate(atoms::Atoms, levels::AbstractVector{<:Integer}, T::Real, ne::Re
     R
 end
 
+"""
+    relate(atoms, groups, T, ne, pop) -> Matrix
+
+The same for a non-LTE model, whose variables are the total populations of the level `groups` of [`lump`](@ref)`(atoms)`:
+each level of a group changes with the total in proportion to its share of it (`SBPSI` of `LEVGRP`), and does not depend
+on the temperature or the electron density.
+"""
+function relate(atoms::Atoms, groups::AbstractVector{<:AbstractVector}, T::Real, ne::Real, pop::AbstractVector)
+    R = zeros(FIXED_ROWS + length(groups), FIXED_ROWS + length(atoms.levels))
+    R[TEMPERATURE_ROW, TEMPERATURE_ROW] = R[ELECTRON_ROW, ELECTRON_ROW] = 1
+    for (k, levels) in enumerate(groups)
+        total = sum(n -> pop[n], levels)
+        total > 0 || continue
+        for n in levels
+            R[FIXED_ROWS+k, FIXED_ROWS+n] = pop[n] / total
+        end
+    end
+    R
+end
+
 # the derivatives that `sweep` collects, with respect to the temperature, the electron density and all populations
 struct Tally{T<:Real,V<:AbstractVector}
     temp::T
@@ -174,7 +217,7 @@ behaviour.
 """
 function differentiate(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector,
                        wop::AbstractVector, wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector;
-                       levels::AbstractVector{<:Integer} = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
+                       levels::AbstractVector = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
     n, nx = length(table.ν), FIXED_ROWS + length(atoms.levels)
     s = Tally(float(T), float(ne), pop, zeros(nx, n), zeros(nx, n))
     σₑ = [scatter(scattering, ν) for ν in table.ν]

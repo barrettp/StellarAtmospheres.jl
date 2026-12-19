@@ -35,12 +35,13 @@ include("ltegrey.jl")
 include("model.jl")
 include("transfer.jl")
 include("derivatives.jl")
+include("collisions.jl")
 include("equilibrium.jl")
 include("tridiagonal.jl")
 include("linearization.jl")
 include("iteration.jl")
-include("collisions.jl")
 include("irradiation.jl")
+include("kinetics.jl")
 include("statistics.jl")
 
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
@@ -56,7 +57,7 @@ export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSection
 export Frequencies, sample
 export integrate, approximate, interpolate, solve
 export Angles, FormalSolver, Feautrier, Radiation
-export Gradient, linearize, relate, Linearized, Equilibrium
+export Gradient, linearize, lump, relate, Linearized, Equilibrium, Kinetics
 export BlockTridiagonal, Linearization, Correction
 export Iteration, Convergence, converge
 export Rates, collide, irradiate

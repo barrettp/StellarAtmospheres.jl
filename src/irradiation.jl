@@ -1,5 +1,29 @@
 # The rates of the transitions in the radiation field of a model, after RATSP1 and RATES1 of TLUSTY.
 
+# what the rates of the transitions at depth `id` need: the populations that absorb and emit in each continuum, the
+# merged levels, the levels of negligible ions, judged by the `previous` rates if any (REFLEV in OPAINI), and the
+# reference level of each element, which the populations `reference` choose
+function survey(atoms::Atoms, table::CrossSections, model::Model, id::Integer; bergfc::Real, popzero2::Real,
+                previous::Union{Nothing,Rates}, reference::AbstractMatrix = model.popul)
+    T, ne = model.temp[id], model.elec[id]
+    pop = view(model.popul, :, id)
+    wop, wnhint = weigh(atoms, ne, T; bergfc)
+    sbf, _, g = balance(atoms, ne, T, wnhint)
+    abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
+    dissolved = merge(atoms, T, wnhint, g)
+    nk = length(atoms.transitions)
+    rates = previous === nothing ? Rates(zeros(nk), zeros(nk)) :
+            Rates(view(previous.up, :, id), view(previous.down, :, id))
+    zeroed, replaced = falses(length(atoms.levels)), falses(length(atoms.levels))
+    for chain in group(atoms)
+        ref = refer(chain, view(reference, :, id))
+        span = first(chain).nfirst:last(chain).nnext
+        zeroed[span] .= neglect(atoms, chain, ref, ne, sbf, rates; popzero2)
+        replaced[ref] = true            # its rate equation gives way to the conservation of the atoms
+    end
+    (; T, ne, sbf, g, abtra, emtra, dissolved, zeroed, replaced)
+end
+
 """
     irradiate(Feautrier(), spec, atoms, model, freq) -> Rates
 
@@ -33,21 +57,9 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
     nk, nd = length(atoms.transitions), length(model.dm)
     up, down = zeros(nk, nd), zeros(nk, nd)
     for id in 1:nd
-        T, ne = model.temp[id], model.elec[id]
-        wop, wnhint = weigh(atoms, ne, T; bergfc)
-        sbf, _, g = balance(atoms, ne, T, wnhint)
-        abtra, emtra = emitters(atoms, table, T, ne, view(model.popul, :, id), wop, g, sbf)
-        dissolved = merge(atoms, T, wnhint, g)
+        (; T, ne, sbf, g, abtra, emtra, dissolved, zeroed) =
+            survey(atoms, table, model, id; bergfc, popzero2, previous)
         hkt1 = hk * (1 / T)
-        # the levels of negligible ions have no rates, judged by the previous rates, if any (REFLEV in OPAINI)
-        rates = previous === nothing ? Rates(zeros(nk), zeros(nk)) :
-                Rates(view(previous.up, :, id), view(previous.down, :, id))
-        zeroed = falses(length(atoms.levels))
-        for chain in group(atoms)
-            ref = refer(chain, view(model.popul, :, id))
-            span = first(chain).nfirst:last(chain).nnext
-            zeroed[span] .= neglect(atoms, chain, ref, ne, sbf, rates; popzero2)
-        end
         for ij in eachindex(freq.ν)
             ν = freq.ν[ij]
             J = radiation.J[ij, id]

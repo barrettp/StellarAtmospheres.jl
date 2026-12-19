@@ -1306,6 +1306,119 @@ end
     @test_throws DimensionMismatch populate(a, abund, model, Rates(R.up[:, 1:2], R.down[:, 1:2]))
 end
 
+@testset "Rate sums of the linearization" begin
+    S = StellarAtmospheres
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nc.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)
+    freq = sample(spec, a; kw...)
+    pairs = Dict((t.lower, t.upper) => k for (k, t) in enumerate(a.transitions))
+    lines = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "kinetics.txt"))))
+    with(m, pop) = Model(m.dm, m.temp, m.elec, m.dens; totn = m.totn, zd = m.zd, popul = pop)
+
+    # the level groups: H n = 5 to 9, and in He the singlets and triplets of n = 3 and 4 and n = 5 to 14 of He II
+    groups = lump(a)
+    @test length(groups) == 19 && reduce(vcat, groups) == eachindex(a.levels)
+    @test groups[[5, 12, 13, 18]] == [5:9, 16:21, 22:24, 29:38]
+    ng = length(groups)
+
+    # the shares of a group in its total, and nothing for an empty one
+    pop = collect(Float64, eachindex(a.levels))
+    pop[29:38] .= 0
+    R = relate(a, groups, 3e4, 1e14, pop)
+    @test size(R) == (2 + ng, 2 + length(a.levels))
+    @test R[1, 1] == R[2, 2] == 1 && all(iszero, R[3:end, 1:2])
+    @test R[2+5, 2+5:2+9] ≈ (5:9) ./ sum(5:9) && sum(R[2+5, :]) ≈ 1
+    @test all(iszero, R[2+18, :])
+
+    # against TLUSTY: the first linearization, after two lambda iterations from the LTE model
+    for (case, options) in (("default", (;)), ("zero", (; popzero = 3e-9, popzero2 = 1e-2)))
+        m, basis, previous = model, model, nothing
+        for iteration in 1:2
+            previous = irradiate(Feautrier(), spec, a, m, freq; previous, options...)
+            basis, m = m, with(m, populate(a, abund, m, previous; options...))
+        end
+        if case == "zero"
+            # TLUSTY then empties the levels that are negligible at every depth (PZERT), which the package does not yet
+            for atom in 1:2
+                span = findall(l -> l.atom == atom, a.levels)
+                largest = vec(maximum(view(m.popul, span, :), dims = 1))
+                for n in span
+                    maximum(m.popul[n, :] ./ largest) < 1e5 * options.popzero && (m.popul[n, :] .= 0)
+                end
+            end
+        end
+        e = integrate(Feautrier(), spec, a, abund, m, freq; previous, reference = basis.popul, options...)
+        k = e.kinetics
+        @test e.levels == groups && size(k.B) == (2 + ng, ng, length(m.dm))
+
+        theirs(tag) = (l for l in lines if l[1] == case && l[2] == tag)
+        depths = unique(parse(Int, l[3]) for l in theirs("INT"))
+        numbers(l) = parse.(Float64, l[6:end])
+        relative(x, y) = y == 0 ? abs(x) : abs(x / y - 1)
+
+        errors, listed = Float64[], Set{Tuple{Int,Int}}()
+        for l in theirs("RATE")
+            id, i, j = parse.(Int, l[3:5])
+            t = pairs[(i, j)]
+            push!(listed, (t, id))
+            up, down, slope = numbers(l)
+            append!(errors, relative.((k.rates.up[t, id], k.rates.down[t, id], k.slope[t, id]), (up, down, slope)))
+        end
+        # TLUSTY's radiation field is only good to a few 1e-9; with emptied levels some rates nearly cancel
+        @test maximum(errors) < (case == "zero" ? 1e-6 : 1e-7)
+        @test all(iszero(k.rates.up[t, id]) && iszero(k.rates.down[t, id])
+                  for t in axes(k.rates.up, 1), id in depths if (t, id) ∉ listed)
+
+        B, rows = zeros(2 + ng, ng, length(m.dm)), zeros(2 + ng, 5, length(m.dm))
+        for l in theirs("APT")
+            id, g = parse.(Int, l[3:4])
+            B[1:2, g, id] .= numbers(l)
+        end
+        for l in theirs("APP")
+            id, v, g = parse.(Int, l[3:5])
+            B[2+v, g, id] = only(numbers(l))
+        end
+        for l in theirs("REP")
+            id, g = parse.(Int, l[3:4])
+            rows[2+g, :, id] .= numbers(l)
+        end
+        blocks = (e.integral.B, e.differential.B, e.differential.A, e.hydrostatic.B, e.hydrostatic.A)
+        for id in depths
+            for v in (1:1, 2:2, 3:2+ng)           # the rate equations: by T, by ne and by the populations
+                @test isapprox(k.B[v, :, id], B[v, :, id]; rtol = 1e-6)
+            end
+            for (c, block) in enumerate(blocks)   # the other equations, by the populations
+                @test isapprox(block[3:end, id], rows[3:end, c, id]; rtol = 1e-6)
+            end
+        end
+
+        # the columns of the temperature and the electron density, and the sums themselves
+        sums = Dict("INT" => (e.integral.value, (e.integral.B, 1), (e.integral.B, 2)),
+                    "DIF" => (e.differential.value, (e.differential.B, 1), (e.differential.B, 2),
+                              (e.differential.A, 1), (e.differential.A, 2), (e.density, 1), (e.density, 2)),
+                    "HYD" => (e.hydrostatic.value, (e.hydrostatic.B, 1), (e.hydrostatic.B, 2), (e.hydrostatic.A, 1),
+                              (e.hydrostatic.A, 2)))
+        for (tag, mine) in sums, l in theirs(tag)
+            id = parse(Int, l[3])
+            for (c, y) in enumerate(numbers(l))
+                x = mine[c] isa Tuple ? mine[c][1][mine[c][2], id] : mine[c][id]
+                @test isapprox(x, y; rtol = 1e-5, atol = 1e-12)     # the net cooling cancels to one part in 10³
+            end
+        end
+    end
+
+    # the lines must be in detailed balance, and the reference populations must fit the model
+    e = integrate(Feautrier(), spec, a, abund, model, freq)
+    @test e.kinetics.B isa Array{Float64,3} && length(e.levels) == ng
+    @test_throws DimensionMismatch integrate(Feautrier(), spec, a, abund, model, freq; reference = model.popul[:, 1:2])
+    @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, model, freq)       # not implemented yet
+    lte = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
+    @test integrate(Feautrier(), lte, assemble(lte; dir = REF), compose(lte; dir = REF), model,
+                    sample(lte, assemble(lte; dir = REF))).kinetics === nothing
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())
