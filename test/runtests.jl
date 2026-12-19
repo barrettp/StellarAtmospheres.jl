@@ -19,7 +19,9 @@ behaviour!(Tlusty208())
     @test constants() == T
     @test Constants(K; PLANCK = 1.0).PLANCK == 1.0 && Constants(K; PLANCK = 1.0).BOLTZMANN == K.BOLTZMANN
     for f in fieldnames(Constants)       # the Fortran values are rounded: they agree with CODATA to 5e-4
-        @test getfield(T, f) ≈ getfield(K, f) rtol = 5e-4
+        # except TLUSTY's gravitational constant, 6.668e-8, and solar mean density, 5.9, which are 0.1% off
+        rtol = startswith(string(f), r"GRAVITATION|SOLAR_DENSITY") ? 1e-3 : 5e-4
+        @test getfield(T, f) ≈ getfield(K, f) rtol = rtol
     end
     # relations between the fields that hold for CODATA
     @test K.HK ≈ K.PLANCK / K.BOLTZMANN rtol = 1e-14
@@ -1039,6 +1041,109 @@ end
         @test_throws ArgumentError solve(spec, a, abund, f; depthmode = 1)       # needs the depth record
         @test_throws ArgumentError solve(spec, a, abund, f; table = 1)
         @test_throws ArgumentError solve(spec, a, abund, f; Trad = 2e4)
+    end
+end
+
+@testset "Accretion disk" begin
+    spec, kw = read(joinpath(REF, "disk", "d1lt.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    f = sample(spec, a; kw...)
+    m = solve(spec, a, abund, f; kw...)
+    d = accrete(spec.object; kw...)
+    table(name) = [parse.(Float64, split(l)) for l in readlines(joinpath(REF, "disk", name)) if !startswith(l, "#")]
+    @testset "quantities of the annulus against TLUSTY" begin
+        @test d.teff ≈ 3.516528642075163e4 rtol = 1e-9
+        @test d.gravity ≈ 3.93412e-2 rtol = 1e-12
+        @test d.mass ≈ 59.79433720303768 rtol = 1e-9
+        @test d.dissipation ≈ 1.153741493852286e11 rtol = 1e-9
+        @test d.wbar ≈ 9.79374137657369e14 rtol = 1e-12
+        @test d.shear ≈ 0.2975192430751329 rtol = 1e-12
+        @test d.Re ≈ 2.346307338313885e4 rtol = 1e-9
+        @test (d.fractv, d.dmvisc) == (0.99, 0.01)
+        @test emit(spec.object) == d.teff && weigh(spec.object) == d.gravity
+        @test emit(Star(35000.0, 4.0)) == 35000.0
+    end
+    @testset "quantities of the annulus" begin
+        # the masses and radius may be given in cgs units
+        K = constants()
+        cgs = Disk(0.8 * K.MSUN, 1e-9 * K.MDOT_SUN, 0.01 * K.RSUN, 2.0)
+        @test emit(cgs) ≈ d.teff rtol = 1e-12
+        @test accrete(cgs; kw...).mass ≈ d.mass rtol = 1e-6
+        # with mstar = 0 the other fields are Teff, Q and the column mass
+        direct = accrete(Disk(0.0, 35000.0, 0.04, 60.0))
+        @test (direct.teff, direct.gravity, direct.mass) == (35000.0, 0.04, 60.0)
+        # fractv and dmvisc follow from each other
+        @test accrete(spec.object; fractv = d.fractv, dmvisc = -1.0).dmvisc ≈ d.dmvisc
+        @test_throws ArgumentError accrete(Disk(-1e8, 1.0, 0.9, 10.0))
+        @test_throws ArgumentError accrete(spec.object; αvisc = 0.0)
+    end
+    @testset "frequency grid against TLUSTY" begin
+        ref = table("frequencies.txt")
+        order = sortperm(f.ν; rev = true)
+        @test length(f) == length(ref) == 128
+        @test f.ν[order] ≈ first.(ref) rtol = 1e-9
+        @test f.w[order] ≈ last.(ref) rtol = 1e-9
+    end
+    @testset "LTE-grey model against TLUSTY" begin
+        ref = table("ltegrey.txt")
+        col(k) = [r[k] for r in ref]
+        @test count(m) == length(ref) == 70
+        @test isdisk(m)
+        for (value, k) in ((m.dm, 2), (m.temp, 3), (m.elec, 4), (m.dens, 5))
+            @test value ≈ col(k) rtol = 1e-9
+        end
+        @test m.zd ≈ col(6) rtol = 1e-9
+        @test m.zd[end] == 0 && issorted(m.zd; rev = true) && issorted(m.dm)
+        @test size(m.popul) == (length(a.levels), 70)
+    end
+    @testset "keywords" begin
+        declared(g, types...) = [k for h in methods(g, types) for k in Base.kwarg_decl(h) if haskey(StellarAtmospheres.KEYWORD_DEFAULTS, k)]
+        names = unique(vcat(declared(solve, typeof(spec), typeof(a), typeof(abund), typeof(f)), declared(accrete, Disk)))
+        @test length(names) > 30
+        defaults = (; (k => StellarAtmospheres.KEYWORD_DEFAULTS[k] for k in names)...)
+        plain = solve(spec, a, abund, f)
+        @test solve(spec, a, abund, f; defaults...).temp == plain.temp
+        @test solve(spec, a, abund, f; kw..., αvisc = 0.1).dm[end] > m.dm[end]       # less viscosity, more mass
+        @test count(solve(spec, a, abund, f; kw..., nd = 40)) == 40
+        isothermal = behaviour(() -> solve(spec, a, abund, f; kw..., Tdisk = 3e4), Corrected())
+        @test all(==(3e4), isothermal.temp)
+    end
+    @testset "radiation field" begin
+        r = solve(Feautrier(), spec, a, m, f; kw...)
+        @test all(iszero, r.q₀)                              # nothing above the first point
+        # the emergent flux is the energy that viscosity releases below
+        @test sum(f.w .* r.H) ≈ constants().SIG4P * d.teff^4 rtol = 5e-3
+        # an isothermal slab without scattering that is thick at the central plane: J = B there, to second order
+        dm = 10.0 .^ range(-3, 3; length = 61)
+        ν, T = 1e15, 2e4
+        B = StellarAtmospheres.planck(ν, T)
+        χ = fill(1.0, 61)
+        slab = solve(Feautrier(), Angles(3), ν, dm, fill(T, 61), fill(1.0, 61), χ, B .* χ, zeros(61);
+                     boundary = StellarAtmospheres.Midplane())
+        @test slab.J[end] ≈ B rtol = 1e-10
+        @test slab.J[1] < 0.6B
+        @test slab.H > 0
+    end
+    @testset "corrected behaviour" begin
+        @test StellarAtmospheres.foresee(Tlusty208(), spec.object) == 0
+        @test StellarAtmospheres.foresee(Corrected(), spec.object) == d.teff
+        options = (; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1, rayleighHe = 1, h2plus = 1)
+        @test StellarAtmospheres.choose(spec; options...).ioph2p == 1
+        @test behaviour(() -> StellarAtmospheres.choose(spec; options...).ioph2p, Corrected()) == 0
+        m2 = constants(Constants()) do
+            behaviour(() -> solve(spec, a, abund, f; kw...), Corrected())
+        end
+        @test m2.temp ≈ m.temp rtol = 2e-3
+        @test m2.dm ≈ m.dm rtol = 2e-3
+    end
+    @testset "unsupported cases" begin
+        for bad in ((; hmix = 1.0), (; depthmode = 2), (; dmfix = 2), (; dm1 = -1.0), (; table = 1), (; Trad = 2e4),
+                    (; nnewd = 1), (; nconv = -1))
+            @test_throws ArgumentError solve(spec, a, abund, f; kw..., bad...)
+        end
+        @test_throws ArgumentError solve(Feautrier(), spec, a, m, f; kw..., zsymmetry = -1)
+        @test_throws ArgumentError converge(Feautrier(), spec; dir = REF, kw...)     # no linearization of disks yet
     end
 end
 

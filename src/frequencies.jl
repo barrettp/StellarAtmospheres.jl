@@ -461,10 +461,9 @@ end
 
 function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,
                      cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, ξ::Real = 0.0, kw...)
-    spec.object isa Star || throw(ArgumentError("the frequency grid of accretion disks is not implemented"))
-    teff = spec.object.teff
+    teff = emit(spec.object)
     table == 0 || throw(ArgumentError("frequency grids for opacity tables (ioptab ≠ 0) are not implemented"))
     (spec.ltgrey ? 0 : sampling) == 0 || throw(ArgumentError("opacity-sampling frequency grids (ispodf ≥ 1) are not implemented"))
     sample(atoms, teff; nfread = spec.nfread, νmax = scale(νcmax, FREQUENCY_UNIT_CONTINUUM),
-                νmin = scale(νcmin, FREQUENCY_UNIT_LINE), cνmax = cνmax == 0 ? 2.0 : cνmax, ntail, Δνtail, icompt = scattering, ξ)
+                νmin = scale(νcmin, FREQUENCY_UNIT_LINE), cνmax = cνmax == 0 ? margin(spec.object) : cνmax, ntail, Δνtail, icompt = scattering, ξ)
 end

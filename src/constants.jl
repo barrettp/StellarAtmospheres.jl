@@ -45,6 +45,17 @@ than one field, one for each use; they are equal for CODATA. Fields, with the TL
   coefficient of θ = `THETA`/T, e/(k ln 10) in K (`5.0404e3`), `SIH0` the coefficient of the hydrogenic
   photoionization cross-section (`2.815e29`) and `FF0` that of the hydrogenic free-free absorption (`3.694e8`).
 - `LN10` ln 10 (single, `2.3025851`) and `LN10_PF`, the value in the partition functions (`2.30258029299405`, a misprint).
+
+For accretion disks:
+
+- `GRAVITATION` G in cm³ g⁻¹ s⁻² (`6.668e-8`), with the single-precision `GRAVITATION_SP`;
+- `MSUN` in g (`1.989e33`), `RSUN` in cm (`6.9598e10`) and `SOLAR_DENSITY`, M☉/R☉³ in g cm⁻³ (`5.9`, and single in
+  `SOLAR_DENSITY_SP`);
+- `MDOT_SUN`, one solar mass per year in g s⁻¹ (`6.3029e25`, and single in `MDOT_SUN_SP`), and `MDOT_SHEAR`, that over 6π
+  (`3.34379e24`);
+- `KEPLER`, √(G M☉ R☉) in cm² s⁻¹ (single, `3.03818e18`), and `LIGHT_CGS`, c in cm s⁻¹ (single, `2.997925e10`);
+- `BOLTZMANN_DISK` k in the first estimate of the scale height (`1.38e-16`) and `RADCON_DISK`, the radiation-pressure
+  constant of the grey disk model (`1.8912e-15`).
 """
 struct Constants
     PLANCK::Float64
@@ -81,7 +92,25 @@ struct Constants
     CONFF::Float64
     LN10::Float64
     LN10_PF::Float64
+    GRAVITATION::Float64
+    GRAVITATION_SP::Float64
+    MSUN::Float64
+    RSUN::Float64
+    SOLAR_DENSITY::Float64
+    SOLAR_DENSITY_SP::Float64
+    MDOT_SUN::Float64
+    MDOT_SUN_SP::Float64
+    MDOT_SHEAR::Float64
+    KEPLER::Float64
+    LIGHT_CGS::Float64
+    BOLTZMANN_DISK::Float64
+    RADCON_DISK::Float64
 end
+
+# nominal solar mass parameter and radius (IAU 2015 resolution B3) and the Julian year, in cgs units
+const SOLAR_MASS_PARAMETER = 1.3271244e26
+const SOLAR_RADIUS = 6.957e10
+const JULIAN_YEAR = 3.15576e7
 
 Constants(values::NamedTuple) = Constants((values[name] for name in fieldnames(Constants))...)
 Constants(K::Constants; changes...) =
@@ -100,6 +129,9 @@ function Constants(codata::Module = CODATA2022)
     ryd = value(u"Hz", c * rh)
     sb = value(u"erg/(cm^2*s*K^4)", σ)
     ln10 = log(10.0)
+    g = value(u"cm^3/(g*s^2)", codata.NewtonianConstantOfGravitation)
+    msun = SOLAR_MASS_PARAMETER / g
+    mdot = msun / JULIAN_YEAR
     Constants((;
         PLANCK = h_cgs, BOLTZMANN = k_cgs, HK = h_cgs / k_cgs,
         LIGHT = 1e8 * c_cgs, LIGHT_SP = 1e8 * c_cgs, LIGHT_NM = 1e7 * c_cgs, LIGHT_UM = 1e4 * c_cgs,
@@ -111,7 +143,12 @@ function Constants(codata::Module = CODATA2022)
         SAHA = (h_cgs^2 / (2π * m_cgs * k_cgs))^1.5 / 2, THETA = ev / (k_cgs * ln10),
         SIH0 = 64π^4 * m_cgs * e2^5 / (3 * sqrt(3.0) * c_cgs * h_cgs^6),
         FF0 = 4 * e2^3 / (3 * h_cgs * c_cgs * m_cgs) * sqrt(2π / (3 * k_cgs * m_cgs)),
-        CONFF = 5040.0 * k_cgs, LN10 = ln10, LN10_PF = ln10))
+        CONFF = 5040.0 * k_cgs, LN10 = ln10, LN10_PF = ln10,
+        GRAVITATION = g, GRAVITATION_SP = g, MSUN = msun, RSUN = SOLAR_RADIUS,
+        SOLAR_DENSITY = msun / SOLAR_RADIUS^3, SOLAR_DENSITY_SP = msun / SOLAR_RADIUS^3,
+        MDOT_SUN = mdot, MDOT_SUN_SP = mdot, MDOT_SHEAR = mdot / 6π,
+        KEPLER = sqrt(SOLAR_MASS_PARAMETER * SOLAR_RADIUS), LIGHT_CGS = c_cgs, BOLTZMANN_DISK = k_cgs,
+        RADCON_DISK = sb / c_cgs))
 end
 
 """
@@ -132,7 +169,11 @@ function Constants(set::Symbol)
         SQRT_RYD = 5.734152e7, BN = 1.4743e-2, THOMSON = 6.6516e-25, SIGMA_SB = 5.67e-5, SIG4P = 4.5114062e-6,
         RADCON = 1.891204931e-15, PI4H = 1.8966e27, PCK = 4.19168946e-10, FOURPI = Float64(12.5664f0),
         HMASS = 1.67333e-24, SAHA = 2.0706e-16, THETA = 5.0404e3, SIH0 = 2.815e29, FF0 = 3.694e8,
-        CONFF = Float64(5040f0 * 1.380658f-16), LN10 = Float64(2.3025851f0), LN10_PF = Float64(2.30258029299405f0)))
+        CONFF = Float64(5040f0 * 1.380658f-16), LN10 = Float64(2.3025851f0), LN10_PF = Float64(2.30258029299405f0),
+        GRAVITATION = 6.668e-8, GRAVITATION_SP = Float64(6.668f-8), MSUN = 1.989e33, RSUN = 6.9598e10,
+        SOLAR_DENSITY = 5.9, SOLAR_DENSITY_SP = Float64(5.9f0), MDOT_SUN = 6.3029e25, MDOT_SUN_SP = Float64(6.3029f25),
+        MDOT_SHEAR = 3.34379e24, KEPLER = Float64(3.03818f18), LIGHT_CGS = Float64(2.997925f10), BOLTZMANN_DISK = 1.38e-16,
+        RADCON_DISK = 1.8912e-15))
 end
 
 const CURRENT_CONSTANTS = Ref(Constants())

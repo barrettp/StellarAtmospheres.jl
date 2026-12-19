@@ -118,6 +118,27 @@ thermodynamic derivatives of `TRMDER`), `mix` (`CONVEC`) and `solve` (`CUBIC`). 
 partition functions, read from `data/irwin_bc.dat` (or `irwin_orig.dat` for `irwtab = 0`) in the `dir` given to
 `compose` and `assemble`.
 
+### Disks
+
+For one annulus of an accretion disk the object of the `Spec` is a `Disk(mstar, mdot, rstar, reldst)`: central mass
+(M☉), accretion rate (M☉ per year), radius of the star (R☉) and the distance from the center in units of it.
+
+```julia
+spec, kw = read(joinpath(dir, "disk", "d1lt.5"), Spec)
+atoms = assemble(spec; dir, kw...)
+abund = compose(spec; dir, kw...)
+freq = sample(spec, atoms; kw...)
+
+annulus = accrete(spec.object; kw...)         # Teff, the gravity coefficient Q (g = Q z) and the column mass
+grey = solve(spec, atoms, abund, freq; kw...) # the LTE-grey model, from the surface to the central plane
+grey.zd                                       # the height of each depth above the central plane, cm
+```
+
+`accrete` follows `INPDIS`, with the estimate of the column mass of `COLUMN` for the viscosity parameter `αvisc`, and
+`solve` follows `LTEGRD`: an isothermal first structure, the hydrostatic equilibrium in pressure and height, and `ntemp`
+corrections of the temperature with the radiation field, which is symmetric about the central plane. The iterations to a
+converged disk model (`converge`) are not implemented yet.
+
 ## Radiative transfer
 
 ```julia

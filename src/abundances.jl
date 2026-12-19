@@ -61,7 +61,7 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
     natoms = length(ab)
     natoms <= 30 || throw(ArgumentError("more than 30 elements are not supported yet"))
     spec.pfmode == 0 || throw(ArgumentError("Opacity Project partition functions (NATOMS < 0) are not supported yet"))
-    teff = spec.object isa Star ? spec.object.teff : zero(T)
+    teff = emit(spec.object)
     solar = spec.iabset == 1 ? [10.0^(e.alternate - 12) for e in ELEMENTS] :
             spec.iabset == 2 ? [e.standard for e in ELEMENTS] :
             [10.0^(e.gs98 - 12) for e in ELEMENTS]

@@ -18,6 +18,7 @@ include("equality.jl")
 include("elements.jl")
 include("nstpar.jl")
 include("spec.jl")
+include("disk.jl")
 include("input.jl")
 include("atomic.jl")
 include("irwin.jl")
@@ -36,6 +37,7 @@ include("model.jl")
 include("profiles.jl")
 include("superlines.jl")
 include("transfer.jl")
+include("slab.jl")
 include("derivatives.jl")
 include("collisions.jl")
 include("equilibrium.jl")
@@ -48,6 +50,7 @@ include("kinetics.jl")
 include("statistics.jl")
 include("selection.jl")
 
+export Annulus, accrete, emit
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
 export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
