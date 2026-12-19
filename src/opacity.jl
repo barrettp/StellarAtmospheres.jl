@@ -370,6 +370,10 @@ struct CrossSections{T<:Real}
     rayleigh::Matrix{T}
 end
 
+# the cross-sections at some of the frequencies
+Base.getindex(x::CrossSections, points::AbstractVector{<:Integer}) =
+    CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :])
+
 Base.show(io::IO, x::CrossSections) =
     print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
 
