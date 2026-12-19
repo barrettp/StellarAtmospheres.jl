@@ -166,17 +166,18 @@ end
 
 The continuum opacity and emissivity that [`absorb`](@ref) gives for the same arguments, and their derivatives with
 respect to the linearization variables (subroutine `OPACFD`). With the behaviour [`Tlusty208`](@ref) the electron
-scattering, in `abso` and `scat`, has the Klein-Nishina correction of first order, which `OPACFD` applies. As there, the temperature dependence of the Gaunt
-factors, of the occupation probabilities and of the additional sources of `OPADD` is neglected, and so are the
-derivatives of the scattering coefficient other than that of the Thomson scattering.
+scattering, in `abso` and `scat`, has the Klein-Nishina correction of first order, which `OPACFD` applies. As there,
+the temperature dependence of the Gaunt factors, of the occupation probabilities and of the additional sources of
+`OPADD` is neglected, and so are the derivatives of the scattering coefficient other than that of the Thomson
+scattering. The keyword `scattering`, a [`Behaviour`](@ref), gives the electron scattering in place of the current
+behaviour.
 """
 function differentiate(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector,
                        wop::AbstractVector, wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector;
-                       levels::AbstractVector{<:Integer} = linearize(atoms), kw...)
+                       levels::AbstractVector{<:Integer} = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
     n, nx = length(table.ν), FIXED_ROWS + length(atoms.levels)
     s = Tally(float(T), float(ne), pop, zeros(nx, n), zeros(nx, n))
-    b = behaviour()
-    σₑ = [scatter(b, ν) for ν in table.ν]
+    σₑ = [scatter(scattering, ν) for ν in table.ν]
     s.χ[ELECTRON_ROW, :] .= σₑ
     c = sweep(s, atoms, table, T, ne, pop, wop, wnhint, g, sbf; kw...)
     Δ = ne .* (σₑ .- constants().THOMSON)

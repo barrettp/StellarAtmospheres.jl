@@ -113,18 +113,18 @@ struct Opacities{T<:Real}
 end
 
 function differentiate(atoms::Atoms, freq::Frequencies, model::Model; bergfc::Real = 1.0,
-                       levels::AbstractVector{<:Integer} = linearize(atoms), kw...)
+                       levels::AbstractVector{<:Integer} = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
     nν, nd, nx = length(freq), length(model.dm), FIXED_ROWS + length(levels)
     table = tabulate(atoms, freq.ν)
-    b = behaviour()
-    σₑ = [scatter(b, ν) for ν in freq.ν]
+    σₑ = [scatter(scattering, ν) for ν in freq.ν]
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     dχ, dη = zeros(nx, nd, nν), zeros(nx, nd, nν)
     for id in 1:nd
         T, ne = model.temp[id], model.elec[id]
         wop, wn = weigh(atoms, ne, T; bergfc)
         sbf, _, g = balance(atoms, ne, T, wn)
-        c, gradient = differentiate(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; levels, kw...)
+        c, gradient = differentiate(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; levels, scattering,
+                                  kw...)
         χ[:, id] .= c.abso .+ (c.scat .- ne .* σₑ)
         η[:, id] .= c.emis
         σ[:, id] .= c.scat
@@ -211,12 +211,21 @@ its first iteration).
 
 The keywords are those of [`solve`](@ref)`(Feautrier(), spec, …)`, and `τdiv` (the differential form of the radiative
 equilibrium applies below this Rosseland depth) and `lowerboundary` (the number of depths at the bottom without the
-integral form, `idlst`, at least 1). Other keywords are ignored; `ndre`, `ifalih`, `refmode` and
+integral form, `idlst`, at least 1). `forms`, a pair of weights per depth of the integral and the differential form,
+replaces this choice, and `scattering`, a [`Behaviour`](@ref), gives the electron scattering of the opacities in place
+of the current one. Other keywords are ignored; `ndre`, `ifalih`, `refmode` and
 `radiationpressure` must keep their default values.
 """
 function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    kw...)
     last(prepare(method, spec, atoms, abund, model, freq; kw...))
+end
+
+# the weights of the integral and the differential form of the radiative equilibrium at each Rosseland depth (ROSSTD)
+function divide(τ::AbstractVector, τdiv::Real, lowerboundary::Integer)
+    nd = length(τ)
+    idr = something(findlast(<=(τdiv), τ), 0)
+    [id <= nd - lowerboundary ? 1.0 : 0.0 for id in 1:nd], [id < idr ? 0.0 : 1.0 for id in 1:nd]
 end
 
 # the opacities of the model and the sums over its frequencies
@@ -225,7 +234,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  ali::Integer = 5, Trad::Real = 0.0, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
                  heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
                  τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
-                 refmode::Integer = 1, radiationpressure::Integer = 1, kw...)
+                 refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(), kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     spec.lte || throw(ArgumentError("only the linearization of an LTE model is implemented"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
@@ -238,7 +247,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
     levels, points = linearize(atoms), linearize(atoms, freq)
     nx = FIXED_ROWS + length(levels)
-    o = differentiate(atoms, freq, model; bergfc, levels, sources...)
+    o = differentiate(atoms, freq, model; bergfc, levels, scattering, sources...)
     (; χ, η, σ, dχ, dη, σₑ) = o
     radiation = solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ)
 
@@ -254,9 +263,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     for id in 2:nd
         τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
     end
-    idr = something(findlast(<=(τdiv), τ), 0)
-    reint = [id <= nd - lowerboundary ? 1.0 : 0.0 for id in 1:nd]
-    redif = [id < idr ? 0.0 : 1.0 for id in 1:nd]
+    reint, redif = forms === nothing ? divide(τ, τdiv, lowerboundary) : forms
 
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
                     levels, points, radiation)
