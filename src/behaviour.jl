@@ -1,7 +1,8 @@
 # Where TLUSTY 208 departs from what it evidently means to compute, the code can do either. Which one is a setting of
 # its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
 # Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
-# `rescale` (atoms.jl), `edge` (opacity.jl) and `displace` (convection.jl), and `store` below.
+# `rescale` (atoms.jl), `edge` (opacity.jl) and `displace` (convection.jl), and `store`, `reckon`, `recount` and
+# `redirect` below.
 
 """
     Behaviour
@@ -22,7 +23,11 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - the lower pressure point of the convective derivatives is displaced by `dift`, not by `difp`;
 - a continuum without a threshold takes the cross-section of the one before it, scaled for the charge a second time;
 - the pseudo-continuum of hydrogen ends at an edge that is read with a level number where a transition number is meant,
-  from the third level on.
+  from the third level on;
+- the Boltzmann factors in the collisional ionization of the merged level of hydrogen are computed with `EH/(1/kT)`
+  instead of `EH/kT`, and so are 1;
+- collisional excitation of hydrogen into the merged level also counts as ionization;
+- the collisional rate into an averaged n = 2 level of He I is taken from the ground state, whatever the lower level.
 """
 struct Tlusty208 <: Behaviour end
 
@@ -31,8 +36,9 @@ struct Tlusty208 <: Behaviour end
 
 The default. Sc II has its own table; values keep double precision; the pressure points are displaced by `difp`; the
 charge scaling is applied once to a cross-section at threshold, so that a continuum without a threshold takes that of
-the one before it unchanged; and the pseudo-continuum of a hydrogen level above the third ends at the edge of its own
-transition.
+the one before it unchanged; the pseudo-continuum of a hydrogen level above the third ends at the edge of its own
+transition; the Boltzmann factors of the merged level use `EH/kT`; excitation into the merged level is counted once;
+and the rate into an averaged n = 2 level of He I is from its own lower level.
 """
 struct Corrected <: Behaviour end
 
@@ -72,3 +78,15 @@ end
 "The value of `x` after TLUSTY has kept it in a single-precision array; unchanged if the behaviour is `Corrected()`."
 store(::Tlusty208, x::Real) = degrade(x)
 store(::Corrected, x::Real) = x
+
+"The binding energy `E` in units of kT, given `b` = 1/kT, as used for the states of the merged level of hydrogen."
+reckon(::Tlusty208, E::Real, b::Real) = E / b
+reckon(::Corrected, E::Real, b::Real) = E * b
+
+"How much of the excitation `q` into the merged level of hydrogen is added to the ionization as well."
+recount(::Tlusty208, q::Real) = q
+recount(::Corrected, q::Real) = zero(q)
+
+"The states that the rate into an averaged He I level of principal quantum number `n` is taken from, for `from`."
+redirect(::Tlusty208, from, n::Integer) = n == 2 ? (1,) : from
+redirect(::Corrected, from, n::Integer) = from

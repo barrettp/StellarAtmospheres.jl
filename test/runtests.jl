@@ -1178,6 +1178,70 @@ end
     end
 end
 
+# TLUSTY's collisional rates: blocks "input depth T ne", each followed by "lower upper up down" of every transition
+function collisions(path)
+    blocks = NamedTuple[]
+    for f in split.(eachline(path))
+        if endswith(f[1], ".5")
+            push!(blocks, (input = f[1], T = parse(Float64, f[3]), ne = parse(Float64, f[4]), rows = NTuple{4,Float64}[]))
+        else
+            push!(blocks[end].rows, Tuple(parse.(Float64, f)))
+        end
+    end
+    blocks
+end
+
+@testset "Collision rates" begin
+    ref = collisions(joinpath(REF, "hhe", "collisions.txt"))
+    atoms = Dict(name => (p = read(joinpath(REF, "hhe", name), Spec); assemble(p.spec; dir = REF, p.keywords...))
+                 for name in unique(b.input for b in ref))
+    index(a, l, u) = findlast(t -> t.lower == l && t.upper == u, a.transitions)
+
+    @testset "against TLUSTY: $(b.input), T = $(round(Int, b.T))" for b in ref
+        a = atoms[b.input]
+        r = collide(a, b.ne, b.T)
+        @test length(b.rows) == length(a.transitions)
+        k = [index(a, Int(row[1]), Int(row[2])) for row in b.rows]
+        @test all(isapprox.(r.up[k], [row[3] for row in b.rows]; rtol = 1e-11))
+        @test all(isapprox.(r.down[k], [row[4] for row in b.rows]; rtol = 1e-11))
+    end
+
+    @testset "corrected behaviour: the merged level of hydrogen" begin
+        b = ref[findfirst(b -> b.input == "hhe35nc.5", ref)]
+        a = atoms[b.input]
+        old = collide(a, b.ne, b.T)
+        new = behaviour(() -> collide(a, b.ne, b.T), Corrected())
+        for i in 1:8                                  # excitation into level 9 no longer ionizes as well
+            cont, line = index(a, i, 10), index(a, i, 9)
+            @test new.up[line] ≈ old.up[line] rtol = 1e-6
+            @test new.up[cont] ≈ old.up[cont] - old.up[line] rtol = 1e-5
+        end
+        cont = index(a, 9, 10)                        # with its Boltzmann factors, the merged level ionizes less
+        @test 0.9 * old.up[cont] < new.up[cont] < old.up[cont]
+        χ = constants().EH / (constants().BOLTZMANN * b.T)
+        w = first(occupy(b.ne, b.T))
+        mean = sum(n^5 * w[n] for n in 9:80) / sum(n^2 * w[n] * exp(χ / n^2) for n in 9:80)
+        @test new.up[cont] ≈ 5.465e-11 * sqrt(b.T) * mean * b.ne rtol = 1e-6
+    end
+
+    @testset "corrected behaviour: averaged n = 2 levels of He I" begin
+        b = ref[findfirst(b -> b.input == "he1split.5", ref)]
+        a = atoms[b.input]
+        old = collide(a, b.ne, b.T)
+        new = behaviour(() -> collide(a, b.ne, b.T), Corrected())
+        triplet = index(a, 12, 13)                    # <2 trip> → <2 sing>: TLUSTY takes the ground state's rate
+        @test new.up[triplet] > 1000 * old.up[triplet]
+        @test new.up[index(a, 11, 13)] ≈ old.up[index(a, 11, 13)] rtol = 1e-6       # from the ground state itself
+        @test new.up[index(a, 12, 14)] ≈ old.up[index(a, 12, 14)] rtol = 1e-6       # into n = 3
+    end
+
+    @testset "what is not ported" begin
+        a = atoms["hhe35nc.5"]
+        @test_throws ArgumentError collide(a, 1e14, 3e4; hcollisions = 1)
+        @test_throws ArgumentError collide(a, 1e14, 2e6)
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())

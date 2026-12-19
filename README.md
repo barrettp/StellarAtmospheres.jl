@@ -47,6 +47,9 @@ end
 | the hydrostatic equilibrium at the surface leaves out how the radiative force changes with the density (`linearize`), because `BHE` never sets two of its switches | included |
 | the test for negligible mean intensities (`radzer`) takes the k-th frequency of the whole grid for the k-th linearized one | the frequency of that point |
 | from the 19th iteration on, one that follows an extrapolation reuses the matrix (`converge`) | every such iteration is complete |
+| the collisional ionization of the merged level of H I has Boltzmann factors of 1, computed with `EH/(1/kT)` (`collide`) | with `EH/kT`: a few percent less |
+| collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
+| the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
@@ -55,7 +58,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
-iterations of complete linearization to a converged LTE model without convection. Non-LTE is not implemented yet.
+iterations of complete linearization to a converged LTE model without convection. Of non-LTE, only the collisional
+rates are implemented.
 
 ```julia
 using StellarAtmospheres
@@ -188,6 +192,16 @@ one after it, whose variables are first extrapolated from the four latest (Ng). 
 as in TLUSTY, with the same largest changes to the three digits of its log, and its model agrees with TLUSTY's in
 temperature and densities to 8e-7, the precision of the model file, and in the populations to 2e-5. Convection and
 microturbulence are not implemented.
+
+```julia
+rates = collide(atoms, ne, T)       # collisional rates of every transition at one depth, s⁻¹
+rates.up, rates.down                # per particle in the lower and in the upper level
+```
+
+`collide` is `COLIS` for H⁻, H I, He I and He II, with the collision codes of the data files that TLUSTY's He and H
+model atoms use (including the Berrington-Kingston fits and the averaged levels of He I). On the hhe case all rates
+agree with TLUSTY to 4e-13. Other ions, the special formulas of negative collision codes, tabulated rates and the
+hydrogen options `hcollisions` = 1 and 2 are not ported.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine

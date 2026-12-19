@@ -96,6 +96,22 @@ const H2_SAHA = degrade(1.47e-20)                              # statistical-wei
 const H2_DISSOCIATION_K = degrade(51951.8)                     # dissociation energy of H₂ in K
 const ENTROPY_H2 = degrade(1.0487)                             # entropy constant of H₂
 
+# Ionization of a hydrogenic level at high temperature (subroutine SZIRC): coefficients of the levels 1 to 10, and in
+# the last place those from which the higher levels scale. Single precision, as TLUSTY declares them.
+const BETHE_A = (1.134f0, 0.603f0, 0.412f0, 0.313f0, 0.252f0, 0.211f0, 0.181f0, 0.159f0, 0.142f0, 0.128f0, 1.307f0)
+const BETHE_H = (1.48f0, 3.64f0, 5.93f0, 8.32f0, 10.75f0, 12.90f0, 15.05f0, 17.20f0, 19.35f0, 21.50f0, 2.15f0)
+const BETHE_R = (2.20f0, 1.90f0, 1.73f0, 1.65f0, 1.60f0, 1.56f0, 1.54f0, 1.52f0, 1.52f0, 1.52f0, 1.52f0)
+
+# Collisional ionization of hydrogen (subroutine COLH): the fit Γ(T) = Σₖ A[k,n] (log₁₀T)ᵏ⁻¹ of the levels n = 1 to 10
+const HYDROGEN_IONIZATION = [
+    degrade(-86.7633398)  degrade(2632.8369)  degrade(7478.9556)  degrade(-4202.8442)  degrade(-47995.930)  degrade(-120942.89)  degrade(-202300.81)  degrade(-261373.03)  degrade(-266337.91)  degrade(-192293.20);
+    degrade(100.919188)  degrade(-2738.7485)  degrade(-8495.4590)  degrade(1937.3763)  degrade(45825.371)  degrade(122209.39)  degrade(211928.67)  degrade(285044.75)  degrade(309455.47)  degrade(258802.22);
+    degrade(-45.7813807)  degrade(1121.3976)  degrade(3794.6826)  degrade(340.35764)  degrade(-16617.055)  degrade(-47390.313)  degrade(-84973.688)  degrade(-117833.95)  degrade(-133243.61)  degrade(-120363.95);
+    degrade(10.1978559)  degrade(-224.30670)  degrade(-822.83636)  degrade(-290.10489)  degrade(2905.7393)  degrade(8944.6025)  degrade(16556.992)  degrade(23544.543)  degrade(27419.742)  degrade(26002.143);
+    degrade(-1.11223557)  degrade(21.923729)  degrade(86.619110)  degrade(48.840523)  degrade(-246.99014)  degrade(-828.41028)  degrade(-1581.2722)  degrade(-2297.9321)  degrade(-2738.1743)  degrade(-2686.4087);
+    degrade(.0474198818)  degrade(-.83974838)  degrade(-3.5534720)  degrade(-2.6097214)  degrade(8.1972208)  degrade(30.267115)  degrade(59.521984)  degrade(88.178680)  degrade(107.05288)  degrade(107.73775);
+]
+
 Element(
     Z = 1,
     name = "hydrogen",

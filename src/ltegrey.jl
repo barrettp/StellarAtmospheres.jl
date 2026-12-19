@@ -1,16 +1,17 @@
 """
-    integrate(x)
+    integrate(x; constant)
 
 The first exponential integral E₁(x), by the rational approximations of TLUSTY's `EXPINT` (absolute error ~1e-7;
-its coefficients are single-precision numbers).
+its coefficients are single-precision numbers). `constant` is the constant term of the numerator for `x > 1`: TLUSTY's
+`EXPINT` and `EXPINX` differ in a digit of it, by less than the error of the approximation.
 """
-function integrate(x::Real)
+function integrate(x::Real; constant::Real = degrade(0.2677734343))
     s(v) = Float64(Float32(v))
     if x <= 1
         a1, a2, a3, a4, a5, a6 = s(-0.57721566), s(0.99999193), s(-0.24991055), s(0.05519968), s(-0.00976004), s(0.00107857)
         return -log(x) + a1 + x * (a2 + x * (a3 + x * (a4 + x * (a5 + x * a6))))
     else
-        b1, b2, b3, b4 = s(0.2677734343), s(8.6347608925), s(18.059016973), s(8.5733287401)
+        b1, b2, b3, b4 = constant, s(8.6347608925), s(18.059016973), s(8.5733287401)
         c1, c2, c3, c4 = s(3.9584969228), s(21.0996530827), s(25.6329561486), s(9.5733223454)
         return exp(-x) * ((b1 + x * (b2 + x * (b3 + x * (b4 + x)))) / (c1 + x * (c2 + x * (c3 + x * (c4 + x))))) / x
     end
