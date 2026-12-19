@@ -1120,6 +1120,64 @@ end
     end
 end
 
+@testset "Convergence" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    theirs = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)        # TLUSTY's converged LTE model
+
+    c = converge(Feautrier(), spec, a, abund, freq; kw...)
+    @testset "against TLUSTY" begin
+        @test c.converged
+        # the largest relative changes of all variables and of the temperature in TLUSTY's log, to three digits
+        changes = [4.42, 1.06, 0.445, 0.207, 0.125, 0.0723, 0.0276, 0.0112, 0.00422, 0.00149, 0.000317]
+        temperature = [0.115, 0.0348, 0.0168, 0.00657, 0.00262, 0.00142, 0.000781, 0.000276, 9.69e-5, 3.40e-5, 1.89e-5]
+        @test length(c.history) == length(changes)
+        @test [h.change for h in c.history] ≈ changes rtol = 1e-2
+        @test all(isapprox.([h.temperature for h in c.history], temperature; rtol = 1e-2))
+        @test findall(h -> h.reused, c.history) == [5, 6, 8, 9, 10]
+        @test findall(h -> h.extrapolated, c.history) == [7, 11]
+        for field in (:dm, :temp, :elec, :dens)
+            @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+        end
+        @test all(isapprox.(c.model.popul, theirs.popul; rtol = 5e-5))
+        @test c.radiation.J == solve(Feautrier(), spec, a, c.model, freq; kw...).J
+    end
+    @testset "corrected behaviour" begin
+        corrected = behaviour(Corrected()) do
+            converge(Feautrier(), spec, a, abund, freq; kw...)
+        end
+        @test corrected.converged
+        @test all(isapprox.(corrected.model.temp, c.model.temp; rtol = 1e-2))
+    end
+    @testset "settings of the iterations" begin
+        start = solve(spec, a, abund, freq; kw...)
+        one = converge(Feautrier(), spec, a, abund, start, freq; kw..., niter = 1)
+        @test !one.converged && length(one.history) == 1
+        @test one.model.temp != start.temp
+        plain = converge(Feautrier(), spec, a, abund, start, freq; kw..., niter = 8, kantorovich = 0, ngstart = 0)
+        @test !any(h.reused || h.extrapolated for h in plain.history)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, start, freq; kw..., ngstart = 3)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, start, freq; kw..., ksng = 1)
+        @test_throws ArgumentError converge(Feautrier(), spec, a, abund, start, freq; kw..., ncorrection = 5)
+    end
+    @testset "schedule" begin
+        S = StellarAtmospheres
+        reused(b; k = 4) = filter(i -> S.isreused(b, i; kantorovich = k, ngstart = 7, ngstep = 4), 1:24)
+        @test reused(Tlusty208()) == [5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        @test reused(Corrected()) == [5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24]
+        @test reused(Corrected(); k = -10) == collect(11:24)
+        @test isempty(reused(Corrected(); k = 0))
+        @test filter(i -> S.isaccelerated(i; ngstart = 7, ngstep = 4), 1:20) == [7, 11, 15, 19]
+        @test filter(i -> S.isaccelerated(i; ngstart = 7, ngstep = 0), 1:20) == [7]
+        # for an error with two components the extrapolation from four iterates gives the limit
+        x = [[1.0, 2.0, 3.0] .+ 0.5^k .* [1.0, -1.0, 0.5] .+ 0.8^k .* [0.3, 0.2, -0.4] for k in 0:3]
+        @test S.extrapolate(x[4], x[3], x[2], x[1]) ≈ [1.0, 2.0, 3.0]
+        @test S.extrapolate(x[1], x[1], x[1], x[1]) == x[1]
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())

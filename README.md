@@ -43,9 +43,10 @@ end
 | the lower pressure point of the convective derivatives is displaced by `dift` | by `difp` |
 | a continuum without a threshold takes the cross-section of the one before it, scaled for the charge again | unscaled |
 | the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
-| the linearized equations (`integrate`, `differentiate`) have a Klein-Nishina correction of the electron scattering, which the formal solutions of the lambda iterations do not | Thomson scattering in both |
+| the linearized equations (`integrate`, `differentiate`) have a Klein-Nishina correction of the electron scattering, which the formal solutions of the lambda iterations and the sums of the iterations that reuse a matrix (`converge`) do not | Thomson scattering in all |
 | the hydrostatic equilibrium at the surface leaves out how the radiative force changes with the density (`linearize`), because `BHE` never sets two of its switches | included |
 | the test for negligible mean intensities (`radzer`) takes the k-th frequency of the whole grid for the k-th linearized one | the frequency of that point |
+| from the 19th iteration on, one that follows an extrapolation reuses the matrix (`converge`) | every such iteration is complete |
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.
@@ -54,7 +55,7 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
-linearized equations of one iteration with their solution. The iterations to a converged model are not implemented yet.
+iterations of complete linearization to a converged LTE model without convection. Non-LTE is not implemented yet.
 
 ```julia
 using StellarAtmospheres
@@ -173,8 +174,20 @@ depth the mean intensities at the linearized frequencies, the total particle den
 density and the linearized populations. `solve` of it returns a `Correction`: the solution, the relative changes and the
 new variables, limited as in `SOLVE`. On the hhe case the blocks agree with TLUSTY to 2e-9 in the first iteration. The
 system is ill conditioned at small optical depths, so that the two solutions differ by up to 1e-5 of the variables,
-though each solves its own blocks to 5e-10. Convection, microturbulence and the iteration with its acceleration are not
-implemented.
+though each solves its own blocks to 5e-10.
+
+```julia
+result = converge(Feautrier(), spec, atoms, abund, freq; keywords...)   # from the LTE-grey model
+result.model                        # the converged Model
+result.history                      # the largest relative change of each iteration
+```
+
+`converge` iterates from the LTE-grey model, or from a given one, until no variable changes by more than `Δmax`, on
+TLUSTY's schedule: after the fourth iteration the matrix is reused (Kantorovich), except in the seventh and every fourth
+one after it, whose variables are first extrapolated from the four latest (Ng). The hhe case converges in 11 iterations
+as in TLUSTY, with the same largest changes to the three digits of its log, and its model agrees with TLUSTY's in
+temperature and densities to 8e-7, the precision of the model file, and in the populations to 2e-5. Convection and
+microturbulence are not implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
