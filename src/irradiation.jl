@@ -30,8 +30,22 @@ dissolved = merge(atoms, T, wnhint, g)
         left[span] .= zeroed === nothing ? neglect(atoms, chain, ref, ne, sbf, rates; popzero2) : view(zeroed, span, id)
         replaced[ref] = true            # its rate equation gives way to the conservation of the atoms
     end
-    (; T, ne, sbf, g, abtra, emtra, dissolved, zeroed = left, replaced)
+    (; T, ne, wop, sbf, g, abtra, emtra, dissolved, zeroed = left, replaced)
 end
+
+# the contributions of one frequency, of quadrature weight w₀, to the rates up and down of a transition with the
+# cross-section σ there, in a field of mean intensity J. Λ is the approximate lambda operator over the extinction, B is
+# 2hν³/c², x = exp(-hν/kT), and abtra and emtra are the populations that absorb and emit in the transition.
+function contribute(σ::Real, J::Real, Λ::Real, B::Real, x::Real, abtra::Real, emtra::Real, w₀::Real)
+    emission = emtra * x
+    received = J - σ * Λ * B * emission                  # J less the emission of the transition itself
+    spontaneous = B * (1 - σ * Λ * (abtra - emission))
+    σ * w₀ * received, σ * w₀ * (received + spontaneous) * x
+end
+
+# the lines of the profiles that act at the point ij
+acting(::Nothing, ij::Integer) = 1:0
+acting(p::LineProfiles, ij::Integer) = p.start[ij]:p.start[ij+1]-1
 
 """
     irradiate(Feautrier(), spec, atoms, model, freq) -> Rates
@@ -42,8 +56,10 @@ lambda operator `Λ*` (Rybicki and Hummer 1991): the part of the radiation that 
 spot is taken out of both directions, which speeds up the iteration with [`populate`](@ref). `precond = 0` gives the
 rates of the radiation field as it is (`RATES1`).
 
-Only the continua of the explicit atoms have rates here: the lines must be in detailed balance, where the radiative
-rates of the two directions cancel and both are zero.
+The continua of the explicit atoms have rates, and the lines that have points on the grid. Lines without points are in
+detailed balance, where the radiative rates of the two directions cancel and both are zero. The line profiles are
+computed from the model unless `profiles`, a [`LineProfiles`](@ref), gives them: those of [`select`](@ref), with its
+frequencies, for the rates that TLUSTY takes.
 
 An ion that is negligible at a depth, as [`populate`](@ref) judges it, has no rates there. `previous`, the rates of
 the iteration before, give the ratios of the ions for that; without them the Saha-Boltzmann factors do.
@@ -53,21 +69,23 @@ The extinction of the preconditioning includes electron scattering, as TLUSTY re
 its `ilpsct` says. Other keywords are ignored.
 """
 function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; precond::Integer = 1,
-                   bergfc::Real = 1.0, previous::Union{Nothing,Rates} = nothing,
-                   popzero2::Real = 1e-20, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
+                   bergfc::Real = 1.0, previous::Union{Nothing,Rates} = nothing, bfinterp::Integer = 1,
+                   profiles::Union{Nothing,LineProfiles} = nothing, popzero2::Real = 1e-20,
+                   zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
     precond in (0, 1) || throw(ArgumentError("preconditioning ifprec = $precond is not implemented"))
-    any(t -> isline(t) && t.mode != 0, atoms.transitions) &&
-        throw(ArgumentError("the radiative rates of lines are not implemented yet"))
 
-    table = tabulate(atoms, freq.ν)
-    radiation, χ = trace(method, spec, atoms, table, model; bergfc, kw...)
+    profiles = supply(profiles, spec, atoms, model, freq; bergfc, kw...)
+    table = tabulate(atoms, freq; bfinterp)
+    radiation, χ = trace(method, spec, atoms, table, model; bergfc, profiles, kw...)
     K = constants()
     hk, bn, pi4h = K.HK, K.BN, K.PI4H
     nk, nd = length(atoms.transitions), length(model.dm)
     up, down = zeros(nk, nd), zeros(nk, nd)
     for id in 1:nd
         d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed)
-        (; T, ne, sbf, g, abtra, emtra, dissolved) = d
+        (; T, ne, wop, sbf, g, abtra, emtra, dissolved) = d
+        lines = profiles === nothing ? nothing :
+                emitters(atoms, view(profiles, id), T, view(model.popul, :, id), wop, g)
         hkt1 = hk * (1 / T)
         for ij in eachindex(freq.ν)
             ν = freq.ν[ij]
@@ -76,19 +94,24 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
             x = exp(-hkt1 * ν)
             B = bn * (ν * FREQUENCY_UNIT)^3             # 2hν³/c²
             Λ = precond == 0 ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
+            function gather!(k, σ, absorbing, emitting)
+                t = atoms.transitions[k]
+                (d.zeroed[t.lower] || d.zeroed[t.upper]) && return
+                upward, downward = contribute(σ, J, Λ, B, x, absorbing, emitting, w₀)
+                up[k, id] += upward
+                down[k, id] += downward
+            end
             for (j, k) in enumerate(table.transitions)
                 σ = section(atoms, table, ij, j, dissolved, ne, T; bergfc)
-                t = atoms.transitions[k]
-                (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && continue
-                emission = emtra[j] * x
-                received = J - σ * Λ * B * emission                  # J less the emission of the transition itself
-                spontaneous = B * (1 - σ * Λ * (abtra[j] - emission))
-                up[k, id] += σ * w₀ * received
-                down[k, id] += σ * w₀ * (received + spontaneous) * x
+                σ > 0 && gather!(k, σ, abtra[j], emtra[j])
+            end
+            for e in acting(profiles, ij)
+                j = profiles.line[e]
+                gather!(profiles.transitions[j], profiles.σ[e, id], lines[1][j], lines[2][j])
             end
         end
         for (k, t) in enumerate(atoms.transitions)
-            isline(t) || (down[k, id] *= invert(atoms, t, T, ne, sbf, g))
+            down[k, id] == 0 || (down[k, id] *= invert(atoms, t, T, ne, sbf, g))
         end
     end
     Rates(up, down)
