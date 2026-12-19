@@ -685,6 +685,30 @@ end
         # the H⁻ opacity is ignored above 20000 K
         @test absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1).abso == absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
     end
+    @testset "cross-section table" begin
+        ν = [3e14, 1e15, 3e15, 6e15, 2e16]
+        table = tabulate(a, ν)
+        @test table.ν == ν && size(table.σ) == (length(ν), length(table.transitions))
+        @test table.transitions == [k for (k, t) in enumerate(a.transitions) if !isline(t) && t.mode != 0]
+        for (j, k) in enumerate(table.transitions)
+            t = a.transitions[k]
+            if a.levels[t.lower].mode isa MergedLevel                      # depends on the depth
+                @test iszero(table.σ[:, j])
+            else
+                pseudo = abs(t.mode) in (5, 15) ? 1 : 0
+                @test table.σ[:, j] == [f < t.νcut ? 0.0 : StellarAtmospheres.store(behaviour(), absorb(a, k, f, pseudo)) for f in ν]
+            end
+        end
+        @test table.σ != behaviour(() -> tabulate(a, ν), Corrected()).σ     # built with one behaviour and keeping it
+        # one table serves all depths
+        for (T, ne) in ((15000.0, 1e12), (40000.0, 1e14))
+            wop, wn = weigh(a, ne, T)
+            sbf, _, g = balance(a, ne, T, wn)
+            pop = populate(a, abund, 1, ne, T, 10ne)
+            c, d = absorb(a, table, T, ne, pop, wop, wn, g, sbf), absorb(a, ν, T, ne, pop, wop, wn, g, sbf)
+            @test c.abso == d.abso && c.emis == d.emis && c.scat == d.scat
+        end
+    end
 end
 
 @testset "Frequency grid" begin

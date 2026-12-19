@@ -42,7 +42,7 @@ export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProje
 export Abundances, compose, partition, balance, neutralize
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
-export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average
+export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections
 export Frequencies, sample
 export integrate, approximate, interpolate, solve
 export ionize, evaluate, differentiate, mix, energize
