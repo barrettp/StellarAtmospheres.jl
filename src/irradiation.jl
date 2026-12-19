@@ -9,7 +9,8 @@ crowd(::Tlusty208, n, w) = n
 # merged levels, the levels of negligible ions, judged by the `previous` rates if any (REFLEV in OPAINI), and the
 # reference level of each element, which the populations `reference` choose
 function survey(atoms::Atoms, table::CrossSections, model::Model, id::Integer; bergfc::Real, popzero2::Real,
-                previous::Union{Nothing,Rates}, reference::AbstractMatrix = model.popul)
+                previous::Union{Nothing,Rates}, reference::AbstractMatrix = model.popul,
+                zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing)
     T, ne = model.temp[id], model.elec[id]
     pop = view(model.popul, :, id)
     wop, wnhint = weigh(atoms, ne, T; bergfc)
@@ -22,14 +23,14 @@ dissolved = merge(atoms, T, wnhint, g)
     nk = length(atoms.transitions)
     rates = previous === nothing ? Rates(zeros(nk), zeros(nk)) :
             Rates(view(previous.up, :, id), view(previous.down, :, id))
-    zeroed, replaced = falses(length(atoms.levels)), falses(length(atoms.levels))
+    left, replaced = falses(length(atoms.levels)), falses(length(atoms.levels))
     for chain in group(atoms)
         ref = refer(chain, view(reference, :, id))
         span = first(chain).nfirst:last(chain).nnext
-        zeroed[span] .= neglect(atoms, chain, ref, ne, sbf, rates; popzero2)
+        left[span] .= zeroed === nothing ? neglect(atoms, chain, ref, ne, sbf, rates; popzero2) : view(zeroed, span, id)
         replaced[ref] = true            # its rate equation gives way to the conservation of the atoms
     end
-    (; T, ne, sbf, g, abtra, emtra, dissolved, zeroed, replaced)
+    (; T, ne, sbf, g, abtra, emtra, dissolved, zeroed = left, replaced)
 end
 
 """
@@ -53,7 +54,7 @@ its `ilpsct` says. Other keywords are ignored.
 """
 function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; precond::Integer = 1,
                    bergfc::Real = 1.0, previous::Union{Nothing,Rates} = nothing,
-                   popzero2::Real = 1e-20, kw...)
+                   popzero2::Real = 1e-20, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
     precond in (0, 1) || throw(ArgumentError("preconditioning ifprec = $precond is not implemented"))
     any(t -> isline(t) && t.mode != 0, atoms.transitions) &&
         throw(ArgumentError("the radiative rates of lines are not implemented yet"))
@@ -65,8 +66,8 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
     nk, nd = length(atoms.transitions), length(model.dm)
     up, down = zeros(nk, nd), zeros(nk, nd)
     for id in 1:nd
-        (; T, ne, sbf, g, abtra, emtra, dissolved, zeroed) =
-            survey(atoms, table, model, id; bergfc, popzero2, previous)
+        d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed)
+        (; T, ne, sbf, g, abtra, emtra, dissolved) = d
         hkt1 = hk * (1 / T)
         for ij in eachindex(freq.ν)
             ν = freq.ν[ij]
@@ -78,7 +79,7 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
             for (j, k) in enumerate(table.transitions)
                 σ = section(atoms, table, ij, j, dissolved, ne, T; bergfc)
                 t = atoms.transitions[k]
-                (σ <= 0 || zeroed[t.lower] || zeroed[t.upper]) && continue
+                (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && continue
                 emission = emtra[j] * x
                 received = J - σ * Λ * B * emission                  # J less the emission of the transition itself
                 spontaneous = B * (1 - σ * Λ * (abtra[j] - emission))

@@ -2,6 +2,7 @@
 # atoms, after STEQEQ, REFLEV, RATMAT and LEVSOL of TLUSTY.
 
 const RATE_FLOOR = degrade(1e-30)   # below this radiative ionization rate the Saha factor stands for the ratio of rates
+const EMPTY_LEVEL = 1e5             # a level below this many times popzero at every depth is emptied (PZERT)
 
 """
     populate(atoms, abundances, model, radiative::Rates) -> Matrix
@@ -14,12 +15,14 @@ first iteration, levels of ions that the ratios of the rates show to be negligib
 `popzero` of the element's total are set to zero.
 
 The keywords are `bergfc`, `hcollisions`, `popzero`, `popzero2` (the limit for leaving out an ion), `refmode` (only
-1, the ground level of the most populated ion) and `ltedepth` (levels forced to LTE from that depth on, not
-implemented). Other keywords are ignored.
+1, the ground level of the most populated ion), `ltedepth` (levels forced to LTE from that depth on, not implemented),
+`reference` (the populations that choose the reference levels) and `zeroed` (levels to leave out, (level, depth), in
+place of those that the rates show to be negligible). Other keywords are ignored.
 """
 function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rates; bergfc::Real = 1.0,
                   hcollisions::Integer = 0, popzero::Real = 1e-20, popzero2::Real = 1e-20, refmode::Integer = 1,
-                  ltedepth::Integer = 1000, kw...)
+                  ltedepth::Integer = 1000, reference::AbstractMatrix = model.popul,
+                  zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
     nk, nd = length(atoms.transitions), length(model.dm)
     size(radiative.up) == size(radiative.down) == (nk, nd) ||
         throw(DimensionMismatch("the radiative rates must have $nk transitions at $nd depths"))
@@ -40,27 +43,42 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
         for chain in chains
             span = first(chain).nfirst:last(chain).nnext
             total = model.dens[id] / abund.wmm[id] / abund.ytot[id] * abund.abundance[first(chain).atom, id]
-            ref = refer(chain, view(model.popul, :, id))
-            zeroed = neglect(atoms, chain, ref, ne, sbf, rates; popzero2)
-            A, b = assemble(atoms, chain, ref, zeroed, ne, usum, wop, rates, collisional)
+            ref = refer(chain, view(reference, :, id))
+            left = zeroed === nothing ? neglect(atoms, chain, ref, ne, sbf, rates; popzero2) : zeroed[span, id]
+            A, b = assemble(atoms, chain, ref, left, ne, usum, wop, rates, collisional)
             b[ref-first(span)+1] += total
             x = A \ b
             for (i, level) in enumerate(span)
-                (zeroed[i] || x[i] / total < popzero) && (zeroed[i] = true)
-                pop[level, id] = zeroed[i] ? 0.0 : x[i]
+                (left[i] || x[i] / total < popzero) && (left[i] = true)
+                pop[level, id] = left[i] ? 0.0 : x[i]
             end
             # a negligible ground level also empties the ion below it
             for level in ref:-1:first(span)
-                zeroed[level-first(span)+1] || continue
+                left[level-first(span)+1] || continue
                 below = findfirst(ion -> ion.nnext == level, chain)
                 below === nothing && continue
                 levels = chain[below].nfirst:chain[below].nlast
                 pop[levels, id] .= 0.0
-                zeroed[levels.-first(span).+1] .= true
+                left[levels.-first(span).+1] .= true
             end
         end
     end
     pop
+end
+
+# empty the levels whose largest fraction of the most populated level of their element is below EMPTY_LEVEL * popzero,
+# at every depth, and say which they are (PZERT)
+function prune!(popul::AbstractMatrix, atoms::Atoms; popzero::Real)
+    removed = falses(length(atoms.levels))
+    for chain in group(atoms)
+        span = first(chain).nfirst:last(chain).nnext
+        largest = maximum(view(popul, span, :); dims = 1)
+        for n in span
+            removed[n] = maximum(popul[n, id] / largest[id] for id in axes(popul, 2)) < EMPTY_LEVEL * popzero
+            removed[n] && (popul[n, :] .= 0)
+        end
+    end
+    removed
 end
 
 # which levels of an element are left out, because the ions they belong to are negligible next to that of the reference

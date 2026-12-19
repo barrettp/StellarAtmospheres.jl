@@ -59,9 +59,8 @@ Coefficients and parameters that TLUSTY writes as single-precision literals are 
 
 The input side of the port is complete (the specification of a run, the explicit atomic model and the model container),
 as are the LTE-grey starting model of a star without molecules, the solution of the transfer equation for it and the
-iterations of complete linearization to a converged LTE model without convection. Of non-LTE, the collisional rates,
-the radiative rates of the continua, the statistical equilibrium and the first linearization with its rate equations are
-implemented, but not yet the non-LTE iterations.
+iterations of complete linearization to a converged model without convection, in LTE and in non-LTE with continua.
+The radiative rates of lines that are not in detailed balance are not implemented.
 
 ```julia
 using StellarAtmospheres
@@ -205,7 +204,7 @@ TLUSTY's schedule: after the fourth iteration the matrix is reused (Kantorovich)
 one after it, whose variables are first extrapolated from the four latest (Ng). The hhe case converges in 11 iterations
 as in TLUSTY, with the same largest changes to the three digits of its log, and its model agrees with TLUSTY's in
 temperature and densities to 8e-7, the precision of the model file, and in the populations to 2e-5. Convection and
-microturbulence are not implemented.
+microturbulence are not implemented. Non-LTE is described below.
 
 ```julia
 rates = collide(atoms, ne, T)       # collisional rates of every transition at one depth, s⁻¹
@@ -244,8 +243,28 @@ result.kinetics.B              # derivatives of the rate equations, (variable, l
 
 Here `radiative` are the rates of the last lambda iteration and `previous` the model that it started from, whose
 populations choose the reference level of each element, as in TLUSTY. On the hhe case all these sums agree with TLUSTY
-to 5e-7 or better. TLUSTY's removal before the linearization of the levels that are negligible at every depth (`PZERT`,
-which changes nothing with the default `popzero`) is not implemented.
+to 5e-7 or better.
+
+```julia
+spec, kw = read("hhe35nc.5", Spec)     # LTE = F, LTGRAY = F
+result = converge(Feautrier(), spec, atoms, abund, freq; kw...)
+result.model                           # the non-LTE model
+result.start.model                     # the LTE model that it started from, made on the way
+```
+
+For a non-LTE `spec`, `converge` runs the usual chain in memory: the LTE-grey model, the LTE iterations (unless
+`spec.ltgrey`, which starts from the grey model as TLUSTY does) and then the non-LTE ones, with no model files between
+them. It also iterates from a given model: `converge(Feautrier(), spec, atoms, abund, model, freq)`. Every iteration
+brings the populations into statistical equilibrium with the radiation of the model (twice, and once when no
+temperature changes by more than 1 per cent), linearizes, and takes the temperature, densities and group totals of the
+solution, with the levels of a group sharing its total as before. After the first iteration the levels that are
+negligible at every depth are emptied (`PZERT`), and the choice of negligible levels is kept from then on.
+
+On the hhe case the run from TLUSTY's LTE model takes 20 iterations as in TLUSTY, with the same largest changes to the
+three digits of its log. Its model agrees with TLUSTY's to 5e-6 in temperature and densities and 7e-5 in the
+populations. The chain from the grey model, with its own LTE stage of 11 iterations, agrees as well. With a cutoff
+`popzero` that empties levels, the first 30 iterations follow TLUSTY's. The acceleration of the lambda iterations
+(`iacpp`, which TLUSTY's default of two lambda iterations does not reach) is not implemented.
 
 The optional records of an input file (level mapping for an old model, albedo tables, depth grid of the LTE-grey model)
 are read into `spec.changes`, `spec.blanketing` and `spec.grid`. The hydrogen-line limits of the Fortran routine
