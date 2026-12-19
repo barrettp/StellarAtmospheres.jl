@@ -17,6 +17,7 @@ const HELIUM_WEIGHT_TOLERANCE = 0.01 # added to the statistical weight before it
 const PSEUDO_CONTINUUM_WIDTH = degrade(0.95)   # the Gaunt factor of the hydrogenic cross-section is interpolated between this fraction of the edge and the edge
 const PSEUDO_CONTINUUM_DECAY = 1.25  # the cross-section of the pseudo-continuum of H I above n = 2 decays to zero over this factor in frequency
 const FREQUENCY_UNIT = 1e-15         # frequencies are scaled to 10¹⁵ Hz in the Planck function
+const FREE_FREE_EXPONENT = 0.5       # the free-free absorption goes as T^(-1/2)
 const MAX_EXPONENT = 150.0           # largest argument of the exponential in the Planck mean
 const PEACH_WAVELENGTH_LIMIT = 1e6  # a Peach cut-off below this is a wavelength in Å, above it a frequency in Hz
 
@@ -373,10 +374,19 @@ absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector,
        wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
     absorb(atoms, tabulate(atoms, ν), T, ne, pop, wop, wnhint, g, sbf; kw...)
 
-function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
-                   wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
-                   bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
-                   iophem::Integer = 0, ioph2p::Integer = 0)
+absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+       wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
+    sweep(nothing, atoms, table, T, ne, pop, wop, wnhint, g, sbf; kw...)
+
+# `sweep` adds up the contributions at each frequency and reports each one to a tally, which [`differentiate`](@ref)
+# uses for the derivatives; without one, `nothing`, the reports do nothing.
+tally!(::Nothing, ij, source, args...) = nothing
+stimulate!(::Nothing, ij, args...) = nothing
+
+function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+               wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
+               bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
+               iophem::Integer = 0, ioph2p::Integer = 0)
     K = constants()
     hk, c14, sgff0, thomson = K.HK, K.LIGHT_UM, K.FF0, K.THOMSON
     ν = table.ν
@@ -430,6 +440,7 @@ function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::Abst
             abs(tr.mode) in (5, 15) && (σ *= dissolve(fr, tr.ν, atoms.ions[levels[ii].ion].iz, ne, T; bergfc))
             a += σ * abtra[j]
             e += σ * emtra[j]
+            tally!(tally, ij, tr, σ, σ * emtra[j])
         end
         # free-free
         for (kion, ion) in enumerate(atoms.ions)
@@ -446,6 +457,8 @@ function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::Abst
             off = sff3 * fr3inv * sf2
             a += off
             e += off
+            # -∂ ln(off) / ∂T; the temperature dependence of the Gaunt factor is neglected
+            tally!(tally, ij, ion, off, ((fr < ff ? fr : ff) * hkt1 + FREE_FREE_EXPONENT) * t1)
         end
         ab0 = 0.0                                  # additional opacity that is also emitted (AB0 of OPADD)
         iophmi > 0 && T < 20000 && (ab0 = absorb(Anion(), fr, T, ne, ah))
@@ -469,6 +482,7 @@ function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::Abst
         end
         abso[ij] = a - e * xkf
         emis[ij] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)
+        stimulate!(tally, ij, e, fr, xkf, bn * (fr * FREQUENCY_UNIT)^3)
     end
     Continuum(abso, emis, scat)
 end

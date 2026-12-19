@@ -942,6 +942,102 @@ end
     end
 end
 
+@testset "Frequency sums" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "equilibrium.txt")))
+    rows(tag) = [parse.(Float64, split(l)[2:end]) for l in lines if startswith(l, tag * " ")]
+    M = rows("M")
+    nd = length(M)
+    m, temp, ρ, ne = (getindex.(M, k) for k in 2:5)
+    pop = reduce(hcat, [populate(a, abund, id, ne[id], temp[id], ρ[id] / abund.wmm[id]) for id in 1:nd])
+    model = Model{Float64}(m, temp, ne, ρ, ρ ./ abund.wmm[1:nd] .+ ne, zeros(nd), pop)
+
+    @testset "linearized levels and frequencies" begin
+        @test linearize(a) == [1, 10, 11, 25, 39]
+        @test linearize(a, freq) == [19, 20, 21, 32, 33, 34, 35, 36, 37]
+    end
+    @testset "level relations" begin
+        rows_of(id) = relate(a, linearize(a), temp[id], ne[id], pop[:, id])
+        R = rows_of(1)                                                   # H II and He III are the references
+        @test size(R) == (7, 2 + length(a.levels))
+        @test R[1, 1] == R[2, 2] == R[3, 3] == R[4, 12] == 1             # T, ne, H I n=1, H II
+        @test R[4, 4] ≈ pop[2, 1] / pop[10, 1]                           # H I n=2 follows the protons
+        @test R[2, 4] ≈ pop[2, 1] / ne[1]                                # one ionization below them
+        @test R[2, 2+12] ≈ 2 * pop[12, 1] / ne[1]                        # He I is two ionizations below He III
+        R = rows_of(40)                                                  # further in, He II is the most populated ion
+        @test R[6, 2+12] ≈ pop[12, 40] / pop[25, 40]                     # so He I follows it
+        @test R[2, 2+12] ≈ pop[12, 40] / ne[40]
+    end
+    @testset "derivatives against finite differences" begin
+        id, T, n = 40, temp[40], ne[40]
+        table = tabulate(a, freq.ν)
+        wop, wn = weigh(a, n, T)                                        # held fixed, as the derivatives have them
+        sbf, _, g = StellarAtmospheres.balance(a, n, T, wn)
+        c, grad = differentiate(a, table, T, n, pop[:, id], wop, wn, g, sbf; irsct = 0)
+        plain = absorb(a, table, T, n, pop[:, id], wop, wn, g, sbf; irsct = 0)
+        χ(c, n) = c.abso .+ c.scat .- n * constants().THOMSON
+        @test c.emis == plain.emis
+        @test size(grad.χ) == size(grad.η) == (7, length(freq))
+        # a ground level that is a variable of its own: He II, with the populations of all others fixed
+        h = 1e-6 * pop[25, id]
+        up, down = copy(pop[:, id]), copy(pop[:, id])
+        up[25] += h
+        down[25] -= h
+        hi = absorb(a, table, T, n, up, wop, wn, g, sbf; irsct = 0)
+        lo = absorb(a, table, T, n, down, wop, wn, g, sbf; irsct = 0)
+        ij = argmax(abs.(grad.χ[6, :] .* pop[25, id] ./ χ(plain, n)))
+        @test grad.χ[6, ij] ≈ (χ(hi, n)[ij] - χ(lo, n)[ij]) / 2h rtol = 1e-6
+    end
+    @testset "against TLUSTY" begin
+        close(x, y) = isapprox(x, y; rtol = 1e-6)
+        F, D = rows("F"), rows("D")
+        table = tabulate(a, freq.ν)
+        for (k, f) in enumerate(F), (l, d) in enumerate(D[3k-2:3k])
+            id, ij = Int(d[1]), Int(f[1])
+            wop, wn = weigh(a, ne[id], temp[id])
+            sbf, _, g = StellarAtmospheres.balance(a, ne[id], temp[id], wn)
+            _, grad = differentiate(a, table, temp[id], ne[id], pop[:, id], wop, wn, g, sbf;
+                                    irsche = 1, iophmi = 1, iophem = 1)
+            @test all(close.(grad.χ[:, ij], d[2:8])) && all(close.(grad.η[:, ij], d[9:15]))
+        end
+
+        # from TLUSTY's model and from the model of the start of the run
+        for start in (model, solve(spec, a, abund, freq; kw...))
+            e = integrate(Feautrier(), spec, a, abund, start, freq; kw...)
+            @test e.levels == [1, 10, 11, 25, 39] && length(e.points) == 9
+            column(x, id) = x[:, id]
+            compare(tag, pick) = all(rows(tag)) do r
+                id = Int(r[1])
+                all(close.(pick(id), r[2:end]))
+            end
+            @test compare("S", id -> [e.integral.value[id]; e.differential.value[id]; column(e.integral.B, id)])
+            @test compare("R", id -> column(e.differential.B, id))
+            @test compare("Q", id -> column(e.differential.A, id))
+            @test compare("X", id -> column(e.density, id))
+            @test compare("H", id -> [e.hydrostatic.value[id]; column(e.hydrostatic.B, id)])
+            @test compare("G", id -> column(e.hydrostatic.A, id))
+            @test compare("E", id -> [e.reint[id], e.redif[id], e.τ[id]])
+        end
+
+        for bad in ((; scheme = 5), (; ndre = 2), (; refmode = 2), (; lowerboundary = 0), (; radiationpressure = 0))
+            @test_throws ArgumentError integrate(Feautrier(), spec, a, abund, model, freq; bad...)
+        end
+    end
+    @testset "electron scattering" begin
+        @test StellarAtmospheres.scatter(Corrected(), 1e16) == constants().THOMSON
+        @test StellarAtmospheres.scatter(Tlusty208(), 1e16) < constants().THOMSON
+        e = behaviour(Corrected()) do
+            integrate(Feautrier(), spec, a, abund, model, freq; kw...)
+        end
+        t = integrate(Feautrier(), spec, a, abund, model, freq; kw...)
+        @test e.τ ≈ t.τ rtol = 1e-3
+        @test e.integral.value != t.integral.value
+    end
+end
+
 @testset "Behaviour" begin
     S = StellarAtmospheres
     corrected(g) = behaviour(g, Corrected())
