@@ -345,12 +345,13 @@ Doppler, Voigt and the approximate Stark broadening; tabulated Stark profiles an
 (`quasi > 0`) are not implemented. The merged superlines of hydrogen have opacity distribution functions, which are zero
 under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
 (`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
-temperature has changed.
+temperature has changed. The lines of the iron-peak ions are those of `iron`, as [`blanket`](@ref) makes them.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
-                  quasi::Integer = 0, bergfc::Real = 1.0, kw...)
+                  quasi::Integer = 0, bergfc::Real = 1.0, iron = nothing, kw...)
     quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
     run = prepare(spec, abund, model; ξ, bergfc)
+    iron === nothing && (iron = blanket(spec, atoms, model, freq; ξ, kw...))       # the cross-sections of this model
     lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k])]
     superline(k) = atoms.transitions[k].data.superline
     φ = Vector{Matrix{Float64}}(undef, length(lines))
@@ -359,7 +360,12 @@ function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, fre
     for j in sortperm(lines; by = k -> superline(k) === nothing)
         k = lines[j]
         ν = view(freq.ν, freq.range[k])
-        φ[j] = store.(Ref(b), shape(freq.treatment, superline(k), atoms, k, ν, run))   # PRFLIN is single precision
+        φ[j] = if isiron(atoms.transitions[k])
+            iron === nothing && throw(ArgumentError("transition $k has the cross-sections of iron, which `blanket` makes"))
+            shape(iron, searchsortedfirst(iron.transitions, k), length(model.dm))
+        else
+            store.(Ref(b), shape(freq.treatment, superline(k), atoms, k, ν, run))   # PRFLIN is single precision
+        end
     end
     overlap(freq, lines, φ, length(model.dm))
 end

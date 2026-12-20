@@ -13,15 +13,19 @@ abstract type Treatment end
 struct Explicit <: Treatment end
 
 """
-    Sampled(nodes, centre)
+    Sampled(nodes, centre, νstart, νcoarse, Δ)
 
 One grid, fine around the lines, samples their opacity (`ispodf ≥ 1`). `nodes` are the points at which the continuum
 cross-sections are evaluated (`IFREQB`), and `centre` has for each transition the point at the middle of its line, 0 if
-there is none (`IJTC`).
+there is none (`IJTC`). `νstart` is the frequency below which the lines are sampled (`FRS1`), `νcoarse` that below which the
+steps are coarse (`FRS2`) and `Δ` the step in log ν that the grid has at the lines of iron (`DXNU`).
 """
 struct Sampled <: Treatment
     nodes::Vector{Int}
     centre::Vector{Int}
+    νstart::Float64
+    νcoarse::Float64
+    Δ::Float64
 end
 
 """

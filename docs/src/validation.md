@@ -29,6 +29,13 @@ For opacity sampling (a silicon atom with its lines, 28420 points with TLUSTY's 
 range and centre of every line and the linearized points are TLUSTY's, the frequencies to 1e-15 and the weights to
 1e-11; the line profiles and the extinction, emissivity and scattering at ten depths agree to 1e-4.
 
+The iron lines of a B star (the three ions of the `g2` model, 767,068, 81,215 and 5,073 lines selected at the first model, 7489
+points in the grid, 273 of them continuum) have the lines, the sampled depths and the points of each pair of superlevels
+of TLUSTY, the occupation probabilities of the superlevels to 4e-14 and the line parameters to 2e-7. The cross-sections are
+TLUSTY's, which keeps them in single precision, to one unit of its last digit (8e-6 of their logarithms, 2e-7 in the
+median). A made-up Fe III with 14 levels and 50 lines in 4 superlevels does the same in the tests. The routine `blanket`
+of the survey takes 1.4 s in the full model.
+
 ## Models and radiation
 
 | Part | Agreement |
@@ -77,6 +84,14 @@ With a microturbulence the H-He chain (`ξ = 10` km/s) takes 11, 20 and 29 itera
 populations. With opacity sampling the H-He chain takes 11, 30 and 28, and agrees to 4e-7 in temperature and densities
 and 4e-6 in populations; silicon with its lines takes 29 iterations, with `ξ = 2` too, and agrees to 3e-6 in temperature
 and densities and 2e-5 in the populations.
+
+The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same
+change at each, among them the rises after the cross-sections are made again (TLUSTY does this after iterations 7, 11 and
+15 if the temperature changed by more than `Δmaxtemp` since the last time), and agrees to 4e-7 in temperature, densities
+and mass, and 3e-6 in the populations. The made-up Fe III takes 23 iterations and agrees to 4e-7. With the profiles made
+for each model instead of held (the `Corrected` behaviour, also with the constants of TLUSTY) the model differs by up to 6%
+in temperature at the surface, from the cross-sections of iron: TLUSTY holds those of an earlier model between its
+renewals. Without the lines of iron the two agree to 8e-6, and this difference has not been studied further.
 
 With Fe III to V at 20000 K (the superlevels with pre-calculated cross-sections, 175 levels), the LTE stage takes 19
 iterations as TLUSTY, with the same largest changes to three digits, and its model agrees to 5e-7 in temperature, densities

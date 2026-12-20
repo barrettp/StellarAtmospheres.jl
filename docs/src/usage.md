@@ -107,8 +107,15 @@ range of points of its own for a line besides those that it covers. The lines ar
 cross-sections of the continua are interpolated between the nodes `nodes(freq)` (the frequencies of the edges and the
 coarse grid). The microturbulence `ξ` (`vtb`, in km/s below 1000, else in cm/s; negative: broadening only) sets the
 Doppler widths of the lines and the turbulent pressure `ρ ξ² / 2` of the hydrostatic equilibrium, and of the convective
-flux. The lines of iron (mode 3 and 4) are not ported; without sampling, as in the LTE-grey model and its chain's first stage, they have no points. The LTE model at the start of a chain has the classical grid,
-as in TLUSTY.
+flux. The lines of iron (mode 3 and 4) have no points of their own: without sampling, as in the LTE-grey model and its chain's first
+stage, they have none, as in TLUSTY. With sampling their cross-sections come from the files of Kurucz (the `.gam` file of the
+levels and the `.lin` file of the lines, named in the data file of the ion), which `assemble` reads into `atoms.iron` when
+`sampling ≥ 1` and the iron ions have an `ODFSpec`. `blanket(spec, atoms, model, freq; kw...)` selects the lines by the
+strength `gf exp(-E/kT)` at the temperature of one depth, sums them over the superlevels of each pair of parities with the
+function of Traving and the Doppler widths and dampings of three depths, and keeps the logarithms of the cross-sections in a
+`IronSections`. `tabulate` evaluates the line profile of an iron transition from these, in the logarithm of the column mass,
+and `converge` makes them again after iterations 7, 11 and 15 when the temperature has changed by more than `Δmaxtemp`.
+The LTE model at the start of a chain has the classical grid, as in TLUSTY.
 
 The sampled lines whose profiles do not change with the model (those of the opacity distribution functions of
 hydrogen excepted) are those of 0.75 `Teff`; the superlines are recomputed at depths where the temperature changed by

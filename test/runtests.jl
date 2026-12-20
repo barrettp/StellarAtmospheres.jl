@@ -2407,6 +2407,134 @@ end
     end
 end
 
+@testset "Iron lines of opacity sampling" begin
+    S = StellarAtmospheres
+    gam, lin = joinpath(REF, "data", "toyfe.gam"), joinpath(REF, "data", "toyfe.lin")
+
+    @testset "the files of Kurucz" begin
+        levels = read(gam, S.IronLevels)
+        @test length(levels.even.E) == 8 && length(levels.odd.E) == 6
+        @test levels.even.g[1:4] == [5, 7, 3, 9] && levels.odd.g == [5, 7, 3, 7, 9, 5]       # 2J + 1
+        @test levels.even.E[5] == 21000 && !levels.even.observed[5] && all(levels.even.observed[[1:4; 6:8]])
+        @test levels.odd.E[4] == 186000 && !levels.odd.observed[4]                          # a negative energy is a calculated one
+        @test (levels.even.A[2], levels.even.S[2], levels.even.W[2]) == (1.8e8, 4.0e-15, 1.4e-31)
+        lines = read(lin, S.IronLines)
+        @test length(lines) == 50 && issorted(lines.λ) && lines.λ[1] == 20.0 && lines.λ[end] == 900.0
+        k = findfirst(==(41.3223), lines.λ)
+        @test lines.loggf[k] == -12.0 && (lines.even[k], lines.odd[k]) == (1, 6) && lines.flag[k] == 0
+        @test any(==(1), lines.flag) && read(lin, S.IronLines, Float32).loggf[k] == -12.0f0
+    end
+
+    @testset "the function of Traving" begin
+        # VOIGTE of TLUSTY, in single-precision arguments, at the points of its five branches
+        for (a, v, h) in ((0.01, 2.0, 2.06200485914883e-2), (0.05, 8.0, 4.51507264963406e-4), (0.1, 1.0, 3.72862390626938e-1),
+                          (0.2, 5.0, 4.81140869565100e-3), (0.5, 0.0, 6.18605475660373e-1), (0.5, 2.0, 1.03070665776270e-1),
+                          (1.0, 3.0, 6.50905506410992e-2), (1.4, 0.0, 3.53319349891788e-1), (3.0, 4.0, 6.98048046479978e-2),
+                          (10.0, 8.0, 3.44594443948831e-2))
+            @test S.smear(v, Float32(a)) ≈ h rtol = 1e-8
+        end
+        @test S.smear(1.0, 0.0) ≈ exp(-1.0) && S.smear(30.0, 0.0) == 0.0 && S.smear(-2.0, 0.1f0) == S.smear(2.0, 0.1f0)
+        # it is the Voigt function, to the accuracy of the approximation: 1e-2 for the damping of the weak lines
+        @test all(isapprox(S.smear(v, a), S.convolve(v, a); rtol = 1e-2) for a in (0.01, 0.1, 0.5), v in (0.0, 1.0, 2.5, 6.0))
+    end
+
+    spec, kw = read(joinpath(REF, "iron", "toyfe.5"), Spec)
+    @test kw.sampling == 1 && kw.Δνsample == 10.0
+    atoms = assemble(spec; dir = REF, kw...)
+    data = atoms.iron[4]
+    @test sprint(show, data) == "IronData(8 even and 6 odd levels, 50 lines, 2 + 2 superlevels)"
+    # without opacity sampling the files are not read, nor with the lines in detailed balance
+    @test isempty(assemble(spec; dir = REF, kw..., sampling = 0).iron)
+    @test isempty(assemble(S.balance(spec); dir = REF, kw...).iron)
+    @test_throws ArgumentError assemble(spec; dir = REF, kw..., data = (path, n) -> begin
+        a = read(path, AtomicData; nlevels = n, ispodf = 1)
+        AtomicData{Int,Float64}(a.levels, a.continuum, a.lines, nothing, a.trailer)
+    end)
+
+    @testset "superlevels" begin
+        s = S.assign(data, false)
+        @test s.even == [1, 1, 1, 1, 2, 2, 2, 2] && s.odd == [1, 1, 1, 2, 2, 2]
+        @test s.weight == ([24.0, 22.0], [15.0, 21.0])                    # the sums of the statistical weights
+        @test s.energy[1] ≈ [(7 * 1300 + 3 * 5200 + 9 * 11800) / 24, (5 * 21000 + 7 * 26500 + 6 * 33800 + 4 * 44200) / 22]
+        @test s.order == [1, 2, 3, 4]                                      # by increasing energy: the levels of the ion
+        # the calculated levels (a negative energy) are left out of the superlevels if only observed ones count
+        o = S.assign(data, true)
+        @test o.even[5] == 0 && o.odd[4] == 0 && o.weight == ([24.0, 17.0], [15.0, 14.0])
+        # the occupation probabilities of TLUSTY at three depths of the model
+        T = read(joinpath(REF, "iron", "toyiron.7"), Model).temp
+        w = S.weigh(s, data, T)
+        theirs = [0.870677850795391 0.887462445868603 0.995689216529438
+                  0.767498532771120 0.793220001819822 0.990120676017395
+                  0.763316533321986 0.786861954468340 0.987721683149594
+                  0.501722510506479 0.527762095600866 0.942405771326721]
+        @test w[:, [1, 35, 70]] ≈ theirs rtol = 1e-12
+    end
+
+    model = read(joinpath(REF, "iron", "toyiron.7"), Model)
+    abund = compose(spec; dir = REF, kw...)
+    freq = sample(spec, atoms; kw...)
+    @test freq.treatment.νstart == 1.2e16 && freq.treatment.νcoarse ≈ 3.28805e15 / 9 && freq.continuum == 42
+    @test freq.treatment.Δ ≈ 1.51806251139295e-2 rtol = 1e-14
+    iron = S.blanket(spec, atoms, model, freq; kw...)
+
+    @testset "the lines and their cross-sections" begin
+        @test iron.lines == Dict(4 => 41)                       # of the 50 lines, 3 are weak and 2 out of the window of frequencies
+        @test iron.depths == [1, 49, 70] && iron.index[[1, 2, 49, 50, 70]] == [1, 1, 1, 2, 2]
+        @test iron.weight[1] == 1.0 && iron.weight[49] == 0.0 && iron.weight[70] == 0.0 && all(0 .<= iron.weight .<= 1)
+        @test sum(size.(iron.σ, 2)) == 15461 == sum(length, iron.range) && all(σ -> size(σ, 1) == 3, iron.σ)
+        # the four transitions between a level of each parity, and the first and last of their points in TLUSTY
+        n = atoms.ions[4].nfirst - 1
+        @test [(atoms.transitions[k].lower - n, atoms.transitions[k].upper - n) for k in iron.transitions] ==
+              [(1, 3), (1, 4), (2, 3), (2, 4)]
+        @test iron.range == [10186:13194, 4886:7971, 11759:16892, 5700:9931]
+        for (j, first, last) in ((1, [-46.017467, -44.848991, -40.461403], [-51.343594, -50.235779, -45.872162]),
+                                 (2, [-50.874821, -49.726994, -45.346233], [-52.849213, -51.669865, -47.276981]),
+                                 (3, [-48.125885, -47.155354, -42.871067], [-41.214127, -40.222439, -35.925350]),
+                                 (4, [-49.901390, -48.858292, -44.531715], [-43.143017, -42.123322, -37.810638]))
+            @test iron.σ[j][:, 1] ≈ first atol = 1e-5                # TLUSTY keeps the logarithm in single precision
+            @test iron.σ[j][:, end] ≈ last atol = 1e-5
+        end
+        # the lines of pairs of levels of one parity, and those that no transition of the model has, bring no cross-section
+        @test isempty(setdiff(iron.transitions, findall(S.isiron, atoms.transitions)))
+        @test all(k -> iron.oscillator[k] > 0, iron.transitions)
+        @test_throws ArgumentError S.blanket(spec, atoms, model, freq; kw..., jids = 5)
+        # the cross-section at a depth between those of the three: the logarithm interpolated in the column mass
+        φ = S.shape(iron, 1, length(model.dm))
+        @test φ[1, 1] ≈ exp(iron.σ[1][1, 1]) && φ[1, 70] ≈ exp(iron.σ[1][3, 1])
+        id = 30
+        a = (log(model.dm[49]) - log(model.dm[id])) / (log(model.dm[49]) - log(model.dm[1]))
+        @test φ[1, id] ≈ exp(a * iron.σ[1][1, 1] + (1 - a) * iron.σ[1][2, 1])
+        # the profiles of the lines of the model take these
+        p = tabulate(spec, atoms, abund, model, freq; kw..., iron)
+        j = findfirst(==(iron.transitions[1]), p.transitions)
+        ij = 11000
+        @test p.σ[S.locate(p, ij, j), :] ≈ φ[ij-first(iron.range[1])+1, :] rtol = 1e-14
+        # without the cross-sections the table makes them for its model
+        @test tabulate(spec, atoms, abund, model, freq; kw...).σ == p.σ
+    end
+
+    @testset "the Corrected behaviour keeps double precision" begin
+        corrected = behaviour(Corrected()) do
+            constants(() -> S.blanket(spec, atoms, model, freq; kw...), Constants())
+        end
+        @test eltype(first(corrected.σ)) == Float64 && abs(corrected.lines[4] - iron.lines[4]) <= 2 && length(corrected.σ) == 4
+    end
+
+    @testset "an LTE model with the iron lines against TLUSTY" begin
+        # the model of the LTE-grey chain, with the iron lines sampled on top: 23 iterations, the cross-sections made
+        # again after the 7th, 11th and 15th, with the profiles that the starting model gives to the other lines
+        c = converge(Feautrier(), spec, atoms, abund, model, freq; kw...)
+        theirs = read(joinpath(REF, "iron", "toyfe.7"), Model)
+        @test c.converged && length(c.history) == 23
+        changes = [5.85, 1.48, 0.793, 0.407, 0.289, 0.205, 0.0746, 0.0465, 0.028, 0.018, 0.0354, 0.0208, 0.0105, 0.00686, 0.0371,
+                   0.0195, 0.00951, 0.00608, 0.00384, 0.00298, 0.0023, 0.00177, 0.000337]
+        @test all(isapprox.([h.change for h in c.history], changes; rtol = 1e-2))
+        for field in (:dm, :temp, :elec, :dens)
+            @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+        end
+    end
+end
+
 @testset "Microturbulence" begin
     S = StellarAtmospheres
     # in km/s below 1000, else in cm/s; a negative velocity broadens the lines and exerts no pressure

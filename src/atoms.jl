@@ -89,7 +89,8 @@ isline(t::Transition) = t.data isa LineData
 
 The explicit model atoms: `ions` (level numbering of each explicit ion), `levels` and `transitions`, in the
 order of TLUSTY (for each ion, its continuum transitions and then its lines). `ihydpr` is the hydrogen
-line-profile mode after the data files have been read.
+line-profile mode after the data files have been read. `iron` has the levels, lines and superlevel bands of the iron-peak ions
+that opacity sampling treats (`ISPODF ≥ 1`), by the number of the ion.
 """
 struct Atoms{T<:Real}
     ions::Vector{IonLevels}
@@ -98,7 +99,11 @@ struct Atoms{T<:Real}
     ihydpr::Int
     irwin::Int                                 # IIRWIN
     irwintable::Union{Nothing,IrwinTable}      # the Irwin table, if its data file was found
+    iron::Dict{Int,IronData{T}}
 end
+
+Atoms(ions, levels::Vector{Level{T}}, transitions, ihydpr, irwin, irwintable) where {T<:Real} =
+    Atoms{T}(ions, levels, transitions, ihydpr, irwin, irwintable, Dict{Int,IronData{T}}())
 
 Base.show(io::IO, a::Atoms) = print(io, "Atoms(", length(a.ions), " ions, ", length(a.levels), " levels, ",
     count(isline, a.transitions), " lines and ", count(!isline, a.transitions), " continua)")
@@ -222,6 +227,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
     nlaste = 0                                        # line frequency points are counted from 1
     sig0 = 0.0
     inner = Int[]                                     # inner-shell continua whose upper level is resolved at the end
+    iron = Dict{Int,IronData{Float64}}()              # the iron-peak ions of opacity sampling
 
     for (k, (ion, il)) in enumerate(zip(explicit, ions))
         path = joinpath(dir, ion.file)
@@ -233,6 +239,10 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             ion.extra isa ODFSpec && !isempty(strip(ion.extra.bfcs)) ||
                 throw(ArgumentError("$(ion.file) has pre-calculated cross-sections (IBF 50 to 99) and needs a file of them"))
             ad = attach(ad, joinpath(dir, ion.extra.bfcs))
+        end
+        if sampling >= 1 && ion.extra isa ODFSpec && ion.ilvlin < ion.nlevels      # the ions of IROSET
+            ad.bands === nothing && throw(ArgumentError("$(ion.file) has no energy bands of the iron superlevels"))
+            iron[k] = read(joinpath(dir, ion.extra.file1), joinpath(dir, ion.extra.file2), IronData; bands = ad.bands)
         end
         ii0 = il.nfirst - 1
         illim = ion.ilvlin + ii0
@@ -397,5 +407,5 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr
     Atoms{Float64}(ions, [l === nothing ? error("level of an ion is missing") : l for l in levs], transitions, ihydpr,
-                   irwin, irwin > 0 ? select(dir, irwintable) : nothing)
+                   irwin, irwin > 0 ? select(dir, irwintable) : nothing, iron)
 end
