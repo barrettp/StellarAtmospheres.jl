@@ -73,3 +73,9 @@ lines agrees with TLUSTY's to 6e-6 in temperature and densities and 1e-4 in the 
 
 In LTE with these lines, from a saved model, the first three iterations agree to 1.3e-6; TLUSTY's own iterations
 diverge on that input.
+
+From the specification of the disk case with lines (`d1nl`), `converge` runs the three stages in 9, 9 and 13 iterations
+as TLUSTY's three runs do, with the same largest changes to the three digits of their logs, except 1% in the last one of
+the continuum stage, which TLUSTY starts from a rounded file. The models agree with TLUSTY's to 1.4e-6 in temperature
+and densities, 1.1e-5 in the heights and 1.5e-5 in the populations. With the corrected behaviour the stages take 5, 7
+and 11 iterations.

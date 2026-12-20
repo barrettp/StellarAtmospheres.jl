@@ -3,6 +3,18 @@
 
 const TRIMMED_POINTS = 3          # points that a line of intermediate strength loses at each end
 
+# The profile of line j, transition k, at its own points. Of two points with the same frequency one can lie outside the
+# span of the line, where it has no entry: a merged superline has such a pair under Tlusty208(), and no opacity.
+function gather(p::LineProfiles, freq::Frequencies, j::Integer, k::Integer)
+    own = freq.range[k]
+    φ = zeros(eltype(p.σ), length(own), size(p.σ, 2))
+    acts = view(freq.order, freq.span[k])
+    for (i, ij) in enumerate(own)
+        ij in acts && (φ[i, :] .= view(p.σ, locate(p, ij, j), :))
+    end
+    φ
+end
+
 """
     select(Feautrier(), spec, atoms, model, freq, profiles; strength1 = 0.001, strength2 = 0.02) -> (freq, profiles)
 
@@ -20,7 +32,7 @@ function select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq:
     linear = linearize(atoms, freq)
     range = copy(freq.range)
     kept = trues(length(freq))
-    φ = [profiles.σ[[locate(profiles, ij, j) for ij in freq.range[k]], :] for (j, k) in enumerate(profiles.transitions)]
+    φ = [gather(profiles, freq, j, k) for (j, k) in enumerate(profiles.transitions)]
     weak = falses(length(profiles.transitions))
     for (j, k) in enumerate(profiles.transitions)
         t = atoms.transitions[k]

@@ -30,7 +30,7 @@ the program; see [Design](design.md).
 | the profiles of the lines are computed once, from the model that the iterations start with (`converge`): recomputing them changes the converged `hhe35nl` model by up to 0.5% in temperature and densities and 33% in some populations | from every model |
 | the van der Waals width of a Voigt line takes the number of the atom among the explicit ones for its atomic number | the atomic number |
 | the opacity distribution functions of the merged superlines of hydrogen are stored with an index that is never set (`ODFHYD`, `tabulate`), so these lines neither absorb nor emit: with the index corrected, TLUSTY's converged `hhe35nl` model is 516 K (1.6%) hotter at the surface, a difference that falls to 0.1% at a column mass of 0.06 g cm⁻² | stored |
-| for a disk, the largest line frequency (`frlmax`) is set, and the H₂⁺ and other molecular opacities of hot stars are kept, as if its effective temperature were 0, which it is until `INPDIS` has run; lines above 3.288×10¹⁵ Hz, such as the Lyman lines of He II, are left out | set from the disk's temperature |
+| for a disk, the largest line frequency (`frlmax`) is set, and the H₂⁺ and other molecular opacities of hot stars are kept, as if its effective temperature were 0, which it is until `INPDIS` has run; lines above 3.288×10¹⁵ Hz, such as the Lyman lines of He II, are left out | set from the disk's temperature, which makes the midplane of the converged `d1nl` model 0.7% hotter |
 | the grey disk model divides the surface Eddington factor by 0.57753 where the other terms have 0.57735 for 1/√3 | 1/√3 in all |
 | the grey disk model corrects its temperatures although `Tdisk` gives them, and ends in not-a-numbers | isothermal |
 | the linearized height equation of a disk has no derivatives with respect to the densities, because `BHED` never sets two of its switches (`linearize`) | included |
@@ -38,6 +38,9 @@ the program; see [Design](design.md).
 | the viscosity of a disk takes the law (`zeta0` or `zeta1`) of the depth, evaluated halfway to the depth above (`VISINI`) | the law of that halfway point |
 | where the surface of a disk is at or below the height of its radiative force, `BHED` takes the value of the column function for its derivative | the derivative, -1 |
 | heights of a disk that do not increase upwards are replaced from the first such depth, counted from the central plane, up to the last one before the second, or to the surface if there is no second (`PZEVLD`) | up to the first |
+| in the iterations that keep the matrix of an earlier one, the surface of a disk ignores the height of its radiative force: `RHSGEN` uses a variable that it never sets (`linearize` with `reused`) | the height of the force, as in the other iterations |
+| the net cooling of the other iterations leaves only electron scattering out of the extinction, so that Rayleigh scattering counts as absorption (`ALIFR1`) | all scattering left out, as in the rest of TLUSTY: 2×10⁻⁶ in the `hhe35nl` model |
+| for a disk, the radiative force of lines is measured against a gravity that is not set before the first linearization and afterwards is that between the two deepest points (`RADPRE`), which leaves out more lines | the gravity at each depth |
 
 ## Not yet ported
 
@@ -51,10 +54,10 @@ the program; see [Design](design.md).
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, opacity sampling |
 | LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
-| Accretion disks | the iterations to a converged model, the corrections of the heights with `hydrocorr ≠ 0`, line profiles, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
+| Accretion disks | the corrections of the heights with `hydrocorr ≠ 0`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
 | Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator; convection and microturbulence |
-| Frequency sums | leaving line frequencies out of the hydrostatic sum where the radiative force is large (`RADPRE`) |
+| Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
 | Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
 | Other programs | spectrum synthesis (Synspec) |

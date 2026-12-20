@@ -1218,7 +1218,70 @@ end
             @test_throws ArgumentError solve(spec, a, abund, f; kw..., bad...)
         end
         @test_throws ArgumentError solve(Feautrier(), spec, a, m, f; kw..., zsymmetry = -1)
-        @test_throws ArgumentError converge(Feautrier(), spec; dir = REF, kw...)     # no iterations of disks yet
+    end
+end
+
+@testset "Iterations of a disk" begin
+    S = StellarAtmospheres
+    spec, kw = read(joinpath(REF, "disk", "d1nl.5"), Spec)
+    theirs(path...) = read(joinpath(REF, path...), Model; disk = true)
+    lt, nc, nl = theirs("disk", "d1lt.7"), theirs("disk", "d1nc.7"), theirs("models", "d1nl.7")
+    # TLUSTY rounds its restart files to seven digits, and the runs with departures start from them
+    agrees(m, t) = all(all(isapprox.(getfield(m, f), getfield(t, f); rtol = 1e-5)) for f in (:dm, :temp, :elec, :dens)) &&
+                   all(isapprox.(m.zd, t.zd; rtol = 2e-5)) && all(isapprox.(m.popul, t.popul; rtol = 2e-4, atol = 1e-10))
+
+    # the three runs of TLUSTY, from the specification alone
+    c = converge(Feautrier(), spec; dir = REF, kw...)
+    @testset "the chain against TLUSTY" begin
+        @test c.converged && c.start.converged && c.start.start.converged && c.start.start.start === nothing
+        @test length.((c.start.start.history, c.start.history, c.history)) == (9, 9, 13)
+        # the largest relative changes of all variables in TLUSTY's logs, to three digits; its restart files are rounded
+        for (stage, changes) in
+            ((c.start.start, [0.303, 0.0867, 0.0121, 0.0115, 0.0122, 0.0114, 0.00327, 0.00374, 0.000103]),
+             (c.start, [0.759, 0.0957, 0.0601, 0.0437, 0.0268, 0.0191, 0.00609, 0.00363, 0.000453]),
+             (c, [2.08, 1.16, 0.18, 0.05, 0.018, 0.0151, 0.0127, 0.00476, 0.00436, 0.00285, 0.00513, 0.00318, 0.000748]))
+            @test all(isapprox.([h.change for h in stage.history], changes; rtol = 2e-2))
+        end
+        @test agrees(c.start.start.model, lt)
+        @test agrees(c.start.model, nc)
+        @test agrees(c.model, nl)
+    end
+
+    @testset "radiative force of lines" begin
+        @test S.fraction(0, 1) ≈ 0.1 rtol = 1e-7
+        @test S.fraction(0, 70) ≈ 0.99 rtol = 1e-7
+        @test S.fraction(-1, 7) ≈ 0.65 rtol = 1e-7
+        @test S.fraction(-2, 20) ≈ 0.99 rtol = 1e-7
+        @test S.fraction(0.5, 3) == 0.5
+        @test_throws ArgumentError S.fraction(-0.5, 1)
+        @test S.oppose(Corrected(), spec.object, nl, 3.0) == weigh(spec.object) .* nl.zd
+        @test S.oppose(Tlusty208(), spec.object, nl, 3.0) == fill(3.0, length(nl.dm))
+        @test S.oppose(Tlusty208(), Star(35000.0, 4.0), nl, 3.0) == fill(weigh(Star(35000.0, 4.0)), length(nl.dm))
+
+        a = assemble(spec; dir = REF, kw...)
+        abund = compose(spec; dir = REF, kw...)
+        freq = sample(spec, a; kw...)
+        selected, profiles = select(Feautrier(), spec, a, nc, freq, tabulate(spec, a, abund, nc, freq; kw...); kw...)
+        counted(; more...) = S.integrate(Feautrier(), spec, a, abund, nl, selected; kw..., profiles, more...).counted
+        online = [profiles.start[ij+1] > profiles.start[ij] for ij in 1:length(selected.ν)]
+        # without gravity every point of a line is left out, above the two deepest depths
+        none = counted(gravity = 0.0)
+        @test all(none[.!online, :]) && all(none[:, end-1:end])
+        @test count(!, none) > 0
+        @test all(counted(xgrad = 1e30, gravity = 1.0))
+        # with a given fraction the points left out at the surface are left out at every depth
+        fixed = counted(xgrad = 1e-30, gravity = 1.0)
+        @test !all(fixed[:, 1]) && all(==(fixed[:, 1]), eachcol(fixed))
+    end
+
+    @testset "corrected behaviour" begin
+        @test S.exclude(Corrected(), 2.0, 1.0, false) == S.exclude(Tlusty208(), 2.0, 1.0, true) == 2.0
+        @test S.exclude(Tlusty208(), 2.0, 1.0, false) == 1.0
+        own = behaviour(() -> converge(Feautrier(), spec; dir = REF, kw...), Corrected())
+        @test own.converged && own.start.converged && own.start.start.converged
+        @test own.start.model.temp[end] ≈ nc.temp[end] rtol = 1e-3
+        # the He II resonance lines, above the largest line frequency of TLUSTY's disks, heat the midplane
+        @test own.model.temp[end] > 1.005 * nl.temp[end]
     end
 end
 

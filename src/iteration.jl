@@ -108,6 +108,17 @@ function arrange(::Nothing, method, spec, atoms, abund, model, freq; kw...)
     grid, freeze(behaviour(), profiles)
 end
 
+# what TLUSTY leaves in its variables for the next linearization: GRAV, which RADPRE reads before it is set again, holds
+# for a disk the gravity between the two deepest points of the heights ψ of the last one
+bequeath(::Star, ψ::AbstractMatrix) = (;)
+bequeath(disk::Disk, ψ::AbstractMatrix) = (; gravity = weigh(disk) * (ψ[end, end] + ψ[end, end-1]) / 2)
+
+# the model with the heights of a disk that follow from it, which `linear()` gives among its variables (PZEVLD in the
+# last RESOLV); a stellar atmosphere has none
+settle(::Star, model::Model, linear) = model
+settle(disk::Disk, model::Model, linear) =
+    Model(model.dm, model.temp, model.elec, model.dens; model.totn, zd = elevate(disk, model, linear().ψ), model.popul)
+
 """
     converge(Feautrier(), spec, atoms, abund, model, freq) -> Convergence
     converge(Feautrier(), spec, atoms, abund, freq) -> Convergence
@@ -127,6 +138,9 @@ given, such lines cannot have the stages before theirs, which need other frequen
 ([`select`](@ref), with its keywords `strength1` and `strength2`). Given `profiles` are those of `freq` as it is, and
 all iterations keep them. Otherwise every model has its own profiles; with [`Tlusty208`](@ref) all have those of the
 starting model.
+
+A disk (`Disk`) takes the same stages. Each linearization computes its heights anew from the model, and after the last
+iteration they are computed once more, for the `zd` of the result.
 
 In LTE the `model` of the result has the variables of the last iteration. Out of LTE every iteration first brings the
 populations into statistical equilibrium with the radiation, `nλ` times (`nλtemp` times once no temperature changes by
@@ -151,7 +165,6 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...) where {T}
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
-    spec.object isa Star || throw(ArgumentError("iterating an accretion disk is not implemented"))
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))
     ncorrection <= 1 || throw(ArgumentError("the correction of the electron density (ielcor) is not implemented"))
     spec.lte || zeroiter >= 1 ||
@@ -178,11 +191,13 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         relax!(s, method, spec, atoms, abund, model, grid; kw..., profiles = held, loops, p..., popzero, bergfc)
     # reused: TLUSTY then takes the opacities of the formal solutions, whose electron scattering is Thomson's, and not
     # those of the derivatives (ALISK2 in place of ALIST2)
-    linear(model, p, reused) =
-        linearize(method, spec, atoms, abund, model, grid; kw..., profiles = held, bergfc, forms,
-                  scattering = reused ? Corrected() : b, configure(s; p.kept, p.zeroing, popzero)...)
-    remake(model, ψ, l) = rebuild(s, model, atoms, abund, ψ, length(l.equilibrium.points) + 1, groups; limitdensity,
-                                  bergfc, popzero)
+    left = (;)                          # what the last linearization leaves for the next
+    linear(model, p, reused, i) =
+        linearize(method, spec, atoms, abund, model, grid; kw..., left..., profiles = held, bergfc, forms, reused,
+                  iteration = i, scattering = reused ? Corrected() : b,
+                  configure(s; p.kept, p.zeroing, popzero)...)
+    remake(model, ψ, l) = rebuild(s, model, atoms, abund, ψ, length(l.equilibrium.points) + 1, groups;
+                                  zd = elevate(spec.object, model, ψ), limitdensity, bergfc, popzero)
 
     for i in 1:niter
         p = plan(i)
@@ -191,10 +206,10 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         i == 1 && (forms = divide(s, method, spec, atoms, abund, grid; kw..., profiles = held, bergfc))
         if extrapolated
             # TLUSTY extrapolates from the variables of the formal solutions, before it forms the sums
-            l = linear(model, p, true)
+            l = linear(model, p, true, i)
             model = relax(remake(model, extrapolate(l.ψ, past[end], past[end-1], past[end-2]), l), p, loops)
         end
-        l = linear(model, p, p.reused)
+        l = linear(model, p, p.reused, i)
         record!(s, l, atoms, abund, model; p.kept, p.zeroing, popzch)
         forms === nothing && (forms = (l.equilibrium.reint, l.equilibrium.redif))
         if !extrapolated
@@ -203,6 +218,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         end
         p.reused ? (l = Linearization(matrix, l.rhs, l.ψ, l.equilibrium)) : (matrix = l.matrix)
         c = solve(l; overrelax, limitglobal, limittemp, limitdensity)
+        left = bequeath(spec.object, l.ψ)
         number = length(l.equilibrium.points) + 1
         temperature = maximum(abs, view(c.change, number + TEMPERATURE_ROW, :))
         change = maximum(abs, discount!(c.change, s, number + FIXED_ROWS))
@@ -213,8 +229,13 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         converged = change <= Δmax
         (converged || !isfinite(change) || (i > 1 && change > DIVERGENCE)) && break
     end
-    # out of LTE the populations of the final model are those of its own radiation
-    all(h -> isfinite(h.change), history) && (model = relax(model, plan(length(history) + 1), 1))
+    # out of LTE the populations of the final model are those of its own radiation, and the heights of a disk follow
+    # from the final model
+    if all(h -> isfinite(h.change), history)
+        next = length(history) + 1
+        model = relax(model, plan(next), 1)
+        model = settle(spec.object, model, () -> linear(model, plan(next), true, next))
+    end
 
     radiation = solve(method, spec, atoms, model, grid; kw..., profiles = held, abund, bergfc)
     Convergence(model, radiation, history, converged)
