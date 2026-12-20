@@ -105,16 +105,20 @@ function distribute(::Statistical, atoms::Atoms, abund::Abundances, model::Model
     popul
 end
 
+# the heights of the model of new variables ψ: those of a disk are a variable, the last one
+elevate(::Star, model::Model, ψ::AbstractMatrix) = model.zd
+elevate(::Disk, model::Model, ψ::AbstractMatrix) = ψ[end, :]
+
 # the model of new variables ψ: its temperature, densities and populations
 function rebuild(s::Populations, model::Model, atoms::Atoms, abund::Abundances, ψ::AbstractMatrix, number::Integer,
-                 groups; limitdensity, bergfc, popzero)
+                 groups; zd, limitdensity, bergfc, popzero)
     wmm = abund.wmm[eachindex(model.dm)]
     N, temp = ψ[number, :], ψ[number+TEMPERATURE_ROW, :]
     elec = ψ[number+ELECTRON_ROW, :]
     dens = clamp.(wmm .* (N .- elec), model.dens ./ limitdensity, model.dens .* limitdensity)
     popul = distribute(s, atoms, abund, model, ψ, number + FIXED_ROWS, groups, temp, elec, dens; bergfc, popzero)
     totn = isempty(model.totn) ? model.totn : dens ./ wmm .+ elec
-    Model(model.dm, temp, elec, dens; totn, zd = model.zd, popul)
+    Model(model.dm, temp, elec, dens; totn, zd, popul)
 end
 
 # the specification of the LTE model from which the iterations out of LTE start

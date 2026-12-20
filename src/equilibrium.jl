@@ -38,6 +38,8 @@ What [`integrate`](@ref) gives for a model, summed over the frequencies that the
 - `levels`, `points`: the linearized levels of an LTE model or level groups of a non-LTE one ([`linearize`](@ref),
   [`lump`](@ref)) and the linearized frequency points
 - `kinetics`: the [`Kinetics`](@ref), the sums of the rate equations of a non-LTE model, or `nothing` for an LTE one
+- `counted`: whether each frequency counts in the radiative force at each depth (frequency, depth): the strongest
+  points of lines are left out where the force is large (`RADPRE`)
 - `radiation`: the [`Radiation`](@ref) field at all frequencies
 
 The sums of a form of the radiative equilibrium are zero at the depths where its weight is zero.
@@ -52,6 +54,7 @@ struct Equilibrium{T<:Real,R<:Radiation,L<:AbstractVector,K}
     redif::Vector{T}
     levels::L
     points::Vector{Int}
+    counted::BitMatrix
     radiation::R
     kinetics::K
 end
@@ -150,16 +153,83 @@ function differentiate(atoms::Atoms, freq::Frequencies, model::Model; bergfc::Re
     Opacities(χ, η, σ, dχ, dη, σₑ)
 end
 
+# The fractions of the gravity above which the radiative force of lines is cut (RADPRE, XGRAD), at each of the top depths;
+# the last holds below them. `xgrad` = 0, -1 or -2 chooses a table and a positive value is the fraction itself.
+const FORCE_LIMITS = ((0.1, 0.3, 0.5, 0.7, 0.9, 0.92, 0.94, 0.96, 0.98, 0.99),
+                      (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.92, 0.94, 0.96, 0.98, 0.99),
+                      (0.1, 0.2, 0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.84, 0.87, 0.9, 0.93, 0.95,
+                       0.97, 0.98, 0.99))
+
+function fraction(xgrad::Real, d::Integer)
+    xgrad > 0 && return store(behaviour(), Float64(xgrad))
+    xgrad in (0, -1, -2) ||
+        throw(ArgumentError("linearizing further frequencies of strong lines (xgrad = $xgrad) is not implemented"))
+    table = FORCE_LIMITS[1-Int(xgrad)]
+    store(behaviour(), table[min(d, length(table))])
+end
+
+# The gravity at each depth against which RADPRE measures the radiative force. TLUSTY takes what its variable GRAV holds,
+# which for a disk it has not set before the first linearization and which afterwards is the gravity between the last two
+# depths, `gravity`.
+oppose(::Behaviour, star::Star, model::Model, gravity::Real) = fill(weigh(star), length(model.dm))
+oppose(::Corrected, disk::Disk, model::Model, gravity::Real) = weigh(disk) .* model.zd
+oppose(::Tlusty208, disk::Disk, model::Model, gravity::Real) = fill(float(gravity), length(model.dm))
+
+# Whether each frequency counts in the radiative force at each depth (RADPRE): where the force per unit mass exceeds the
+# allowed fraction of the gravity, the points of lines are left out, the largest contributions first, until it does not.
+# The two deepest points keep all.
+function screen(::Nothing, w, radiation, χ, model::Model, gravity; xgrad::Real)
+    trues(size(radiation.J))
+end
+
+function screen(lines::LineProfiles, w, radiation, χ, model::Model, gravity; xgrad::Real)
+    (; J, fK, fH) = radiation
+    nν, nd = size(J)
+    m, ρ = model.dm, model.dens
+    K = constants()
+    counted = trues(nν, nd)
+    online = [lines.start[ij+1] > lines.start[ij] for ij in 1:nν]
+    force = zeros(nν)
+    for d in 1:nd
+        if xgrad > 0 && d > 1
+            counted[:, d] .= view(counted, :, 1)
+            continue
+        end
+        d < nd - 1 || continue
+        for ij in 1:nν
+            force[ij] = d == 1 ? K.PCK * w[ij] * fH[ij] * J[ij, 1] * χ[ij, 1] / ρ[1] :
+                        K.PCK * w[ij] * (fK[ij, d] * J[ij, d] - fK[ij, d-1] * J[ij, d-1]) / (m[d] - m[d-1])
+        end
+        total = sum(force)
+        limit = gravity[d] * fraction(xgrad, d)
+        for ij in sortperm(force; rev = true)
+            total > limit || break
+            online[ij] || continue
+            counted[ij, d] = false
+            total -= force[ij]
+        end
+    end
+    counted
+end
+
+# The scattering that the net cooling leaves out of the extinction, of all of it (s) and that of the electrons alone (sₑ).
+# TLUSTY's ALIFR1 leaves out only the latter, and so counts Rayleigh scattering as absorption, where ALIFRK, which takes
+# its place in an iteration that reuses a matrix, and BRE at the linearized frequencies leave out all of it.
+exclude(::Corrected, s, sₑ, reused::Bool) = s
+exclude(::Tlusty208, s, sₑ, reused::Bool) = reused ? s : sₑ
+
 # add the frequency with weight w, at which the electron scattering cross-section is σₑ, to the sums
-function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, J, fK, Λ, fH, dχ, dη, ne)
+function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, σ, J, fK, Λ, fH, dχ, dη, ne; reused::Bool, counted)
     nd = length(m)
     I, D, H = e.integral, e.differential, e.hydrostatic
     xs = axes(dS, 1)
 
     # the surface
-    H.value[1] += w * fH * χ[1] * J[1]
-    for x in xs
-        H.B[x, 1] += w * fH * χ[1] * Λ[1] * dS[x, 1] + w * fH * J[1] * dχ[x, 1]
+    if counted[1]
+        H.value[1] += w * fH * χ[1] * J[1]
+        for x in xs
+            H.B[x, 1] += w * fH * χ[1] * Λ[1] * dS[x, 1] + w * fH * J[1] * dχ[x, 1]
+        end
     end
     D.value[1] += w * fH * J[1]
     if e.redif[1] > 0
@@ -170,11 +240,13 @@ function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, J, fK
 
     for id in 2:nd
         # the hydrostatic equilibrium
-        d, a = w * fK[id], w * fK[id-1]
-        H.value[id] += d * J[id] - a * J[id-1]
-        for x in xs
-            H.B[x, id] += d * Λ[id] * dS[x, id]
-            H.A[x, id] -= a * Λ[id-1] * dS[x, id-1]
+        if counted[id]
+            d, a = w * fK[id], w * fK[id-1]
+            H.value[id] += d * J[id] - a * J[id-1]
+            for x in xs
+                H.B[x, id] += d * Λ[id] * dS[x, id]
+                H.A[x, id] -= a * Λ[id-1] * dS[x, id-1]
+            end
         end
         # the differential form of the radiative equilibrium
         ddt = 1 / (χ[id] / ρ[id] + χ[id-1] / ρ[id-1])
@@ -197,7 +269,7 @@ function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, J, fK
         d = w * fK[nd] * Λ[nd]
         inverse = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
         for x in xs
-            H.A[x, nd] -= d * dS₋[x]
+            counted[nd] && (H.A[x, nd] -= d * dS₋[x])
             e.redif[nd] > 0 && (D.A[x, nd] += d * inverse * dS₋[x])
         end
     end
@@ -206,7 +278,7 @@ function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, J, fK
     for id in 1:nd
         e.reint[id] > 0 || continue
         χₐ = χ[id] - ne[id] * σₑ              # without the electron scattering
-        I.value[id] += w * (η[id] - χₐ * J[id])
+        I.value[id] += w * (η[id] - (χ[id] - exclude(behaviour(), σ[id], ne[id] * σₑ, reused)) * J[id])
         for x in xs
             dχₐ = dχ[x, id] - (x == ELECTRON_ROW ? σₑ : 0.0)
             I.B[x, id] += w * (χₐ * Λ[id] * dS[x, id] + J[id] * dχₐ - dη[x, id])
@@ -234,6 +306,12 @@ ignored; `ndre`, `ifalih`, `refmode` and `radiationpressure` must keep their def
 
 The lines with points on the grid count in all of these, with the profiles of the model unless `profiles`, a
 [`LineProfiles`](@ref), gives them: those of [`select`](@ref), with its frequencies, for the sums that TLUSTY takes.
+
+Where the radiative force is large compared with gravity, the strongest points of lines are left out of it (`RADPRE`):
+`xgrad` = 0, -1 or -2 chooses a table of the allowed fractions of gravity and a positive value is the fraction at every
+depth. For a disk the gravity is that of each depth; with [`Tlusty208`](@ref) it is `gravity`, by default 0, which
+[`converge`](@ref) takes from the linearization before. The `counted` field of the result records which points count.
+`reused` says that the sums are those of an iteration that keeps the matrix of an earlier one.
 """
 function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    kw...)
@@ -256,7 +334,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(),
                  previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
-                 bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
+                 bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, reused::Bool = false, xgrad::Real = 0.0,
+                 gravity::Real = 0.0, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
@@ -289,6 +368,7 @@ o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, prof
         τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
     end
     reint, redif = forms === nothing ? divide(τ, τdiv, lowerboundary) : forms
+    counted = screen(profiles, freq.w, radiation, χ, model, oppose(behaviour(), spec.object, model, gravity); xgrad)
 
     kinetics = spec.lte ? nothing :
                Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd)
@@ -298,7 +378,7 @@ o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, prof
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
 
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
-                    levels, points, radiation, kinetics)
+                    levels, points, counted, radiation, kinetics)
     dS, dS₋ = zeros(nx, nd), zeros(nx)
     for ij in 1:nν
         if insorted(ij, points)                          # linearized frequencies enter the equations themselves
@@ -312,7 +392,8 @@ o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, prof
         ∂χ, ∂η, q₀, fH = view(dχ, :, :, ij), view(dη, :, :, ij), radiation.q₀[ij], radiation.fH[ij]
         derive!(dS, dS₋, boundary, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ, q₀,
                 ∂χ, ∂η)
-        add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, J, fK, Λ, fH, ∂χ, ∂η, model.elec)
+        add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, σν, J, fK, Λ, fH, ∂χ, ∂η,
+             model.elec; reused, counted = view(counted, ij, :))
         kinetics === nothing ||
             add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys, (dS, Λ); bergfc, index, profiles)
     end

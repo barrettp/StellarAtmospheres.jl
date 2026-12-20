@@ -146,7 +146,17 @@ l.ψ[end, :]          # the heights above the central plane
 c = solve(l)
 ```
 
-The iterations to a converged disk model (`converge`) are not implemented yet.
+`converge` iterates to the converged model, through the same stages as for a star: here LTE, non-LTE with continua and
+non-LTE with lines.
+
+```julia
+spec, kw = read(joinpath(dir, "disk", "d1nl.5"), Spec)
+result = converge(Feautrier(), spec; dir, kw...)
+result.model.zd      # the heights of the converged model
+```
+
+Where the radiative force of lines is large compared with gravity, the strongest points of lines are left out of the
+hydrostatic equilibrium, as TLUSTY does (`xgrad`, for stars and disks).
 
 ## Radiative transfer
 

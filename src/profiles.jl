@@ -308,10 +308,9 @@ under `Tlusty208()`.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
                   quasi::Integer = 0, bergfc::Real = 1.0, kw...)
-    spec.object isa Star || throw(ArgumentError("the line profiles of accretion disks are not implemented"))
     quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
     ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
-    teff = spec.object.teff
+    teff = emit(spec.object)
     id = findlast(<(teff), model.temp)                  # the standard depth, the last one cooler than Teff (IDSTD)
     run = (; abund, model, teff, ne = id === nothing ? 1e14 : model.elec[id], ξ = ξ₀, crossover = Ref(0.0), bergfc)
     lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k])]

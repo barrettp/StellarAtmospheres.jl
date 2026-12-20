@@ -2,7 +2,8 @@
 # its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
 # Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
 # `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee` (disk.jl) and `project` and `hold`
-# (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), and `store`, `reckon`, `recount` and
+# (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude` and `oppose` (equilibrium.jl), and
+# `store`, `reckon`, `recount` and
 # `redirect` below.
 
 """
@@ -40,7 +41,12 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   it is evaluated;
 - where the surface is at or below the height of the radiative force, the column above it is differentiated wrongly;
 - where the heights of a disk from the pressure gradient do not increase upwards, they are replaced further up than the
-  first such depth.
+  first such depth;
+- in the iterations that keep the matrix of an earlier one, the surface of a disk ignores the height of its radiative
+  force;
+- the net cooling of the other iterations counts Rayleigh scattering as absorption;
+- for a disk, the radiative force of lines is measured against the gravity between the two deepest points of the last
+  linearization, and against none before the first.
 """
 struct Tlusty208 <: Behaviour end
 
@@ -54,7 +60,9 @@ transition; the Boltzmann factors of the merged level use `EH/kT`; excitation in
 the rate into an averaged n = 2 level of He I is from its own lower level; the defaults that depend on the effective
 temperature of a disk use it; the grey disk model uses 1/√3 throughout; a given `Tdisk` makes it isothermal; the
 linearized hydrostatic equilibrium of a disk has all its terms; the law of the viscosity is that of the place where it
-is evaluated; and the heights are replaced up to the first depth at which they do not increase.
+is evaluated; the heights are replaced up to the first depth at which they do not increase, and count the radiative
+force in every iteration; no scattering counts in the net cooling; and the force of lines is measured against the
+gravity at its own depth.
 """
 struct Corrected <: Behaviour end
 

@@ -59,8 +59,9 @@ pick(::Tlusty208, ν, points) = ν[eachindex(points)]
 
 # A derivative that TLUSTY, built to keep local variables, leaves out because a variable that it needs has no value
 # yet: BHE and BHED never set the switches GN and GP of their density columns (the radiative force at the surface, and
-# the densities in the height equation of a disk), and BHED sets the place NZD of the height only after its surface row,
-# which therefore lacks that column in the first iteration.
+# the densities in the height equation of a disk), BHED sets the place NZD of the height only after its surface row,
+# which therefore lacks that column in the first iteration, and RHSGEN, which computes the right-hand side of an iteration
+# that reuses a matrix, never sets the height of the radiative force at the surface of a disk.
 keep(::Corrected, x) = x
 keep(::Tlusty208, x) = zero(x)
 
@@ -108,9 +109,9 @@ end
 # The variables of the heights above the central plane at the start of an iteration, a row for a disk and none for a
 # stellar atmosphere. In its first `zsymmetry` iterations TLUSTY takes the heights of a disk from the pressure gradient
 # of the model, dP/dm = Q z (PZEVLD), and afterwards from the density, dz = -dm / ρ.
-elevate(::Star, model::Model, e, w, J, fK, wmm::AbstractVector; kw...) = zeros(0, length(model.dm))
+elevate(::Star, model::Model, e, g, J, fK, wmm::AbstractVector; kw...) = zeros(0, length(model.dm))
 
-function elevate(disk::Disk, model::Model, e, w, J, fK, wmm::AbstractVector; iteration::Integer, zsymmetry::Integer,
+function elevate(disk::Disk, model::Model, e, g, J, fK, wmm::AbstractVector; iteration::Integer, zsymmetry::Integer,
                  hydrocorr::Integer)
     hydrocorr == 0 || throw(ArgumentError("corrections of the heights or densities (hydrocorr ≠ 0) are not implemented"))
     K = constants()
@@ -129,8 +130,8 @@ function elevate(disk::Disk, model::Model, e, w, J, fK, wmm::AbstractVector; ite
     half = zeros(nd)
     for d in 2:nd
         force = e.hydrostatic.value[d]
-        for k in eachindex(w)
-            force += w[k] * (fK[k, d] * J[k, d] - fK[k, d-1] * J[k, d-1])
+        for k in axes(g, 1)
+            force += g[k, d] * (fK[k, d] * J[k, d] - fK[k, d-1] * J[k, d-1])
         end
         half[d] = (P[d] - P[d-1] + store(behaviour(), K.PCK) * force) / (m[d] - m[d-1]) / weigh(disk)
     end
@@ -270,7 +271,7 @@ function drive(p, e::Equilibrium)
     force = e.hydrostatic.value[1]
     dforce = e.hydrostatic.B[:, 1]
     for k in 1:p.nf
-        flux = p.w[k] * p.fH[k] * p.J[k, 1]
+        flux = p.g[k, 1] * p.fH[k] * p.J[k, 1]
         force += flux * p.χ[k, 1]
         for x in axes(p.dχ, 1)
             dforce[x] += flux * p.dχ[x, 1, k]
@@ -288,9 +289,9 @@ function weigh!(M::BlockTridiagonal, b, d, p, e::Equilibrium, grav)
     H = e.hydrostatic
     force = H.value[d]
     for k in 1:p.nf
-        force += (p.fK[k, d] * p.J[k, d] - p.fK[k, d-1] * p.J[k, d-1]) * p.w[k]
-        M.A[row, k, d] = -K.PCK * p.w[k] * p.fK[k, d-1]
-        M.B[row, k, d] = K.PCK * p.w[k] * p.fK[k, d]
+        force += (p.fK[k, d] * p.J[k, d] - p.fK[k, d-1] * p.J[k, d-1]) * p.g[k, d]
+        M.A[row, k, d] = -K.PCK * p.g[k, d] * p.fK[k, d-1]
+        M.B[row, k, d] = K.PCK * p.g[k, d] * p.fK[k, d]
     end
     for x in axes(p.dχ, 1)
         M.A[row, row+x, d] = K.PCK * H.A[x, d]
@@ -317,7 +318,7 @@ function press!(M::BlockTridiagonal, b, p, e::Equilibrium, star::Star)
     x1 = K.PCK / ρ[1]
     force, dforce = drive(p, e)
     for k in 1:p.nf
-        M.B[row, k, 1] = x1 * p.w[k] * p.fH[k] * p.χ[k, 1]
+        M.B[row, k, 1] = x1 * p.g[k, 1] * p.fH[k] * p.χ[k, 1]
     end
     rtn = keep(behaviour(), x1 * wmm[1] / ρ[1] * force)
     for x in axes(p.dχ, 1)
@@ -356,12 +357,13 @@ function press!(M::BlockTridiagonal, b, p, e::Equilibrium, disk::Disk)
     force, dforce = drive(p, e)
     c = K.PCK / Q
     zrad = c * force / ρ[1]                                     # the height of the radiative force
+    p.reused && (zrad = keep(behaviour(), zrad))
     h = sqrt(2 * K.BOLTZMANN * N[1] * T[1] / ρ[1] / Q)          # the scale height of the gas
     F, slope = overlie(max((z[1] - zrad) / h, 0.0))
     column = ρ[1] * h * F
     s = ρ[1] * slope                                            # -∂column/∂zrad
     for k in 1:p.nf
-        M.B[row, k, 1] = -c * slope * p.w[k] * p.fH[k] * p.χ[k, 1]
+        M.B[row, k, 1] = -c * slope * p.g[k, 1] * p.fH[k] * p.χ[k, 1]
     end
     for x in axes(p.dχ, 1)
         M.B[row, row+x, 1] = -c * slope * dforce[x]
@@ -631,24 +633,28 @@ For a disk the heights in `ψ` are computed from the model, as TLUSTY does befor
 first `zsymmetry` iterations (`iteration` is the number of this one) from the gradient of the gas and radiation
 pressure, afterwards from the density.
 
+With `reused` the linearization is that of an iteration that keeps the matrix of an earlier one, so that only its
+right-hand sides count.
+
 Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the frequencies that
 TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
                    popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
-                   zsymmetry::Integer = 9, hydrocorr::Integer = 0, kw...)
+                   zsymmetry::Integer = 9, hydrocorr::Integer = 0, reused::Bool = false, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
-    o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, zsymmetry, kw...)
+    o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, zsymmetry, reused, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
     wmm = abund.wmm[1:nd]
     N = model.dens ./ wmm .+ model.elec
     w, J, fK = freq.w[points], radiation.J[points, :], radiation.fK[points, :]
-    z = elevate(spec.object, model, e, w, J, fK, wmm; iteration, zsymmetry, hydrocorr)
+    g = w .* view(e.counted, points, :)               # the weights of the frequencies in the radiative force
+    z = elevate(spec.object, model, e, g, J, fK, wmm; iteration, zsymmetry, hydrocorr)
     p = (; nf, m = model.dm, T = model.temp, ρ = model.dens, ne = model.elec, popul = model.popul, wmm, N,
-         z = vec(z), iteration, boundary = bound(spec.object; zsymmetry),
-         ν = freq.ν[points], w, J, fK,
+         z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry),
+         ν = freq.ν[points], w, g, J, fK,
          fH = radiation.fH[points], fHlower = radiation.fHlower[points], q₀ = radiation.q₀[points],
          χ = o.χ[points, :], η = o.η[points, :], σ = o.σ[points, :], dχ = o.dχ[:, :, points],
          dη = o.dη[:, :, points], σₑ = o.σₑ[points])
