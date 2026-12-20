@@ -119,9 +119,9 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
                    zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
     precond in (0, 1) || throw(ArgumentError("preconditioning ifprec = $precond is not implemented"))
 
-    profiles = supply(profiles, spec, atoms, model, freq; bergfc, kw...)
+    shapes = supply(profiles, spec, atoms, model, freq; bergfc, kw...)     # not reassigned: the tasks take it
     table = tabulate(atoms, freq; bfinterp)
-    radiation, χ = trace(method, spec, atoms, table, model; bergfc, profiles, kw...)
+    radiation, χ = trace(method, spec, atoms, table, model; bergfc, profiles = shapes, kw...)
     K = constants()
     hk, bn, pi4h = K.HK, K.BN, K.PI4H
     nk, nd = length(atoms.transitions), length(model.dm)
@@ -129,16 +129,17 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
     ν = freq.ν
     w₀ = [freq.w[ij] * pi4h / ν[ij] for ij in eachindex(ν)]     # weights of the integral of 4πJ/hν
     B = [bn * (ν[ij] * FREQUENCY_UNIT)^3 for ij in eachindex(ν)]    # 2hν³/c²
-    x, Λ = zeros(length(ν)), zeros(length(ν))
-    for id in 1:nd
-        d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed, profiles)
+    buffers = [(zeros(length(ν)), zeros(length(ν))) for _ in 1:recruit(nd)]
+    spread(nd, length(buffers)) do id, worker
+        x, Λ = buffers[worker]
+        d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed, profiles = shapes)
         (; T, ne, sbf, g) = d
         hkt1 = hk * (1 / T)
         for ij in eachindex(ν)
             x[ij] = exp(-hkt1 * ν[ij])
             Λ[ij] = precond == 0 ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
         end
-        gather!(view(up, :, id), view(down, :, id), atoms, table, profiles, id, d, view(radiation.J, :, id), Λ, B, x,
+        gather!(view(up, :, id), view(down, :, id), atoms, table, shapes, id, d, view(radiation.J, :, id), Λ, B, x,
                 w₀; bergfc)
         for (k, t) in enumerate(atoms.transitions)
             down[k, id] == 0 || (down[k, id] *= invert(atoms, t, T, ne, sbf, g))

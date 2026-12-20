@@ -35,6 +35,23 @@ behaviour!(Tlusty208())
     @test sprint(show, K) == "Constants(CODATA 2022)" && sprint(show, T) == "Constants(tlusty)"
 end
 
+@testset "Threads" begin
+    S = StellarAtmospheres
+    BLAS = S.BLAS
+    # every item is taken once, by one of the tasks
+    taken, by = zeros(Int, 100), zeros(Int, 100)
+    S.spread((i, worker) -> (taken[i] += 1; by[i] = worker), 100, 4)
+    @test all(==(1), taken)
+    @test all(in(1:4), by)
+    # an exception of a task reaches the caller as it is, and leaves BLAS as it was
+    n = BLAS.get_num_threads()
+    @test_throws ArgumentError S.spread((i, _) -> i == 7 && throw(ArgumentError("seven")), 10, 4)
+    @test BLAS.get_num_threads() == n
+    @test S.share(70, 1) == [1:70]
+    @test reduce(vcat, S.share(70, 4)) == 1:70
+    @test reduce(vcat, S.share(3, 4)) == 1:3
+end
+
 @testset "StellarAtmospheres.jl" begin
 
     @testset "list-directed values" begin

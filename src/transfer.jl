@@ -293,13 +293,25 @@ function solve(::Feautrier, angles::Angles, ν::AbstractVector, m::AbstractVecto
     march!(r, Val(nd), R, angles, ν, m, T, ρ, χ, η, σ, boundary)
 end
 
+const STRIDE = 64                   # number of frequencies that a task solves at a time
+
 # fill the radiation field at all frequencies
 function march!(r::Radiation, ::Val{ND}, ::Type{R}, angles::Angles, ν, m, T, ρ, χ, η, σ,
                 boundary::Boundary) where {ND,R}
     mₛ, Tₛ, ρₛ = SVector{ND,R}(m), SVector{ND,R}(T), SVector{ND,R}(ρ)
+    strides = collect(Iterators.partition(eachindex(ν), STRIDE))
+    spread(length(strides)) do k, _
+        march!(r, strides[k], angles, ν, mₛ, Tₛ, ρₛ, χ, η, σ, boundary)
+    end
+    r
+end
+
+# fill the radiation field at the frequencies `points`
+function march!(r::Radiation, points::AbstractUnitRange{<:Integer}, angles::Angles, ν, m::SVector{ND,R},
+                T::SVector{ND,R}, ρ::SVector{ND,R}, χ, η, σ, boundary::Boundary) where {ND,R}
     row(x, ij) = SVector(ntuple(id -> R(x[ij, id]), Val(ND)))
-    for ij in eachindex(ν)
-        f = march(angles, ν[ij], mₛ, Tₛ, ρₛ, row(χ, ij), row(η, ij), row(σ, ij), boundary)
+    for ij in points
+        f = march(angles, ν[ij], m, T, ρ, row(χ, ij), row(η, ij), row(σ, ij), boundary)
         for id in 1:ND
             r.J[ij, id], r.fK[ij, id], r.Λ[ij, id] = f.J[id], f.fK[id], f.Λ[id]
         end
@@ -372,8 +384,9 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real 
     nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     thomson = constants().THOMSON
-    c = Continuum(nν)
-    for id in 1:nd
+    buffers = [Continuum(nν) for _ in 1:recruit(nd)]
+    spread(nd, length(buffers)) do id, worker
+        c = buffers[worker]
         ne = model.elec[id]
         layer = condense(atoms, table, model, id; bergfc, profiles)
         sweep!(c, nothing, atoms, table, layer, 1:nν; bergfc, sources...)
