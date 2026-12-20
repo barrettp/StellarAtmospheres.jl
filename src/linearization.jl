@@ -59,7 +59,8 @@ pick(::Tlusty208, ν, points) = ν[eachindex(points)]
 
 # A derivative that TLUSTY, built to keep local variables, leaves out because a variable that it needs has no value
 # yet: BHE and BHED never set the switches GN and GP of their density columns (the radiative force at the surface, and
-# the densities in the height equation of a disk), BHED sets the place NZD of the height only after its surface row,
+# the turbulent pressure in the hydrostatic equilibrium, the densities in the height equation of a disk), BHED sets
+# the place NZD of the height only after its surface row,
 # which therefore lacks that column in the first iteration, and RHSGEN, which computes the right-hand side of an iteration
 # that reuses a matrix, never sets the height of the radiative force at the surface of a disk.
 keep(::Corrected, x) = x
@@ -301,7 +302,16 @@ function weigh!(M::BlockTridiagonal, b, d, p, e::Equilibrium, grav)
     M.B[row, row, d] = K.BOLTZMANN * T[d]
     M.A[row, temp, d] -= K.BOLTZMANN * N[d-1]
     M.B[row, temp, d] += K.BOLTZMANN * N[d]
-    b[row, d] = grav * (m[d] - m[d-1]) - K.BOLTZMANN * (T[d] * N[d] - T[d-1] * N[d-1]) - K.PCK * force
+    # the turbulent pressure ρ vturb² / 2, where ρ = wmm (N - nₑ)
+    turb = p.vturb^2 / 2
+    slope = keep(behaviour(), turb)                             # its derivative
+    elec = row + ELECTRON_ROW
+    M.A[row, row, d] -= slope * p.wmm[d-1]
+    M.B[row, row, d] += slope * p.wmm[d]
+    M.A[row, elec, d] += slope * p.wmm[d-1]
+    M.B[row, elec, d] -= slope * p.wmm[d]
+    b[row, d] = grav * (m[d] - m[d-1]) - K.BOLTZMANN * (T[d] * N[d] - T[d-1] * N[d-1]) - K.PCK * force -
+                turb * (p.ρ[d] - p.ρ[d-1])
     nothing
 end
 
@@ -316,6 +326,7 @@ function press!(M::BlockTridiagonal, b, p, e::Equilibrium, star::Star)
 
     # the surface: the weight of the first cell against the gas pressure and the radiative force
     x1 = K.PCK / ρ[1]
+    turb = p.vturb^2 / 2                                        # the turbulent pressure per unit density
     force, dforce = drive(p, e)
     for k in 1:p.nf
         M.B[row, k, 1] = x1 * p.g[k, 1] * p.fH[k] * p.χ[k, 1]
@@ -324,10 +335,11 @@ function press!(M::BlockTridiagonal, b, p, e::Equilibrium, star::Star)
     for x in axes(p.dχ, 1)
         M.B[row, row+x, 1] = x1 * dforce[x]
     end
-    M.B[row, row, 1] = K.BOLTZMANN * T[1] / m[1] - rtn
+    drag = rtn - keep(behaviour(), turb * wmm[1] / m[1])        # the turbulent pressure grows with the density
+    M.B[row, row, 1] = K.BOLTZMANN * T[1] / m[1] - drag
     M.B[row, temp, 1] += K.BOLTZMANN * N[1] / m[1]
-    M.B[row, elec, 1] += rtn
-    b[row, 1] = grav - K.BOLTZMANN * T[1] * N[1] / m[1] - x1 * force
+    M.B[row, elec, 1] += drag
+    b[row, 1] = grav - K.BOLTZMANN * T[1] * N[1] / m[1] - x1 * force - turb * ρ[1] / m[1]
 
     for d in 2:nd
         weigh!(M, b, d, p, e, grav)
@@ -625,7 +637,8 @@ viscous heating of `VISINI`. The lines with points on the grid count in all of t
 [`integrate`](@ref). [`solve`](@ref) gives the corrections of the model.
 
 The keywords are those of [`integrate`](@ref), `radzero` (a mean intensity below this fraction of the largest
-ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity, which must be zero, and for the rate equations
+ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity (km/s if below 1000, else cm/s), whose pressure
+ρ ξ² / 2 counts in the hydrostatic equilibrium unless `turbpressure = 0` or ξ is negative, and for the rate equations
 `hcollisions`, `popzero` (a level group below this fraction of the atoms of its element is left unchanged) and
 `removed` (the levels emptied at every depth: a group of only such levels is zero and takes no correction).
 
@@ -640,10 +653,9 @@ Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `
 TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
-                   radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
-                   popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
+                   radzero::Real = 1e-20, ξ::Real = 0.0, turbpressure::Integer = 1, bergfc::Real = 1.0,
+                   hcollisions::Integer = 0, popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
                    zsymmetry::Integer = 9, hydrocorr::Integer = 0, reused::Bool = false, kw...)
-    ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
     o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, zsymmetry, reused, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
@@ -653,7 +665,7 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
     g = w .* view(e.counted, points, :)               # the weights of the frequencies in the radiative force
     z = elevate(spec.object, model, e, g, J, fK, wmm; iteration, zsymmetry, hydrocorr)
     p = (; nf, m = model.dm, T = model.temp, ρ = model.dens, ne = model.elec, popul = model.popul, wmm, N,
-         z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry),
+         vturb = stir(ξ, turbpressure), z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry),
          ν = freq.ν[points], w, g, J, fK,
          fH = radiation.fH[points], fHlower = radiation.fHlower[points], q₀ = radiation.q₀[points],
          χ = o.χ[points, :], η = o.η[points, :], σ = o.σ[points, :], dχ = o.dχ, dη = o.dη, σₑ = o.σₑ[points])

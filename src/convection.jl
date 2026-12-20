@@ -171,6 +171,14 @@ function solve(a::Real, b::Real, del::Real)
     sol
 end
 
+# The excess Δ − Δ_E of the true gradient over that of the elements, the square of the root of x² + b x = ddel. CONVEC
+# takes it as the difference b²/2 + ddel - b √(b²/4 + ddel), which where b² is much larger than ddel is only the round-off.
+exceed(::Corrected, b::Real, ddel::Real) = (ddel / (b / 2 + sqrt(b * b / 4 + ddel)))^2
+function exceed(::Tlusty208, b::Real, ddel::Real)
+    d = b * b / 2
+    max(d + ddel - b * sqrt(d / 2 + ddel), 0.0)
+end
+
 """
     mix(abundances, id, T, ptot, pgas, prad, abros, delta; hmix, grav, flux, aconml, bconml, cconml, kw...) -> NamedTuple
 
@@ -178,7 +186,8 @@ The convective flux of the mixing-length theory (`CONVEC`) for temperature `T`, 
 Rosseland opacity per gram `abros` and the actual logarithmic temperature gradient `delta`, in a layer where the
 total flux is `flux` (`σT⁴/4π`). The result has the flux `flxcnv` (as `H`) and velocity `vconv`, the coefficients
 `a` and `b` of the cubic, the excess `ddel` of the gradient over the adiabatic one `grdadb`, and the new
-`anerel`. The keywords `kw` are those of [`differentiate`](@ref).
+`anerel`. The keywords `kw` are those of [`differentiate`](@ref). With [`Tlusty208`](@ref) the excess of the gradient over
+that of the elements is taken as a difference of large numbers, which can leave only round-off of the flux.
 """
 function mix(c::Abundances, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
                       hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real, kw...)
@@ -197,9 +206,7 @@ function mix(c::Abundances, id::Integer, T::Real, ptot::Real, pg::Real, prad::Re
     fac = taue / (1 + 0.5 * taue * taue)
     b = K.SIGMA_SB * (T * T * T) / (rho * g.heatcp * vco) * fac * cconml * 0.5
     a = flux > 0 ? flco * vco / flux * delta : 0.0
-    d = b * b / 2
-    dlt = d + ddel - b * sqrt(d / 2 + ddel)
-    dlt < 0 && (dlt = 0.0)
+    dlt = exceed(behaviour(), b, ddel)
     vconv = vco * sqrt(dlt)
     (; flxcnv = flco * vconv * dlt, vconv, a, b, ddel, grdadb = g.grdadb, anerel = g.anerel)
 end

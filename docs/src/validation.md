@@ -25,6 +25,10 @@ With the model that the non-LTE line iterations start from, the profiles, extinc
 agree to 1e-7, and the lines and weights selected are TLUSTY's, also with thresholds raised so that lines are dropped.
 The superline profiles agree to 1e-4 with those of a TLUSTY whose index is corrected.
 
+For opacity sampling (a silicon atom with its lines, 28420 points with TLUSTY's constants) the grid, the 1321 nodes, the
+range and centre of every line and the linearized points are TLUSTY's, the frequencies to 1e-15 and the weights to
+1e-11; the line profiles and the extinction, emissivity and scattering at ten depths agree to 1e-4.
+
 ## Models and radiation
 
 | Part | Agreement |
@@ -68,7 +72,14 @@ digits of its log. Its model agrees with TLUSTY's to 5e-6 in temperature and den
 chain from the grey model, with its own LTE stage of 11 iterations, agrees as well. With a cutoff `popzero` that empties
 levels, the first 30 iterations follow TLUSTY's.
 
-The run with all 137 lines takes 28 iterations as in TLUSTY, with the same largest changes to the three digits of its
+With a microturbulence the H-He chain (`ξ = 10` km/s) takes 11, 20 and 29 iterations as TLUSTY, a disk (`ξ = 2` km/s) 10,
+10 and 13, and silicon with its lines 28; the models agree to 4e-7 in temperature and densities and 5e-6 in the
+populations. With opacity sampling the H-He chain takes 11, 30 and 28, and agrees to 4e-7 in temperature and densities
+and 4e-6 in populations; silicon with its lines takes 29 iterations, with `ξ = 2` too, and agrees to 3e-6 in temperature
+and densities and 2e-5 in the populations.
+
+The run with all 137 lines takes 28 iterations
+ as in TLUSTY, with the same largest changes to the three digits of its
 log. From the specification alone, `converge` runs the three stages in 11, 20 and 28 iterations, and the model with
 lines agrees with TLUSTY's to 6e-6 in temperature and densities and 1e-4 in the populations.
 

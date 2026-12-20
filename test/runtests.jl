@@ -1055,7 +1055,6 @@ end
         end
     end
     @testset "unsupported cases" begin
-        @test_throws ArgumentError solve(spec, a, abund, f; hmix = 1.0, turbpressure = 1, ξ = 5.0)
         @test_throws ArgumentError solve(spec, a, abund, f; depthmode = 3)
         @test_throws ArgumentError solve(spec, a, abund, f; depthmode = 1)       # needs the depth record
         @test_throws ArgumentError solve(spec, a, abund, f; table = 1)
@@ -1528,7 +1527,14 @@ end
         # from the model of the start of the run
         start = linearize(Feautrier(), spec, a, abund, solve(spec, a, abund, freq; kw...), freq; kw...)
         @test deviation(start, "1") < 1e-5
-        @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 1e5)
+
+        # microturbulence adds the pressure ρ ξ² / 2 to the hydrostatic equilibrium, row 10; no line here feels it
+        stirred = linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 5.0)
+        turb, ρ = 5e5^2 / 2, model.dens
+        @test stirred.rhs[10, 1] - l.rhs[10, 1] ≈ -turb * ρ[1] / m[1] rtol = 1e-6
+        @test stirred.rhs[10, 2:end] .- l.rhs[10, 2:end] ≈ -turb .* diff(ρ) rtol = 1e-6
+        still = linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 5.0, turbpressure = 0)
+        @test still.matrix.B == l.matrix.B && still.rhs == l.rhs
     end
     @testset "limits of the changes" begin
         c, tight = solve(l), solve(l; limittemp = 1.01, limitdensity = 1.02, limitglobal = 1.5)
@@ -2352,6 +2358,65 @@ end
         # without profiles those of the model are computed, unselected
         @test irradiate(Feautrier(), spec, a, model, grid; kw...).up ==
               irradiate(Feautrier(), spec, a, model, grid; profiles = all_, kw...).up
+    end
+end
+
+@testset "Opacity sampling" begin
+    # The made-up Mg of the line test again, with the lines of the sampled grid, TLUSTY's one for each line and
+    # continuum edge, and a microturbulence of 2 km/s, from the LTE model. TLUSTY, like this, ends at its limit of 30
+    # iterations unconverged.
+    spec, kw = read(joinpath(REF, "metals", "toysamp.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    freq = sample(spec, atoms; kw...)
+    @test freq.treatment isa StellarAtmospheres.Sampled
+    @test issorted(freq.ν; rev = true) && length(freq) == 5480 && length(StellarAtmospheres.nodes(freq)) == 1159
+    theirs = read(joinpath(REF, "metals", "toysamp.7"), Model)
+    c = converge(Feautrier(), spec, atoms, abund, read(joinpath(REF, "metals", "toylt.7"), Model), freq; kw...)
+    @test length(c.history) == 30 && !c.converged
+    for field in (:dm, :temp, :elec, :dens)
+        @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+    end
+end
+
+@testset "Microturbulence" begin
+    S = StellarAtmospheres
+    # in km/s below 1000, else in cm/s; a negative velocity broadens the lines and exerts no pressure
+    @test S.stir(2.0) == S.stir(-2.0) == S.stir(2e5) == 2e5
+    @test S.stir(2.0, 1) == 2e5 && S.stir(-2.0, 1) == S.stir(2.0, 0) == 0
+
+    theirs(name; kw...) = read(joinpath(REF, "turb", name), Model; kw...)
+    agrees(m, t) = all(all(isapprox.(getfield(m, f), getfield(t, f); rtol = 1e-5)) for f in (:temp, :elec, :dens)) &&
+                   all(isapprox.(m.popul, t.popul; rtol = 2e-4, atol = 1e-10))
+
+    @testset "a star against TLUSTY" begin
+        spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+        c = converge(Feautrier(), spec; dir = REF, kw..., ξ = 10.0)
+        @test c.converged && length.((c.start.start.history, c.start.history, c.history)) == (11, 20, 29)
+        @test agrees(c.start.start.model, theirs("hhe35lt.7"))
+        @test agrees(c.model, theirs("hhe35nl.7"))
+    end
+    @testset "a disk against TLUSTY" begin
+        spec, kw = read(joinpath(REF, "disk", "d1nl.5"), Spec)
+        c = converge(Feautrier(), spec; dir = REF, kw..., ξ = 2.0)
+        @test c.converged && length.((c.start.start.history, c.start.history, c.history)) == (10, 10, 13)
+        @test agrees(c.model, theirs("d1nl.7"; disk = true))
+    end
+    @testset "the convective grey model against TLUSTY" begin
+        spec, kw = read(joinpath(REF, "hhe", "hhe115conv.5"), Spec)
+        atoms, abund = assemble(spec; dir = REF, kw...), compose(spec; dir = REF, kw...)
+        start(; extra...) = solve(spec, atoms, abund, sample(spec, atoms; kw...); kw..., extra...)
+        calm, m, t = start(), start(ξ = 8.0), theirs("conv.7")
+        # TLUSTY's flux in some layers is round-off (below), so its own model is only good to a few 1e-4
+        @test m.dm ≈ t.dm rtol = 5e-4
+        @test m.temp ≈ t.temp rtol = 5e-4
+        @test m.dens ≈ t.dens rtol = 5e-4
+        @test maximum(abs.(m.dens ./ calm.dens .- 1)) > 0.05
+    end
+    @testset "round-off of the convective gradient" begin
+        @test S.exceed(Corrected(), 0.3, 0.02) ≈ S.exceed(Tlusty208(), 0.3, 0.02) rtol = 1e-12
+        @test S.exceed(Corrected(), 1e8, 0.02) ≈ 4e-20 rtol = 1e-12
+        @test S.exceed(Tlusty208(), 1e8, 0.02) == 0
     end
 end
 

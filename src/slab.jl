@@ -415,8 +415,8 @@ function solve(spec::Spec{T,<:Disk}, atoms::Atoms, abund::Abundances, freq::Freq
     gas = Gas(atoms, abund, tabulate(atoms, freq.ν), freq.w, sources, Float64(popzero))
     hold(behaviour(), Tdisk) && (ntemp = 0)
 
-    velocity = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
-    vturb = turbpressure != 0 && ξ > 0 ? velocity : 0.0
+    velocity = stir(ξ)
+    vturb = stir(ξ, turbpressure)
     total = K.SIG4P * a.teff^4
     mass = total / a.dissipation
     sound = 2 * K.BOLTZMANN_DISK * a.teff / abund.wmm[1] * ionization0 + velocity^2

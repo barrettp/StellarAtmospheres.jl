@@ -118,6 +118,11 @@ end
 store(::Tlusty208, x::Real) = degrade(x)
 store(::Corrected, x::Real) = x
 
+# Whether the first point of the grid is linearized for a continuum of an opacity-sampling grid with the linearized
+# points `points`: INIFRC counts from a point of each level that it has not set there
+takes(::Tlusty208, points::AbstractUnitRange) = last(points) >= 100 || (first(points) == 0 && !isempty(points))
+takes(::Corrected, points::AbstractUnitRange) = false
+
 "The binding energy `E` in units of kT, given `b` = 1/kT, as used for the states of the merged level of hydrogen."
 reckon(::Tlusty208, E::Real, b::Real) = E / b
 reckon(::Corrected, E::Real, b::Real) = E * b
