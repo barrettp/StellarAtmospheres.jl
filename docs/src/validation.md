@@ -14,6 +14,7 @@ differences. The hhe case is a hydrogen-helium atmosphere with an effective temp
 | H₂⁺ opacity, with the cool equation of state | 1e-12 in models of a 7000 K atmosphere, radiative and convective |
 | Photoionization cross-sections | 3e-14 with `SIGK` on 300000 calls |
 | Collisional rates | 4e-13 on the hhe case |
+| Collisional rates of heavier elements | 2e-15 for every formula, on a made-up atom, and on the Mg II, Si II-IV and C I-IV atoms of TLUSTY |
 
 ## Frequency grid and line profiles
 
@@ -70,6 +71,13 @@ levels, the first 30 iterations follow TLUSTY's.
 The run with all 137 lines takes 28 iterations as in TLUSTY, with the same largest changes to the three digits of its
 log. From the specification alone, `converge` runs the three stages in 11, 20 and 28 iterations, and the model with
 lines agrees with TLUSTY's to 6e-6 in temperature and densities and 1e-4 in the populations.
+
+With one heavier element beside hydrogen and helium (35000 K, log g = 4), the three stages take TLUSTY's numbers of
+iterations: 11, 20 and 28 with Mg II, and 14, 20 and 28 with Si II-IV. The models agree with TLUSTY's to 7e-7 in
+temperature and densities and 5e-6 in the populations. These runs need TLUSTY's atom data, which the tests do not
+have. A run of the Mg lines stopped at 7 iterations, at the first extrapolation, differs by 5e-5, and the difference
+disappears again as the iterations go on. Carbon is not matched yet: in LTE at 20000 K the port takes 23 iterations to
+TLUSTY's 21.
 
 In LTE with these lines, from a saved model, the first three iterations agree to 1.3e-6; TLUSTY's own iterations
 diverge on that input.

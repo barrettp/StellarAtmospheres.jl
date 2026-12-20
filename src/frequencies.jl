@@ -186,6 +186,10 @@ overrun(::Corrected, n::Integer) = n - 1
 repeats(::Tlusty208) = true
 repeats(::Corrected) = false
 
+# whether the grid point `p` (0 for none) of a line, one past the continuum points, ends Simpson's correction
+halts(::Corrected, p::Integer, continuum::Integer, kept::AbstractVector{Bool}) = p > continuum
+halts(::Tlusty208, p::Integer, continuum::Integer, kept::AbstractVector{Bool}) = p > continuum && kept[p]
+
 # The quadrature weights of the grid (`SRTFRQ`): half the distance between the two neighbours in frequency, with
 # Simpson's correction from both ends as far as the first line or ionization edge
 function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, order::AbstractVector, continuum::Integer,
@@ -206,7 +210,8 @@ function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, or
         for p in middle
             mid = order[p]
             far = p + step <= n ? order[p+step] : 0
-            mid <= continuum && far <= continuum && wch[mid] == 0 || return false
+            any(p -> halts(b, p, continuum, kept), (mid, far)) && return false
+            wch[mid] == 0 || return false
             w[outer] -= sixth * w[mid]
             far == 0 || (w[far] -= sixth * w[mid])
             w[mid] *= fth
@@ -216,6 +221,7 @@ function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, or
     end
     whole = correct!(2:2:overrun(b, n), 1, order[1])
     (whole && !repeats(b)) || correct!(n-1:-2:3, -1, order[n])
+    w[.!kept] .= 0                          # a correction carried over dropped points leaves weights on them
     w
 end
 
