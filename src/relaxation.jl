@@ -3,7 +3,11 @@
 # (the Λ iterations of RESOLV), and keeps what the later iterations need of it.
 abstract type Populations end
 
-struct Thermal <: Populations end
+mutable struct Thermal <: Populations                  # mutable: carried from one iteration to the next
+    small::Union{Nothing,BitMatrix}                     # the groups (group, depth) left out of the convergence test
+end
+
+Thermal() = Thermal(nothing)
 
 mutable struct Statistical{T<:Real} <: Populations      # mutable: carried from one iteration to the next
     rates::Union{Nothing,Rates{Matrix{T}}}              # the radiative rates of the latest Λ iteration
@@ -40,6 +44,10 @@ function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abu
     Model(model, popul)
 end
 
+# the model that the latest Λ iteration started from
+recall(::Thermal) = nothing
+recall(s::Statistical) = s.entering
+
 # the forms of the radiative equilibrium, from the populations that entered the latest Λ iteration (ROSSTD); in LTE the
 # first linearization chooses them
 divide(::Thermal, method, spec, atoms, abund, freq; kw...) = nothing
@@ -55,16 +63,20 @@ configure(::Thermal; kw...) = (;)
 
 configure(s::Statistical; kept::Bool, zeroing::Bool, popzero::Real) =
     (; previous = s.rates, reference = s.reference, zeroed = zeroing ? nothing : s.zeroed, removed = s.removed,
-       popzero = kept ? popzero : 0.0)
+       popzero = kept ? popzero : 0.0, entering = s.entering)
 
 # what the later iterations keep of a linearization of the `model`
-record!(::Thermal, l, atoms, abund, model; kw...) = nothing
+record!(s::Thermal, l, atoms, abund, model; kept::Bool, popzch::Real, kw...) =
+    kept && judge!(s, l.equilibrium.levels, atoms, abund, model; popzch)
 
 function record!(s::Statistical, l, atoms::Atoms, abund::Abundances, model::Model; kept::Bool, zeroing::Bool,
                  popzch::Real)
     zeroing && (s.zeroed = copy(l.equilibrium.kinetics.zeroed))
-    kept || return
-    groups = l.equilibrium.levels
+    kept && judge!(s, l.equilibrium.levels, atoms, abund, model; popzch)
+end
+
+# the level groups that are negligible in the `model`, below a fraction `popzch` of the atoms of their element (LEVGRP)
+function judge!(s::Populations, groups, atoms::Atoms, abund::Abundances, model::Model; popzch::Real)
     total = gather(model.popul, groups)
     s.small = falses(size(total))
     for (k, members) in enumerate(groups), id in axes(total, 2)
@@ -75,9 +87,7 @@ function record!(s::Statistical, l, atoms::Atoms, abund::Abundances, model::Mode
 end
 
 # leave the changes of negligible populations out of the convergence test (PRCHAN)
-discount!(change, ::Thermal, offset::Integer) = change
-
-function discount!(change::AbstractMatrix, s::Statistical, offset::Integer)
+function discount!(change::AbstractMatrix, s::Populations, offset::Integer)
     for I in CartesianIndices(s.small)
         s.small[I] && (change[offset+I[1], I[2]] = 0)
     end

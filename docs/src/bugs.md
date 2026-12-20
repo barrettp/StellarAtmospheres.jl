@@ -44,6 +44,8 @@ the program; see [Design](design.md).
 | in the iterations that keep the matrix of an earlier one, the surface of a disk ignores the height of its radiative force: `RHSGEN` uses a variable that it never sets (`linearize` with `reused`) | the height of the force, as in the other iterations |
 | the net cooling of the other iterations leaves only electron scattering out of the extinction, so that Rayleigh scattering counts as absorption (`ALIFR1`) | all scattering left out, as in the rest of TLUSTY: 2×10⁻⁶ in the `hhe35nl` model |
 | for a disk, the radiative force of lines is measured against a gravity that is not set before the first linearization and afterwards is that between the two deepest points (`RADPRE`), which leaves out more lines | the gravity at each depth |
+| the points of lines left out of the radiative force (`RADPRE`), the mean intensities that Ng's extrapolation takes (`RESOLV`) and the shares of the levels in an extrapolated level group (`INILAM`) come from the populations that the last Λ iteration started from (`converge`) | from the populations it ended with |
+| in an atom with lumped levels, a level group that is left out of the rate equations but still holds atoms is not pinned to them (`RATMAT`): its linearized equation is nearly singular, and the first iteration of a carbon model at 20000 K changes such a group by a factor of 257000 before the change is limited | pinned to its population |
 
 ## Not yet ported
 

@@ -2,8 +2,8 @@
 # its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
 # Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
 # `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee` (disk.jl) and `project` and `hold`
-# (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude` and `oppose` (equilibrium.jl), and
-# `halts` (frequencies.jl), and `store`,
+# (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl),
+# `ispinned` (kinetics.jl) and `halts` (frequencies.jl), and `store`,
 # `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
@@ -51,7 +51,13 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   force;
 - the net cooling of the other iterations counts Rayleigh scattering as absorption;
 - for a disk, the radiative force of lines is measured against the gravity between the two deepest points of the last
-  linearization, and against none before the first.
+  linearization, and against none before the first;
+- the points of lines that are left out of the radiative force are chosen by the opacities and the radiation of the
+  populations that the last Λ iteration started from, not by those of the model, and the mean intensities that Ng's
+  extrapolation takes are those of the same formal solutions; the extrapolated population of a level group is
+  shared among its levels in the ratios of those entering populations too;
+- in the linearized equations of an atom with lumped levels, a group whose levels are all left out of the rate
+  equations is not pinned to its population, which leaves its equation nearly singular.
 """
 struct Tlusty208 <: Behaviour end
 
@@ -68,8 +74,10 @@ ends at the points of a line, dropped or not; the defaults that depend on the ef
 temperature of a disk use it; the grey disk model uses 1/√3 throughout; a given `Tdisk` makes it isothermal; the
 linearized hydrostatic equilibrium of a disk has all its terms; the law of the viscosity is that of the place where it
 is evaluated; the heights are replaced up to the first depth at which they do not increase, and count the radiative
-force in every iteration; no scattering counts in the net cooling; and the force of lines is measured against the
-gravity at its own depth.
+force in every iteration; no scattering counts in the net cooling; the force of lines is measured against the
+gravity at its own depth; the points left out of it are chosen, the extrapolated mean intensities taken and an
+extrapolated level group shared out, from the model itself; and every group whose levels are all left out of the rate
+equations is pinned to its population.
 """
 struct Corrected <: Behaviour end
 

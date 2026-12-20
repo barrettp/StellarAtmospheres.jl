@@ -1538,6 +1538,45 @@ end
     end
 end
 
+@testset "Negligible groups in LTE" begin
+    # TLUSTY leaves level groups below `popzch` of their element out of the convergence test (PRCHAN), in LTE too; the
+    # made-up Mg of the collision rates with the limit raised, so that groups of this small case fall below it
+    spec, kw = read(joinpath(REF, "metals", "toylt.5"), Spec)
+    theirs = read(joinpath(REF, "metals", "toylt.7"), Model)
+    c = converge(Feautrier(), spec; dir = REF, kw...)
+    changes = [2.92, 0.937, 0.483, 0.204, 0.103, 0.0647, 0.0306, 0.0126, 0.00516, 0.00203, 0.000304]
+    temperature = [0.118, 0.0354, 0.0189, 0.00816, 0.00343, 0.00202, 0.00124, 0.000478, 0.000184, 7.07e-5, 2.0e-5]
+    @test c.converged && length(c.history) == length(changes)
+    @test all(isapprox.([h.change for h in c.history], changes; rtol = 1e-2))
+    @test all(isapprox.([h.temperature for h in c.history], temperature; rtol = 1e-2))
+    for field in (:dm, :temp, :elec, :dens)
+        @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+    end
+end
+
+@testset "Lines of trace levels" begin
+    # The made-up Mg with its lines out of detailed balance, from the model of the LTE case above, with Ng's
+    # extrapolation at the fifth iteration. Its first iterations hold levels that are left out of the rate equations but
+    # still have a population; its extrapolation takes what TLUSTY keeps from the last Λ iteration.
+    spec, kw = read(joinpath(REF, "metals", "toyline.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    freq = sample(spec, atoms; kw...)
+    start = read(joinpath(REF, "metals", "toylt.7"), Model)
+    theirs = read(joinpath(REF, "metals", "toyline.7"), Model)
+    c = converge(Feautrier(), spec, atoms, abund, start, freq; kw...)
+    changes = [0.607, 0.345, 0.278, 0.196, 0.16, 0.12, 0.0956, 0.0751, 0.0576, 0.0363, 0.0246, 0.0165, 0.0148, 0.0091,
+               0.00565, 0.0036, 0.00332, 0.00207, 0.00125, 0.000825]
+    temperature = [0.0504, 0.0113, 0.00542, 0.00248, 0.00102, 0.00111, 0.000625, 0.00036, 0.000387, 0.000454, 0.000265,
+                   0.000172, 0.000134, 0.000126, 6.38e-5, 4.69e-5, 3.9e-5, 4.59e-5, 3.35e-5, 2.62e-5]
+    @test c.converged && length(c.history) == length(changes)
+    @test all(isapprox.([h.change for h in c.history], changes; rtol = 5e-3))
+    @test all(isapprox.([h.temperature for h in c.history], temperature; rtol = 5e-3))
+    for field in (:dm, :temp, :elec, :dens)
+        @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+    end
+end
+
 @testset "Convergence" begin
     spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
     a = assemble(spec; dir = REF, kw...)
