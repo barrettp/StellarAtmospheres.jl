@@ -100,8 +100,12 @@ balance(s::Spec{T,O}) where {T,O} =
               [IonSpec(i.atom, i.charge, i.nlevels, i.ilast, max(i.ilvlin, i.nlevels + 1), i.nonstd, i.label, i.file,
                        i.extra, i.lte) for i in s.ions], s.changes, s.blanketing, s.grid)
 
+# TLUSTY computes the profiles of the merged superlines again where the temperature has changed by this fraction
+const SUPERLINE_CHANGE = 1e-3
+
 # The profiles that later models take over from the first: TLUSTY computes those of the classical lines once, from the
-# model that the iterations start with (ICOMP in OPAINI). By default each model has its own.
+# model that the iterations start with (ICOMP in OPAINI), and those of the superlines where the temperature changes.
+# By default each model has its own.
 freeze(::Corrected, profiles) = nothing
 freeze(::Tlusty208, profiles) = profiles
 
@@ -235,6 +239,10 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         push!(history, Iteration{T}(change, temperature, p.reused, extrapolated))
         model = remake(model, c.ψ, l)
         temperature < Δmaxtemp && (loops = nλtemp)
+        if profiles === nothing && held !== nothing      # the profiles of the superlines follow the temperature
+            moved = findall(x -> abs(x) >= SUPERLINE_CHANGE, view(c.change, number + TEMPERATURE_ROW, :))
+            renew!(held, spec, atoms, abund, model, grid, moved; bergfc, kw...)
+        end
 
         converged = change <= Δmax
         (converged || !isfinite(change) || (i > 1 && change > DIVERGENCE)) && break
@@ -251,11 +259,15 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
     Convergence(model, radiation, history, converged)
 end
 
+# The grid of the LTE model that starts a chain: TLUSTY has no opacity sampling for its LTE-grey run (NSTPAR)
+classical(freq::Frequencies{<:Real,Explicit}, spec::Spec, atoms::Atoms; kw...) = freq
+classical(::Frequencies{<:Real,Sampled}, spec::Spec, atoms::Atoms; kw...) = sample(spec, atoms; kw..., sampling = 0)
+
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...)
     spec.lte || spec.ltgrey || isbalanced(atoms) ||
         throw(ArgumentError("lines out of detailed balance need the stages before theirs, with other atoms and " *
                             "frequencies: use converge(Feautrier(), spec; dir)"))
-    spec.lte || spec.ltgrey || return resume(converge(method, thermalize(spec), atoms, abund, freq; kw...),
+    spec.lte || spec.ltgrey || return resume(converge(method, thermalize(spec), atoms, abund, classical(freq, spec, atoms; kw...); kw...),
                                              method, spec, atoms, abund, freq; kw...)
     converge(method, spec, atoms, abund, solve(spec, atoms, abund, freq; kw...), freq; kw...)
 end

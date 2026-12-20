@@ -5,7 +5,27 @@ const BELOW_LIMIT = 0.99999999     # puts the two ends of a superline just below
 const WIDENING = 0.75              # by which the steps of the third interval of a superline shrink until it fits
 
 """
-    Frequencies{T}
+How a frequency grid treats the lines (`ISPODF`): [`Explicit`](@ref) or [`Sampled`](@ref).
+"""
+abstract type Treatment end
+
+"Each line has its own frequency points, added to those of the continuum."
+struct Explicit <: Treatment end
+
+"""
+    Sampled(nodes, centre)
+
+One grid, fine around the lines, samples their opacity (`ispodf ≥ 1`). `nodes` are the points at which the continuum
+cross-sections are evaluated (`IFREQB`), and `centre` has for each transition the point at the middle of its line, 0 if
+there is none (`IJTC`).
+"""
+struct Sampled <: Treatment
+    nodes::Vector{Int}
+    centre::Vector{Int}
+end
+
+"""
+    Frequencies{T,G<:Treatment}
 
 The frequency grid of an atmosphere model. The points `ν` begin with the `continuum` points, in decreasing order
 (`INIFRC`), and go on with the points of each explicit line, also in decreasing order: first the classical lines
@@ -19,8 +39,11 @@ point just above its ionization edge, 0 if the edge is outside the grid (`IJFL`)
 `IFR1`). `order` lists the grid points in order of decreasing frequency (`JIK`), and `span` has for each line the
 positions in `order` that lie within the line, its own points and those of the continuum and of the lines that overlap
 it (`KFR0` and `KFR1`), so that the line acts at the points `order[span[k]]`.
+
+The `treatment` tells what the grid was made for. A [`Sampled`](@ref) grid is a single decreasing sequence, whose first
+`continuum` points are those above the lines, and the `range` and `span` of a line are the same points.
 """
-struct Frequencies{T<:Real}
+struct Frequencies{T<:Real,G<:Treatment}
     ν::Vector{T}
     w::Vector{T}
     wch::Vector{T}
@@ -30,7 +53,13 @@ struct Frequencies{T<:Real}
     continuum::Int
     order::Vector{Int}
     span::Vector{UnitRange{Int}}
+    treatment::G
 end
+
+# the points at which the continuum cross-sections are evaluated
+nodes(f::Frequencies) = nodes(f.treatment, f)
+nodes(::Explicit, f::Frequencies) = 1:f.continuum
+nodes(s::Sampled, ::Frequencies) = s.nodes
 
 Base.length(f::Frequencies) = length(f.ν)
 Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " points, ", f.ν[f.order[end]], " ≤ ν ≤ ",
@@ -77,6 +106,11 @@ function arrange(a::AbstractVector)
         ix[i] = it
     end
 end
+
+# The microturbulent velocity in cm/s: `ξ` is in km/s if below VELOCITY_LIMIT (NSTPAR). That of the turbulent pressure
+# is none for a negative ξ, which only broadens the lines, or with turbpressure = 0.
+stir(ξ::Real) = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : float(abs(ξ))
+stir(ξ::Real, turbpressure::Integer) = turbpressure != 0 && ξ > 0 ? stir(ξ) : zero(stir(ξ))
 
 # the Doppler width of a line at ν of atoms of mass m at the temperature T with the microturbulent velocity ξ in cm/s
 function broaden(ν::Real, T::Real, m::Real, ξ::Real)
@@ -243,8 +277,9 @@ nor is the thinning of the grid that TLUSTY does with Compton scattering, so tha
 
 The `spec` method takes `teff` and `nfread` from the model specification and the limits and the tail from the keywords
 (the names of [`KEYWORDS`](@ref)), after the adjustments of `NSTPAR`: `νcmax` and `νcmin` below 1e6 are in units of 1e15 and
-1e13 Hz, and `cνmax = 0` means 2. Opacity tables (`table ≠ 0`) and opacity sampling (`sampling ≥ 1`, unless the model is LTE-grey)
-are not implemented. Other keywords are ignored, so that the result of `parse(Keywords, text)` can be passed on.
+1e13 Hz, and `cνmax = 0` means 2. Opacity tables (`table ≠ 0`)
+are not implemented. With `sampling ≥ 1` the grid is that of opacity sampling, [`sample(Sampled, …)`](@ref sample), unless
+the model is LTE-grey. Other keywords are ignored, so that the result of `parse(Keywords, text)` can be passed on.
 """
 function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0, νmin::Real = 1e12,
                      cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Integer = 0,
@@ -443,7 +478,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && t.mode != 0]
     isempty(lines) || icompt == 0 || throw(ArgumentError("lines with Compton scattering are not implemented"))
     merged(k) = abs(atoms.transitions[k].mode) == 2
-    ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
+    ξ₀ = stir(ξ)
     νs = ν[1:nfreqc]
     for k in [filter(!merged, lines); filter(merged, lines)]
         own = locate(atoms, k, teff, ξ₀)
@@ -462,14 +497,21 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     for k in lines
         span[k] = position[first(ranges[k])]:position[last(ranges[k])]
     end
-    Frequencies{T}(νs, w, wchs, [index[1:nfreqc]; ones(Int, n - nfreqc)], level, ranges, nfreqc, order, span)
+    Frequencies(νs, w, wchs, [index[1:nfreqc]; ones(Int, n - nfreqc)], level, ranges, nfreqc, order, span, Explicit())
 end
 
 function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,
-                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, ξ::Real = 0.0, kw...)
+                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, ξ::Real = 0.0,
+                     tsnu::Real = 0.0, vtnu::Real = 0.0, νlinemax::Real = 4.5, νsamplemin::Real = 3.0,
+                     Δνsample::Real = 0.75, ielnu::Integer = 0, kw...)
     teff = emit(spec.object)
     table == 0 || throw(ArgumentError("frequency grids for opacity tables (ioptab ≠ 0) are not implemented"))
-    (spec.ltgrey ? 0 : sampling) == 0 || throw(ArgumentError("opacity-sampling frequency grids (ispodf ≥ 1) are not implemented"))
-    sample(atoms, teff; nfread = spec.nfread, νmax = scale(νcmax, FREQUENCY_UNIT_CONTINUUM),
-                νmin = scale(νcmin, FREQUENCY_UNIT_LINE), cνmax = cνmax == 0 ? margin(spec.object) : cνmax, ntail, Δνtail, icompt = scattering, ξ)
+    νmax, νmin = scale(νcmax, FREQUENCY_UNIT_CONTINUUM), scale(νcmin, FREQUENCY_UNIT_LINE)
+    cνmax = cνmax == 0 ? margin(spec.object) : cνmax
+    if (spec.ltgrey ? 0 : sampling) == 0                       # NSTPAR: no opacity sampling for the LTE-grey model
+        return sample(atoms, teff; nfread = spec.nfread, νmax, νmin, cνmax, ntail, Δνtail, icompt = scattering, ξ)
+    end
+    scattering == 0 || throw(ArgumentError("opacity sampling with Compton scattering is not implemented"))
+    sample(Sampled, atoms, teff; νmax, νmin, cνmax, ntail, Δνtail, ξ, tsnu, vtnu, νlinemax, νsamplemin, Δνsample, ielnu,
+           sampling)
 end

@@ -5,6 +5,8 @@ const SQRT_PI = 1.77245385090551
 const PROFILE_CORE = 13.0                     # the Gaussian is neglected beyond this many Doppler widths
 const OSCILLATOR_SIGMA = 0.02654              # π e²/mₑc in cm² Hz, in the profiles that stay as LINSET made them
 const OSCILLATOR_SIGMA_SP = degrade(0.02654)  # the same in the profiles of LINPRO
+const SAMPLING_TEMPERATURE = 0.75             # in Teff, that of the profiles of opacity sampling that do not vary
+const SAMPLING_DENSITY = 1e9                  # and their electron density per unit of gravity
 
 # damping of a Voigt profile (DOPGAM)
 const CLASSICAL_DAMPING = 2.47342e-22         # natural width of a classical oscillator over ν²
@@ -163,6 +165,17 @@ function shape(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
     end
 end
 
+# the Stark wings alone, with the whole oscillator strength (PROFIL with IP = 2)
+function wings(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
+    shift, _, λ = lookup(line.n, line.m, line.z)
+    helium = line.z == 2
+    field = exp(HOLTSMARK_EXPONENT * log(gas.ne)) * HOLTSMARK_FIELD[helium ? 2 : 1]
+    dβ = λ * λ * (1 / constants().LIGHT) / (field * shift)
+    βD = Δν * dβ
+    a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
+    factor = helium ? 1.0 : 2.0
+    [approximate(p, dβ * abs(ν - line.ν₀), βD, a, gas.crossover[], factor) * (gas.σ * line.f * dβ) for ν in ν]
+end
 shape(p::Profile, ν::AbstractVector, Δν::Real, line, gas) =
     throw(ArgumentError("$(nameof(typeof(p))) line profiles are not implemented"))
 
@@ -295,6 +308,32 @@ function Base.getindex(p::LineProfiles, points::AbstractVector{<:Integer})
     LineProfiles(p.transitions, start, p.line[entries], p.σ[entries, :])
 end
 
+# what the profiles of the lines of a model are computed from
+function prepare(spec::Spec, abund::Abundances, model::Model; ξ::Real, bergfc::Real)
+    teff = emit(spec.object)
+    id = findlast(<(teff), model.temp)                  # the standard depth, the last one cooler than Teff (IDSTD)
+    (; abund, model, teff, ne = id === nothing ? 1e14 : model.elec[id], ξ = stir(ξ), crossover = Ref(0.0), bergfc,
+     grav = weigh(spec.object))
+end
+
+# compute again, at the depths `depths` of the model, the profiles of the merged superlines (ODFMER)
+function renew!(p::LineProfiles, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies,
+                depths::AbstractVector{<:Integer}; ξ::Real = 0.0, bergfc::Real = 1.0, kw...)
+    isempty(depths) && return p
+    run = prepare(spec, abund, model; ξ, bergfc)
+    b = behaviour()
+    for (j, k) in enumerate(p.transitions)
+        superline = atoms.transitions[k].data.superline
+        superline === nothing && continue
+        own = freq.range[k]
+        φ = store.(Ref(b), shape(freq.treatment, superline, atoms, k, view(freq.ν, own), run))
+        for ij in view(freq.order, freq.span[k])
+            interpolate!(view(p.σ, locate(p, ij, j), depths), freq, own, view(φ, :, depths), ij)
+        end
+    end
+    p
+end
+
 """
     tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = 0, bergfc = 1) -> LineProfiles
 
@@ -304,15 +343,14 @@ iterations start with, and those of the merged superlines again as the temperatu
 velocity, as in [`sample`](@ref), and `bergfc` that of the occupation probabilities. The classical profiles are those of
 Doppler, Voigt and the approximate Stark broadening; tabulated Stark profiles and quasi-molecular satellites
 (`quasi > 0`) are not implemented. The merged superlines of hydrogen have opacity distribution functions, which are zero
-under `Tlusty208()`.
+under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
+(`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
+temperature has changed.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
                   quasi::Integer = 0, bergfc::Real = 1.0, kw...)
     quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
-    ξ₀ = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : abs(ξ)
-    teff = emit(spec.object)
-    id = findlast(<(teff), model.temp)                  # the standard depth, the last one cooler than Teff (IDSTD)
-    run = (; abund, model, teff, ne = id === nothing ? 1e14 : model.elec[id], ξ = ξ₀, crossover = Ref(0.0), bergfc)
+    run = prepare(spec, abund, model; ξ, bergfc)
     lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k])]
     superline(k) = atoms.transitions[k].data.superline
     φ = Vector{Matrix{Float64}}(undef, length(lines))
@@ -321,7 +359,7 @@ function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, fre
     for j in sortperm(lines; by = k -> superline(k) === nothing)
         k = lines[j]
         ν = view(freq.ν, freq.range[k])
-        φ[j] = store.(Ref(b), shape(superline(k), atoms, k, ν, run))        # PRFLIN is single precision
+        φ[j] = store.(Ref(b), shape(freq.treatment, superline(k), atoms, k, ν, run))   # PRFLIN is single precision
     end
     overlap(freq, lines, φ, length(model.dm))
 end
@@ -336,12 +374,15 @@ but interpolates linearly in frequency between the two neighbouring continuum po
 function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Integer = 1)
     table = tabulate(atoms, freq.ν)
     bfinterp > 0 || return table
-    ν = view(freq.ν, 1:freq.continuum)
-    for ij in freq.continuum+1:length(freq)
-        i = max(searchsortedfirst(ν, freq.ν[ij], Base.Order.Reverse), 2)
+    at = nodes(freq)
+    ν = view(freq.ν, at)
+    for ij in 1:length(freq)
+        i = searchsortedfirst(ν, freq.ν[ij], Base.Order.Reverse)
+        i <= length(at) && at[i] == ij && continue
+        i = clamp(i, 2, length(at))
         a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
         for x in (table.σ, table.rayleigh), j in axes(x, 2)
-            x[ij, j] = a * x[i-1, j] + (1 - a) * x[i, j]
+            x[ij, j] = a * x[at[i-1], j] + (1 - a) * x[at[i], j]
         end
     end
     table
@@ -380,4 +421,41 @@ function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, i:
         tally!(tally, i, lines, atoms.transitions[p.transitions[j]], absorption, emission)
     end
     a, e
+end
+
+# The profiles of a grid with explicit lines
+shape(::Explicit, superline, atoms::Atoms, k::Integer, ν::AbstractVector, run) = shape(superline, atoms, k, ν, run)
+
+# Opacity sampling: a line whose profile does not vary with depth has it at 0.75 Teff, from before there is a model,
+# and with the plain Stark profile of the whole oscillator strength (LINSPL)
+function shape(::Sampled, ::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
+    t = atoms.transitions[k]
+    t.sampling.varying && return shape(nothing, atoms, k, ν, run)
+    lower, upper = atoms.levels[t.lower], atoms.levels[t.upper]
+    ion = atoms.ions[t.ion]
+    line = (; ν₀ = t.ν, f = t.f, n = lower.n, m = upper.n, z = ion.iz)
+    T = SAMPLING_TEMPERATURE * run.teff
+    Δν = broaden(t.ν, T, ELEMENTS[ion.atom].weight * constants().HMASS, run.ξ)
+    Γ = damp(t.profile, atoms, upper, t.ν, T, 0.0, 0.0, 0.0)
+    ne = run.grav > 0 ? SAMPLING_DENSITY * run.grav : 1e14
+    gas = (; ne, Γ, σ = OSCILLATOR_SIGMA_SP, run.crossover)
+    φ = t.profile isa Stark ? wings(t.profile, ν, Δν, line, gas) : shape(t.profile, ν, Δν, line, gas)
+    t.exact || (φ[[begin, end]] .= 0)
+    repeat(φ, 1, length(run.model.dm))
+end
+
+# the merged superlines are summed at the points of the grid themselves, with no distribution function
+function shape(::Sampled, ::Superline, atoms::Atoms, k::Integer, ν::AbstractVector, run)
+    t = atoms.transitions[k]
+    lower, upper = atoms.levels[t.lower], atoms.levels[t.upper]
+    atoms.ions[t.ion].atom == 1 || throw(ArgumentError("merged superlines of other elements than H are not implemented"))
+    t.data.profile isa Doppler ||
+        throw(ArgumentError("superlines that start above the last explicit level (IPROF ≠ 0) are not implemented"))
+    φ = zeros(length(ν), length(run.model.dm))
+    for id in axes(φ, 2)
+        T, ne = run.model.temp[id], run.model.elec[id]
+        wn, _ = occupy(ne, T; run.bergfc)
+        φ[:, id] .= superpose(lower, upper, ν, T, ne, run.ξ, wn, run.crossover)
+    end
+    φ
 end

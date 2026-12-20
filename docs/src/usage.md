@@ -101,6 +101,19 @@ It holds the frequencies, the quadrature weights of `SRTFRQ`, the edge points, t
 the order of the points in frequency and the part of that order that each line covers, which gives the overlaps.
 `linearize(atoms, freq)` includes the line points that the data files select.
 
+With `sampling = 1` (TLUSTY's `ispodf`) the grid is that of opacity sampling instead: one grid of frequencies,
+decreasing in frequency, spaced by `Δνsample` (`ddnu`), whose points have both the continuum and the lines, and no
+range of points of its own for a line besides those that it covers. The lines are not selected by strength; the
+cross-sections of the continua are interpolated between the nodes `nodes(freq)` (the frequencies of the edges and the
+coarse grid). The microturbulence `ξ` (`vtb`, in km/s below 1000, else in cm/s; negative: broadening only) sets the
+Doppler widths of the lines and the turbulent pressure `ρ ξ² / 2` of the hydrostatic equilibrium, and of the convective
+flux. The lines of iron (mode 3 and 4) are not ported. The LTE model at the start of a chain has the classical grid,
+as in TLUSTY.
+
+The sampled lines whose profiles do not change with the model (those of the opacity distribution functions of
+hydrogen excepted) are those of 0.75 `Teff`; the superlines are recomputed at depths where the temperature changed by
+1e-3.
+
 ## The LTE-grey model
 
 ```julia

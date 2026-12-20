@@ -101,7 +101,7 @@ The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `
 `topdepth`, `Tsurf` and `mltype`. Other keywords are ignored, so `solve(spec, atoms, abund, freq; keywords...)` can be
 called with all the keywords of a keyword file. An explicit H⁻ ion in `spec` switches `hminus` off.
 
-Not implemented: turbulent pressure in the convective model, the depth scale `idgrey = 3`, external irradiation, models cooler than
+Not implemented: the depth scale `idgrey = 3`, external irradiation, models cooler than
 the limits of [`neutralize`](@ref) and [`absorb`](@ref), and opacity tables.
 """
 function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Frequencies;
@@ -115,7 +115,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     star = spec.object
     hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
     aconml, bconml, cconml = mix(mltype)
-    hmix > 0 && turbpressure != 0 && ξ > 0 && throw(ArgumentError("turbulent pressure in the convective model is not implemented"))
+    vturb = stir(ξ, turbpressure)              # of the turbulent pressure, which only the convective layers count
     table == 0 || throw(ArgumentError("opacity tables (ioptab ≠ 0) are not implemented"))
     Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
     idepth = depthmode
@@ -253,7 +253,8 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
                 Tk = temp[id]
                 ptot = ptotal[id]
                 pgas = pgs[id]
-                prad = ptot - pgas
+                pturb = dens[id] * vturb^2 / 2
+                prad = ptot - pgas - pturb
                 pradt[id] = prad
                 icon0[id] = 0
                 if id > 1
@@ -289,7 +290,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
                         reff = delta0 / delr
                         prad = pradm + (tau[id] - tau[id-1]) * dprad * reff
                         pradt[id] = prad
-                        pgas = ptot - prad
+                        pgas = ptot - prad - pturb
                         if logderivatives == 0
                             fac = delta0 * (ptot - ptotm) / (ptot + ptotm)
                             Tk = tm * (1 + fac) / (1 - fac)
@@ -326,7 +327,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
                     if fixmass > 0
                         dm[id] = id == 1 ? tau[1] / abros : dm[id-1] + (tau[id] - tau[id-1]) / 0.5 / (abrosd[id-1] + abros)
                         ptotal[id] = dm[id] * grav + prad0
-                        pgs[id] = ptotal[id] - pradt[id]
+                        pgs[id] = ptotal[id] - pradt[id] - dens[id] * vturb^2 / 2
                     end
                     abrosd[id] = abros
                     ((ptotal[id] - ptold) / ptold < CONVECTION_TOLERANCE || itint > CONVECTION_PASSES) && break

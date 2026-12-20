@@ -67,9 +67,14 @@ function select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq:
     for k in profiles.transitions
         span[k] = isempty(range[k]) ? (1:0) : position[first(range[k])]:position[last(range[k])]
     end
-    selected = Frequencies(freq.ν, w, freq.wch, freq.index, freq.level, range, freq.continuum, freq.order, span)
+    selected = Frequencies(freq.ν, w, freq.wch, freq.index, freq.level, range, freq.continuum, freq.order, span,
+                           freq.treatment)
     lines = profiles.transitions[.!weak]
     trimmed = [φ[j][range[k] .- first(freq.range[k]) .+ 1, :]
                for (j, k) in enumerate(profiles.transitions) if !weak[j]]
     selected, overlap(selected, lines, trimmed, size(profiles.σ, 2))
 end
+
+# TLUSTY selects no lines with opacity sampling (LINSEL)
+select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies{<:Real,Sampled},
+       profiles::LineProfiles; kw...) = freq, profiles

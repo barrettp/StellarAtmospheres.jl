@@ -73,19 +73,44 @@ function linearize(atoms::Atoms, freq::Frequencies)
     points = Int[]
     for (k, tr) in enumerate(atoms.transitions)
         if isline(tr)
-            append!(points, choose(tr, freq.range[k]))
-            continue
-        end
-        isempty(tr.points) && continue
-        j₀ = freq.level[tr.lower] + 1                      # the points are counted back from the edge of the level
-        if last(tr.points) < ALL_POINTS
-            append!(points, (j₀ - k for k in tr.points if 1 <= j₀ - k <= length(freq)))
+            append!(points, choose(freq.treatment, tr, k, freq.range[k]))
         else
-            append!(points, 1:min(j₀, length(freq)))
+            isempty(tr.points) || append!(points, choose(freq.treatment, tr, freq.level[tr.lower], length(freq)))
         end
     end
     sort!(unique!(points))
 end
+
+# The points of a continuum that are linearization variables, counted back from the point `level` just above its edge,
+# on a grid of n points
+function choose(::Explicit, tr::Transition, level::Integer, n::Integer)
+    j₀ = level + 1
+    last(tr.points) < ALL_POINTS ? [j₀ - k for k in tr.points if 1 <= j₀ - k <= n] : collect(1:min(j₀, n))
+end
+
+# Opacity sampling (IJALI2): as many points as the data file names, from the one above the edge. Where it asks for all
+# points TLUSTY, in INIFRC, adds the first of the grid.
+function choose(::Sampled, tr::Transition, level::Integer, n::Integer)
+    points = first(tr.points) > 0 ? collect(max(level - length(tr.points) + 1, 1):level) : Int[]
+    takes(behaviour(), tr.points) && push!(points, 1)
+    points
+end
+
+# The points of a line of an opacity-sampling grid that are linearization variables (IJALI2): as many as the data file
+# names, around the point at the centre of the line; for an explicit line all but the middle ones
+function choose(s::Sampled, tr::Transition, k::Integer, own::AbstractUnitRange)
+    isempty(own) && return own
+    listed = tr.data.linear
+    first(listed) >= 0 || throw(ArgumentError("linearized points of a line read from unit 57 are not supported"))
+    (isempty(listed) || first(listed) == 0) && return tr.mode < 0 ? own[1:0] : own        # IFC0 = 0
+    n = length(listed)
+    n == length(own) && return tr.mode < 0 ? own : own[1:0]
+    c, half = s.centre[k], n ÷ 2
+    c > 0 || return own[1:0]
+    tr.mode < 0 ? intersect(c-half:c+half, own) : setdiff(own, c-half+1:c+half-1)
+end
+
+choose(::Explicit, tr::Transition, k::Integer, own::AbstractUnitRange) = choose(tr, own)
 
 # The points of a line that are linearization variables (IJALIS), of its points `own`: those that the data file lists
 # for a line that the approximate lambda operator treats otherwise (mode < 0), and all but those for an explicit line
