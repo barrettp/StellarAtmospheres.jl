@@ -51,25 +51,51 @@ function assign(groups::AbstractVector{<:AbstractVector}, nlevel::Integer)
     index
 end
 
-# The derivatives of the rate equations through a frequency of the approximate lambda operator, where `net` is that with
-# respect to the mean intensity, which follows the source function, with the derivatives dS and the diagonal lambda
-# operator Λ. There are none at a linearized point.
-respond!(s::Kinetics, ::Nothing, g::Integer, id::Integer, net::Real) = nothing
+# The derivatives of the rate equations through the frequencies of the approximate lambda operator of one block, which
+# are gathered to be added at once. The mean intensity follows the source function: `source[v, id, i]` is Λ dS/dv at
+# the depth id and the frequency i of the block, and `net[g, id, i]` the sum over the transitions of the derivatives of
+# the rate equation of the level group g with respect to that mean intensity.
+struct Responses{T<:Real}
+    source::Array{T,3}
+    net::Array{T,3}
+end
 
-function respond!(s::Kinetics, (dS, Λ)::Tuple, g::Integer, id::Integer, net::Real)
+Responses(nx::Integer, ng::Integer, nd::Integer, n::Integer) = Responses(zeros(nx, nd, n), zeros(ng, nd, n))
+
+clear!(::Nothing) = nothing
+clear!(r::Responses) = (fill!(r.net, 0); r)
+
+# set the source derivatives of one depth and frequency; there are none at a linearized point
+prime!(::Nothing, id::Integer) = nothing
+
+function prime!((r, i, dS, Λ)::Tuple, id::Integer)
     for v in axes(dS, 1)
-        s.B[v, g, id] += net * Λ[id] * dS[v, id]
+        r.source[v, id, i] = Λ[id] * dS[v, id]
     end
     nothing
+end
+
+respond!(::Kinetics, ::Nothing, g::Integer, id::Integer, net::Real) = nothing
+function respond!(::Kinetics, (r, i)::Tuple, g::Integer, id::Integer, net::Real)
+    r.net[g, id, i] += net
+    nothing
+end
+
+# add the first n frequencies of a block to the sums
+function add!(s::Kinetics, r::Responses, n::Integer)
+    for id in axes(s.B, 3)
+        mul!(view(s.B, :, :, id), view(r.source, :, id, 1:n), view(r.net, :, id, 1:n)', true, true)
+    end
+    s
 end
 
 # the derivative by the mean intensity of the net rate upward of a transition with the cross-section σ and the
 # populations abtra and emtra that absorb and emit in it, at a frequency of weight w₀ and Boltzmann factor x
 slope(σ::Real, abtra::Real, emtra::Real, x::Real, w₀::Real) = (abtra - emtra * x) * σ * w₀
 
-# Add the frequency `ij` with weight w, where the mean intensity is J at each depth, to the sums. `response` is (dS, Λ)
-# at a frequency of the approximate lambda operator and `nothing` at a linearized one, and `index` the group of each
-# level. The downward rates still lack the factor of `invert!`.
+# Add the frequency `ij` with weight w, where the mean intensity is J at each depth, to the sums. `response` is
+# (responses, i, dS, Λ) at a frequency of the approximate lambda operator, the i-th of its block, and `nothing` at a
+# linearized one, and `index` the group of each level. The downward rates still lack the factor of `invert!`.
 function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, surveys,
               response; bergfc::Real, index::AbstractVector{<:Integer}, profiles::Union{Nothing,LineProfiles} = nothing)
     K = constants()
@@ -78,6 +104,7 @@ function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::R
     B = K.BN * (ν * FREQUENCY_UNIT)^3                # 2hν³/c²
     for (id, d) in enumerate(surveys)
         x = exp(-K.HK * (1 / d.T) * ν)
+        prime!(response, id)
         probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, abtra, emtra
             t = atoms.transitions[k]
             (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return

@@ -83,19 +83,23 @@ struct Simple{N} <: Formula end                  # SIMPLE1 and SIMPLE2
 struct EissnerSeaton <: Formula end              # excitation, from a collision strength
 
 # the formula of a transition from `level` and the strength it takes, by the collision code of the data file
-function decode(::Type{Formula}, t::Transition, level::Level)
+# The function f is called with the formula and the strength in the branch that knows the formula, so that the
+# choice allocates nothing.
+decode(::Type{Formula}, t::Transition, level::Level) = decode(tuple, Formula, t, level)
+
+function decode(f::F, ::Type{Formula}, t::Transition, level::Level) where {F}
     c = t.collision
     if isline(t)
-        c == 0 && return Regemorter(admit(behaviour(), REGEMORTER_GAUNT)), t.f
-        c == 1 && return Regemorter(t.c₀), t.f
-        c == 2 && return Simple{1}(), t.f * t.c₀
-        c == 3 && return Simple{2}(), t.c₀
-        c == 4 && return EissnerSeaton(), t.c₀ / level.g
+        c == 0 && return f(Regemorter(admit(behaviour(), REGEMORTER_GAUNT)), t.f)
+        c == 1 && return f(Regemorter(t.c₀), t.f)
+        c == 2 && return f(Simple{1}(), t.f * t.c₀)
+        c == 3 && return f(Simple{2}(), t.c₀)
+        c == 4 && return f(EissnerSeaton(), t.c₀ / level.g)
     else
-        c == 0 && return Seaton(), t.data.σ₀
-        c == 1 && return Allen(), t.data.σ₀
-        c == 2 && return Simple{1}(), t.data.σ₀
-        c == 3 && return Simple{2}(), t.data.σ₀
+        c == 0 && return f(Seaton(), t.data.σ₀)
+        c == 1 && return f(Allen(), t.data.σ₀)
+        c == 2 && return f(Simple{1}(), t.data.σ₀)
+        c == 3 && return f(Simple{2}(), t.data.σ₀)
     end
     throw(ArgumentError("collision code $c of the transition $(t.lower)→$(t.upper) is not ported: special \\
                          formulas, charge transfer, tabulated rates and the iron-peak collision strengths"))
@@ -429,8 +433,8 @@ function collide!(q, ::Heavy, atoms::Atoms, ion::IonLevels, T, table; kw...)
         t.collision == 99 && continue                   # a second record of the same pair of levels
         !isline(t) && t.data.xsection isa InnerShell && continue
         level = atoms.levels[t.lower]
-        formula, a = decode(Formula, t, level)
-        q[k] = collide(formula, T, t.ν * β, a)
+        u = t.ν * β
+        q[k] = decode((formula, a) -> collide(formula, T, u, a), Formula, t, level)
         isline(t) || (q[k] += excite(level, atoms, ion, T, b))
     end
     q

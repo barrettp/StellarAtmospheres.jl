@@ -260,7 +260,7 @@ end
 function interpolate!(σ::AbstractVector, freq::Frequencies, own::AbstractUnitRange, φ::AbstractMatrix, ij::Integer)
     ij in own && return σ .= view(φ, ij - first(own) + 1, :)
     ν = view(freq.ν, own)                           # in decreasing order
-    i = max(searchsortedfirst(ν, freq.ν[ij]; rev = true), 2)
+    i = max(searchsortedfirst(ν, freq.ν[ij], Base.Order.Reverse), 2)
     a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
     σ .= a .* view(φ, i - 1, :) .+ (1 - a) .* view(φ, i, :)
 end
@@ -338,10 +338,11 @@ function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Integer = 1)
     bfinterp > 0 || return table
     ν = view(freq.ν, 1:freq.continuum)
     for ij in freq.continuum+1:length(freq)
-        i = max(searchsortedfirst(ν, freq.ν[ij]; rev = true), 2)
+        i = max(searchsortedfirst(ν, freq.ν[ij], Base.Order.Reverse), 2)
         a = (freq.ν[ij] - ν[i]) / (ν[i-1] - ν[i])
-        table.σ[ij, :] .= a .* view(table.σ, i - 1, :) .+ (1 - a) .* view(table.σ, i, :)
-        table.rayleigh[ij, :] .= a .* view(table.rayleigh, i - 1, :) .+ (1 - a) .* view(table.rayleigh, i, :)
+        for x in (table.σ, table.rayleigh), j in axes(x, 2)
+            x[ij, j] = a * x[i-1, j] + (1 - a) * x[i, j]
+        end
     end
     table
 end
@@ -364,10 +365,11 @@ end
 
 emitters(atoms::Atoms, ::Nothing, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector) = nothing
 
-# add the lines that act at the point ij to the absorption a and the emission e, and report each one to the tally
-emit(tally, atoms::Atoms, ::Nothing, ::Nothing, ij::Integer, a, e) = a, e
+# add the lines that act at the point ij to the absorption a and the emission e, and report each one to the tally, which
+# knows the point as i
+emit(tally, atoms::Atoms, ::Nothing, ::Nothing, ij::Integer, i::Integer, a, e) = a, e
 
-function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, a, e)
+function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, i::Integer, a, e)
     p, id = lines.profiles, lines.depth
     abtra, emtra = populations
     for entry in p.start[ij]:p.start[ij+1]-1
@@ -375,7 +377,7 @@ function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, a,
         absorption, emission = p.σ[entry, id] * abtra[j], p.σ[entry, id] * emtra[j]
         a += absorption
         e += emission
-        tally!(tally, ij, lines, atoms.transitions[p.transitions[j]], absorption, emission)
+        tally!(tally, i, lines, atoms.transitions[p.transitions[j]], absorption, emission)
     end
     a, e
 end

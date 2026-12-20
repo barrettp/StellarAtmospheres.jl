@@ -9,8 +9,9 @@ Fortran input files, and the model-atmosphere container [`Model`](@ref).
 """
 module StellarAtmospheres
 
-using LinearAlgebra: lu!, ldiv!, mul!
+using LinearAlgebra: Diagonal, lu, lu!, ldiv!, mul!
 using Printf: Printf
+using StaticArrays: MVector, SMatrix, SVector
 
 include("constants.jl")
 include("behaviour.jl")

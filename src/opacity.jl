@@ -326,20 +326,18 @@ end
 
 # the cross-section at the frequency `table.ν[ij]` of the continuum `j` of the table at one depth: that of the table,
 # reduced to its dissolved fraction for a pseudo-continuum, or that of a merged level, from `dissolved = merge(...)`
-function section(atoms::Atoms, table, ij::Integer, j::Integer, dissolved, ne::Real, T::Real; bergfc::Real = 1.0)
-    tr = atoms.transitions[table.transitions[j]]
-    level = atoms.levels[tr.lower]
-    ν, z = table.ν[ij], atoms.ions[level.ion].iz
-    if level.mode isa MergedLevel
-        merged, sgm = dissolved
-        frinv = 1 / ν
-        isu = trunc(Int, sqrt(constants().RYD_SP * Float64(z)^2 * frinv)) + 1
-        isu <= MAXLEVEL || throw(ArgumentError("frequency $ν is too low for the merged level $(tr.lower)"))
-        return sgm[isu, searchsortedfirst(merged, tr.lower)] * (frinv * frinv * frinv)
+function section(table, ij::Integer, j::Integer, dissolved, ne::Real, T::Real; bergfc::Real = 1.0)
+    m = table.merged[j]
+    if m == 0
+        σ = table.σ[ij, j]
+        σ > 0 && table.pseudo[j] && (σ *= dissolve(table.ν[ij], table.edge[j], table.charge[j], ne, T; bergfc))
+        return σ
     end
-    σ = table.σ[ij, j]
-    σ > 0 && abs(tr.mode) in (5, 15) && (σ *= dissolve(ν, tr.ν, z, ne, T; bergfc))
-    σ
+    ν = table.ν[ij]
+    frinv = 1 / ν
+    isu = trunc(Int, sqrt(constants().RYD_SP * Float64(table.charge[j])^2 * frinv)) + 1
+    isu <= MAXLEVEL || throw(ArgumentError("frequency $ν is too low for a merged level"))
+    last(dissolved)[isu, m] * (frinv * frinv * frinv)
 end
 
 # the Rayleigh scattering cross-section of H I (atom 1) or He I (atom 2) at the frequency ν (OPADD)
@@ -361,6 +359,8 @@ The bound-free cross-sections that do not depend on depth, at the frequencies `�
 `σ[ij, j]` in cm² is that of the continuum `atoms.transitions[transitions[j]]` at `ν[ij]`, zero below its
 pseudo-continuum edge. The column of a merged level is zero, since its cross-section depends on the depth.
 `rayleigh[ij, 1]` and `rayleigh[ij, 2]` are the Rayleigh scattering cross-sections of H I and He I.
+For each continuum, `edge` is its edge frequency, `charge` that of its ion, `pseudo` whether it has a
+pseudo-continuum and `merged` the number of its merged level, 0 if it is not one.
 [`tabulate`](@ref) computes them.
 """
 struct CrossSections{T<:Real}
@@ -368,14 +368,34 @@ struct CrossSections{T<:Real}
     transitions::Vector{Int}
     σ::Matrix{T}
     rayleigh::Matrix{T}
+    edge::Vector{T}
+    charge::Vector{Int}
+    pseudo::BitVector
+    merged::Vector{Int}
 end
 
 # the cross-sections at some of the frequencies
 Base.getindex(x::CrossSections, points::AbstractVector{<:Integer}) =
-    CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :])
+    CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :], x.edge, x.charge, x.pseudo,
+                  x.merged)
 
 Base.show(io::IO, x::CrossSections) =
     print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
+
+# the cross-sections of one continuum at the frequencies ν. The kind of cross-section is known here, so that evaluating
+# it allocates nothing.
+function evaluate!(σ::AbstractVector, xsection::X, atoms::Atoms, tr::Transition, ν::AbstractVector, mode::Integer,
+                   b::B) where {X<:XSection,B<:Behaviour}
+    level = atoms.levels[tr.lower]
+    ion = atoms.ions[level.ion]
+    for (ij, fr) in enumerate(ν)
+        fr < tr.νcut && continue
+        s = mode == 0 && fr < tr.ν ? 0.0 :
+            ion.iz == 0 ? absorb(AnionBoundFree(), fr) : absorb(xsection, atoms, tr, level, ion, fr)
+        σ[ij] = store(b, s)
+    end
+    σ
+end
 
 """
     tabulate(atoms, ν) -> CrossSections
@@ -387,17 +407,24 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
     T = promote_type(R, float(eltype(ν)))
     b = behaviour()
     transitions = [k for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
-    σ = zeros(T, length(ν), length(transitions))
+    n = length(transitions)
+    σ = zeros(T, length(ν), n)
+    edge, charge, pseudo, merged = zeros(T, n), zeros(Int, n), falses(n), zeros(Int, n)
+    levels = [i for (i, l) in enumerate(atoms.levels) if l.mode isa MergedLevel]
     for (j, k) in enumerate(transitions)
         tr = atoms.transitions[k]
-        atoms.levels[tr.lower].mode isa MergedLevel && continue
-        pseudo = abs(tr.mode) in (5, 15) ? 1 : 0
-        for (ij, fr) in enumerate(ν)
-            s = store(b, absorb(atoms, k, fr, pseudo))
-            σ[ij, j] = fr < tr.νcut ? zero(T) : s
+        level = atoms.levels[tr.lower]
+        edge[j], charge[j], pseudo[j] = tr.ν, atoms.ions[level.ion].iz, abs(tr.mode) in (5, 15)
+        if level.mode isa MergedLevel
+            merged[j] = searchsortedfirst(levels, tr.lower)
+            continue
         end
+        xsection = tr.data.xsection
+        xsection isa UserDefined && throw(ArgumentError("user-supplied cross-sections are not supported"))
+        evaluate!(view(σ, :, j), xsection, atoms, tr, ν, pseudo[j] ? 1 : 0, b)
     end
-    CrossSections{T}(collect(T, ν), transitions, σ, T[scatter(i, ν) for ν in ν, i in 1:2])
+    CrossSections{T}(collect(T, ν), transitions, σ, T[scatter(i, ν) for ν in ν, i in 1:2], edge, charge, pseudo,
+                     merged)
 end
 
 """
@@ -410,6 +437,29 @@ struct Continuum{T<:Real}
     abso::Vector{T}
     emis::Vector{T}
     scat::Vector{T}
+end
+
+Continuum(n::Integer) = Continuum(zeros(n), zeros(n), zeros(n))
+
+# The quantities of one depth that the sweep over the frequencies takes, computed once for all of them: temperature,
+# electron density, level populations, the populations that absorb and emit in each continuum, the merged levels, and
+# the lines that act there with their populations
+struct Layer{R<:Real,V<:AbstractVector,D,L,P}
+    T::R
+    ne::R
+    pop::V
+    abtra::Vector{Float64}
+    emtra::Vector{Float64}
+    dissolved::D
+    lines::L
+    populations::P
+end
+
+function condense(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+                  wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; lines = nothing)
+    abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
+    T, ne = promote(float(T), float(ne))
+    Layer(T, ne, pop, abtra, emtra, merge(atoms, T, wnhint, g), lines, emitters(atoms, lines, T, pop, wop, g))
 end
 
 """
@@ -430,94 +480,115 @@ absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector,
        wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
     absorb(atoms, tabulate(atoms, ν), T, ne, pop, wop, wnhint, g, sbf; kw...)
 
-absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
-       wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
-    sweep(nothing, atoms, table, T, ne, pop, wop, wnhint, g, sbf; kw...)
+function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
+                wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; lines = nothing, kw...)
+    layer = condense(atoms, table, T, ne, pop, wop, wnhint, g, sbf; lines)
+    sweep!(Continuum(length(table.ν)), nothing, atoms, table, layer, eachindex(table.ν); kw...)
+end
 
-# `sweep` adds up the contributions at each frequency and reports each one to a tally, which [`differentiate`](@ref)
+# `sweep!` adds up the contributions at each frequency and reports each one to a tally, which [`differentiate`](@ref)
 # uses for the derivatives; without one, `nothing`, the reports do nothing.
 tally!(::Nothing, ij, source, args...) = nothing
 stimulate!(::Nothing, ij, args...) = nothing
 
-function sweep(tally, atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
-               wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; ffedge::Bool = false,
-               bergfc::Real = 1.0, irsct::Integer = 1, irsche::Integer = 0, iophmi::Integer = 0,
-               iophem::Integer = 0, ioph2p::Integer = 0, lines = nothing)
+# The opacity and emissivity of the layer at the frequencies `points` of the table, into the first elements of `c`.
+# The tally counts the frequencies from the first of `points`.
+function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::Layer,
+                points::AbstractUnitRange{<:Integer}; ffedge::Bool = false, bergfc::Real = 1.0, irsct::Integer = 1,
+                irsche::Integer = 0, iophmi::Integer = 0, iophem::Integer = 0, ioph2p::Integer = 0)
     K = constants()
-    hk, c14, sgff0, thomson = K.HK, K.LIGHT_UM, K.FF0, K.THOMSON
-    ν = table.ν
-    n = length(ν)
-    t1 = 1 / T
-    hkt1 = hk * t1
+    hk, thomson = K.HK, K.THOMSON
+    (; T, ne, pop, lines, populations) = layer
+    hkt1 = hk * (1 / T)
     bn = K.BN
-    eh_over_h = K.EH / K.PLANCK
     gf = fit(T)
     b = behaviour()
-    levels = atoms.levels
-    abso, emis, scat = fill(ne * thomson, n), zeros(n), fill(ne * thomson, n)
-    dissolved = merge(atoms, T, wnhint, g)
+    (; abso, emis, scat) = c
+    for i in eachindex(points)
+        abso[i] = ne * thomson
+        emis[i] = 0
+        scat[i] = ne * thomson
+    end
+    # bound-free, one continuum after another, so that each column of the table is read in order
+    for (j, k) in enumerate(table.transitions)
+        ionize!(abso, emis, tally, atoms.transitions[k], table, layer, points, j; bergfc)
+    end
+    # free-free
+    for ion in atoms.ions
+        brake!(abso, emis, tally, ion, atoms.levels[ion.nlast].n, table, layer, points, gf; ffedge)
+    end
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ah = ih === nothing ? 0.0 : pop[atoms.ions[ih].nfirst]      # H I ground state, for Rayleigh scattering
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     ahe = ihe === nothing ? 0.0 : pop[atoms.ions[ihe].nfirst]   # He I ground state
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
-    # bound-free
-    abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
-    populations = emitters(atoms, lines, T, pop, wop, g)
-    for ij in 1:n
-        fr = ν[ij]
-        frinv = 1 / fr
-        fr3inv = frinv * frinv * frinv
+    for (i, ij) in enumerate(points)
+        fr = table.ν[ij]
         xkf = exp(-hkt1 * fr)
-        a, e = abso[ij], 0.0
-        for (j, k) in enumerate(table.transitions)
-            tr = atoms.transitions[k]
-            σ = section(atoms, table, ij, j, dissolved, ne, T; bergfc)
-            σ <= 0 && continue
-            a += σ * abtra[j]
-            e += σ * emtra[j]
-            tally!(tally, ij, tr, σ, σ * emtra[j])
-        end
-        # free-free
-        for (kion, ion) in enumerate(atoms.ions)
-            it = ion.modeff
-            it in (1, 2) || throw(ArgumentError("free-free mode $it is not supported yet"))
-            ch2 = Float64(ion.iz * ion.iz)
-            sff3 = pop[ion.nnext] * ch2 * (sgff0 / sqrt(T) * ne)
-            ff = ffedge ? eh_over_h * ch2 / (levels[ion.nlast].n + 1)^2 : 0.0
-            sf2 = exp(ff * hkt1)
-            fr < ff && (sf2 = 1 / xkf)
-            if it == 2
-                sf2 = sf2 - 1 + correct(gf, c14 * ch2 / fr)
-            end
-            off = sff3 * fr3inv * sf2
-            a += off
-            e += off
-            # -∂ ln(off) / ∂T; the temperature dependence of the Gaunt factor is neglected
-            tally!(tally, ij, ion, off, ((fr < ff ? fr : ff) * hkt1 + FREE_FREE_EXPONENT) * t1)
-        end
         ab0 = 0.0                                  # additional opacity that is also emitted (AB0 of OPADD)
         iophmi > 0 && T < 20000 && (ab0 = absorb(Anion(), fr, T, ne, ah))
         ioph2p > 0 && (ab0 += absorb(MolecularIon(), fr, T, ah, ahp))
         if iophem > 0 && ahe != 0
             # He⁻ free-free, added to both absorption and emission (OPADD)
-            fa, fb, fc = (store(b, c[1] + (c[2] + c[3] / fr) / fr) for c in HEMINUS_FF)
-            ab0 += (fa * T + fb + fc / T) * ne * ahe
+            fa, fb, fc = map(x -> x[1] + (x[2] + x[3] / fr) / fr, HEMINUS_FF)
+            ab0 += (store(b, fa) * T + store(b, fb) + store(b, fc) / T) * ne * ahe
         end
-        a += ab0
-        e += ab0
-        a, e = emit(tally, atoms, lines, populations, ij, a, e)
+        a, e = emit(tally, atoms, lines, populations, ij, i, abso[i] + ab0, emis[i] + ab0)
         if irsct != 0 && ah != 0
-            scat[ij] = ah * table.rayleigh[ij, 1] + scat[ij]
+            scat[i] = ah * table.rayleigh[ij, 1] + scat[i]
         end
         if irsche != 0 && ahe != 0
-            scat[ij] += ahe * table.rayleigh[ij, 2]
+            scat[i] += ahe * table.rayleigh[ij, 2]
         end
-        abso[ij] = a - e * xkf
-        emis[ij] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)
-        stimulate!(tally, ij, e, fr, xkf, bn * (fr * FREQUENCY_UNIT)^3)
+        abso[i] = a - e * xkf
+        emis[i] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)
+        stimulate!(tally, i, e, fr, xkf, bn * (fr * FREQUENCY_UNIT)^3)
     end
-    Continuum(abso, emis, scat)
+    c
+end
+
+# add the continuum `j` of the table, the transition `tr`, to the absorption a and the emission e
+function ionize!(a::AbstractVector, e::AbstractVector, tally, tr::Transition, table::CrossSections, layer::Layer,
+                 points::AbstractUnitRange{<:Integer}, j::Integer; bergfc::Real)
+    (; T, ne, dissolved) = layer
+    abtra, emtra = layer.abtra[j], layer.emtra[j]
+    for (i, ij) in enumerate(points)
+        σ = section(table, ij, j, dissolved, ne, T; bergfc)
+        σ <= 0 && continue
+        a[i] += σ * abtra
+        e[i] += σ * emtra
+        tally!(tally, i, tr, σ, σ * emtra)
+    end
+end
+
+# add the free-free absorption and emission of an ion, whose highest level has the quantum number n
+function brake!(a::AbstractVector, e::AbstractVector, tally, ion::IonLevels, n::Integer, table::CrossSections,
+                layer::Layer, points::AbstractUnitRange{<:Integer}, gf::NTuple{7}; ffedge::Bool)
+    K = constants()
+    c14, sgff0 = K.LIGHT_UM, K.FF0
+    (; T, ne, pop) = layer
+    t1 = 1 / T
+    hkt1 = K.HK * t1
+    it = ion.modeff
+    it in (1, 2) || throw(ArgumentError("free-free mode $it is not supported yet"))
+    ch2 = Float64(ion.iz * ion.iz)
+    sff3 = pop[ion.nnext] * ch2 * (sgff0 / sqrt(T) * ne)
+    ff = ffedge ? K.EH / K.PLANCK * ch2 / (n + 1)^2 : 0.0
+    above = exp(ff * hkt1)
+    for (i, ij) in enumerate(points)
+        fr = table.ν[ij]
+        frinv = 1 / fr
+        fr3inv = frinv * frinv * frinv
+        sf2 = fr < ff ? 1 / exp(-hkt1 * fr) : above
+        if it == 2
+            sf2 = sf2 - 1 + correct(gf, c14 * ch2 / fr)
+        end
+        off = sff3 * fr3inv * sf2
+        a[i] += off
+        e[i] += off
+        # -∂ ln(off) / ∂T; the temperature dependence of the Gaunt factor is neglected
+        tally!(tally, i, ion, off, ((fr < ff ? fr : ff) * hkt1 + FREE_FREE_EXPONENT) * t1)
+    end
 end
 
 """
