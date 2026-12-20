@@ -107,12 +107,19 @@ range of points of its own for a line besides those that it covers. The lines ar
 cross-sections of the continua are interpolated between the nodes `nodes(freq)` (the frequencies of the edges and the
 coarse grid). The microturbulence `ξ` (`vtb`, in km/s below 1000, else in cm/s; negative: broadening only) sets the
 Doppler widths of the lines and the turbulent pressure `ρ ξ² / 2` of the hydrostatic equilibrium, and of the convective
-flux. The lines of iron (mode 3 and 4) are not ported. The LTE model at the start of a chain has the classical grid,
+flux. The lines of iron (mode 3 and 4) are not ported; without sampling, as in the LTE-grey model and its chain's first stage, they have no points. The LTE model at the start of a chain has the classical grid,
 as in TLUSTY.
 
 The sampled lines whose profiles do not change with the model (those of the opacity distribution functions of
 hydrogen excepted) are those of 0.75 `Teff`; the superlines are recomputed at depths where the temperature changed by
 1e-3.
+
+## Iron
+
+The iron-peak ions of the B-star models have levels that are superlevels, with cross-sections computed beforehand
+(`ibf` 50 to 99, `Precomputed`) and read from the file of the ion that the record `nonstd < 0` names
+(`ODFSpec`); `assemble` attaches them, and `absorb` evaluates them from their tables, without a cut at the edge of the
+level because the tables have their own onset. LTE models of H-He-Fe, Fe III to V, at 20000 K follow TLUSTY.
 
 ## The LTE-grey model
 

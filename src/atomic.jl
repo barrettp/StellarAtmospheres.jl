@@ -220,10 +220,19 @@ end
 "The Opacity Project fits of the file `RBF.DAT` (`IBF` = 9, obsolete); not supported."
 struct OpacityProject <: XSection end
 
-"A cross-section pre-calculated for a superlevel and read from the input unit `ibf` (`IBF` = 50 to 99); not supported."
-struct Precomputed <: XSection
+"""
+    Precomputed(ibf, ν, σ)
+
+A cross-section pre-calculated for a level of an iron-peak ion (`IBF` = 50 to 99), in units of 10⁻¹⁸ cm² at the
+frequencies `ν` (decreasing). The tables come from the file of the ion (`ODFSpec`), one for each continuum with a
+mode other than 0, in the order of the levels (`SIGAVE`); until [`attach`](@ref) has read them both vectors are empty.
+"""
+struct Precomputed{R<:Real} <: XSection
     ibf::Int
+    ν::Vector{R}
+    σ::Vector{R}
 end
+Precomputed(ibf::Integer) = Precomputed(Int(ibf), Float64[], Float64[])
 
 "A non-standard expression that a user-supplied routine gives (`IBF` < 0); not supported."
 struct UserDefined <: XSection end
@@ -417,6 +426,30 @@ end
 Base.show(io::IO, a::AtomicData) =
     print(io, "AtomicData(", length(a.levels), " levels, ", length(a.continuum), " continuum and ",
           length(a.lines), " line transitions)")
+
+"""
+    attach(data::AtomicData, path) -> AtomicData
+
+`data` with the tables of the file `path` as the [`Precomputed`](@ref) cross-sections of its continua. The file has the
+element, the charge and the number of tables, then for each table the number, the energy, a weight and the number of
+points, followed by one frequency and cross-section for each point, with increasing frequencies. As `SIGAVE` does,
+the tables go to the continua with a mode other than 0 in order, and a table that no continuum takes is left unread.
+"""
+function attach(data::AtomicData{I,R}, path::AbstractString) where {I,R}
+    recs = open(io -> Records(io; comments = false), path)
+    take!(recs, 3)                                         # IERR, IZRR, NLRR
+    continuum = similar(data.continuum)
+    for (k, c) in enumerate(data.continuum)
+        x = c.xsection
+        if x isa Precomputed && c.mode != 0
+            n = scan(Int, take!(recs, 4)[4])
+            v = [scan.(Float64, take!(recs, 2)) for _ in 1:n]
+            x = Precomputed(x.ibf, reverse!([p[1] for p in v]), reverse!([p[2] for p in v]))
+        end
+        continuum[k] = ContinuumData(c.lower, c.upper, c.mode, x, c.collision, c.linear, c.σ₀, c.ν, c.νcut, c.tables)
+    end
+    AtomicData{I,R}(data.levels, continuum, data.lines, data.bands, data.trailer)
+end
 
 @compare LevelData TabularCollision Peach Henry Butler Detailed Tabular InnerShell ContinuumData
 @compare Damping Voigt Sampling Superline LineData AtomicData

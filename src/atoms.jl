@@ -229,6 +229,11 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
              data(path, ion.nlevels)
         length(ad.levels) == ion.nlevels ||
             throw(ArgumentError("$(ion.file) has fewer than the $(ion.nlevels) levels requested"))
+        if any(c -> c.xsection isa Precomputed, ad.continuum)
+            ion.extra isa ODFSpec && !isempty(strip(ion.extra.bfcs)) ||
+                throw(ArgumentError("$(ion.file) has pre-calculated cross-sections (IBF 50 to 99) and needs a file of them"))
+            ad = attach(ad, joinpath(dir, ion.extra.bfcs))
+        end
         ii0 = il.nfirst - 1
         illim = ion.ilvlin + ii0
 
@@ -333,7 +338,9 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             elseif abs(mode) == 2
                 off && (mode = 0)
             elseif abs(mode) == 3 || abs(mode) == 4
-                off && (mode = 0)
+                # without opacity sampling these lines have the points of the ODF files of the ion (`ODFSET`), if it has any
+                bare = sampling == 0 && !(ion.extra isa ODFSpec && ion.extra.inodf1 > 0)
+                (off || bare) && (mode = 0)
             else
                 p = ld.sampling::Sampling{Int,Float64}
                 prof, exact = ld.profile, ld.exact

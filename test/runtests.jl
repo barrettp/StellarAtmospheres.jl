@@ -2379,6 +2379,34 @@ end
     end
 end
 
+@testset "Iron levels with pre-calculated cross-sections" begin
+    # A made-up Fe III with three tables of cross-sections (`ibf` 62, a file for each ion) and lines with opacity
+    # distribution functions (`mode` -3, which the LTE-grey model does not have, as no opacity sampling is on): the
+    # LTE model of TLUSTY, in 19 iterations.
+    spec, kw = read(joinpath(REF, "iron", "toyiron.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    tables = [t.data.xsection for t in atoms.transitions if !isline(t) && t.data.xsection isa Precomputed]
+    @test length(tables) == 3 && all(x -> issorted(x.ν; rev = true), tables)
+    # the table has its own onset, below the energy of the level (3.5e15 Hz is below the edge of 7.4e15 Hz)
+    itr = findfirst(t -> !isline(t) && t.data.xsection isa Precomputed, atoms.transitions)
+    @test absorb(atoms, itr, 7.2e15) > 0 && absorb(atoms, itr, 6.0e15) == 0
+    # between two points that are not zero it is interpolated in the logarithms of both
+    x = (log10(8.0e15) - log10(6.99693230e15)) / (log10(8.20225690e15) - log10(6.99693230e15))
+    @test absorb(atoms, itr, 8.0e15) ≈ 1e-18 * 10^(log10(3.942) + x * (log10(10.51) - log10(3.942))) rtol = 2e-6
+    @test_throws ArgumentError assemble(Spec(spec.object, spec.lte, spec.ltgrey, spec.keywordfile, spec.nfread, spec.iabset,
+        spec.pfmode, spec.abundances, [i.extra isa ODFSpec ? IonSpec(i.atom, i.charge, i.nlevels, i.ilast, i.ilvlin, i.nonstd,
+        i.label, i.file, ODFSpec(0, 0, "", "", ""), i.lte) : i for i in spec.ions]); dir = REF, kw...)
+    c = converge(Feautrier(), spec; dir = REF, kw...)
+    theirs = read(joinpath(REF, "iron", "toyiron.7"), Model)
+    @test c.converged && length(c.history) == 19
+    changes = [10.2, 4.4, 2.02, 0.616, 0.346, 0.293, 0.096, 0.0961, 0.0252, 0.00584, 0.122, 0.0858, 0.02, 0.00333, 0.121,
+               0.0858, 0.02, 0.00339, 0.000245]
+    @test all(isapprox.([h.change for h in c.history], changes; rtol = 5e-3))
+    for field in (:dm, :temp, :elec, :dens)
+        @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+    end
+end
+
 @testset "Microturbulence" begin
     S = StellarAtmospheres
     # in km/s below 1000, else in cm/s; a negative velocity broadens the lines and exerts no pressure
