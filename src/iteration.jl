@@ -114,9 +114,10 @@ freeze(::Tlusty208, profiles) = profiles
 arrange(profiles::LineProfiles, method, spec, atoms, abund, model, freq; kw...) = freq, profiles
 
 function arrange(::Nothing, method, spec, atoms, abund, model, freq; kw...)
+    iron = blanket(spec, atoms, model, freq; kw...)             # sets the points of the lines of iron in the grid
     any(!isempty, freq.span) || return freq, nothing
     grid, profiles = select(method, spec, atoms, model, freq,
-                            tabulate(spec, atoms, abund, model, freq; kw...); kw...)
+                            tabulate(spec, atoms, abund, model, freq; iron, kw...); kw...)
     grid, freeze(behaviour(), profiles)
 end
 
@@ -191,6 +192,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
     history = Iteration{T}[]
     past = Matrix{T}[]                  # the variables of the latest iterations that were not extrapolated
     forms = nothing                     # the forms of the radiative equilibrium, chosen in the first iteration
+    changed = false                     # whether the temperature has changed since the iron lines were made
     matrix = nothing
     converged = false
     loops = nλ                          # the Λ iterations of each iteration
@@ -235,6 +237,16 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         left = bequeath(spec.object, l.ψ)
         number = length(l.equilibrium.points) + 1
         temperature = maximum(abs, view(c.change, number + TEMPERATURE_ROW, :))
+        if profiles === nothing && held !== nothing && !isempty(atoms.iron)
+            # TLUSTY makes the cross-sections of the iron lines again after the iterations in IRON_RESET, if the temperature
+            # has changed by more than Δmaxtemp in one since the last time (LIROST) and with the model of the iteration (IROSET)
+            i == 1 && (changed = false)
+            changed |= temperature > Δmaxtemp
+            if i in IRON_RESET && changed
+                held = refresh(held, spec, atoms, abund, model, grid; bergfc, kw...)
+                changed = false
+            end
+        end
         change = maximum(abs, discount!(c.change, s, number + FIXED_ROWS))
         push!(history, Iteration{T}(change, temperature, p.reused, extrapolated))
         model = remake(model, c.ψ, l)

@@ -23,6 +23,7 @@ include("spec.jl")
 include("disk.jl")
 include("input.jl")
 include("atomic.jl")
+include("iron.jl")
 include("irwin.jl")
 include("atoms.jl")
 include("abundances.jl")
@@ -52,6 +53,7 @@ include("irradiation.jl")
 include("kinetics.jl")
 include("statistics.jl")
 include("selection.jl")
+include("superlevels.jl")
 
 export Annulus, accrete, emit
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model

@@ -40,7 +40,7 @@ function mark(atoms::Atoms, elements::AbstractVector{<:Integer}, step::AbstractV
     for (k, t) in enumerate(atoms.transitions)
         mode = abs(t.mode)
         (mode == 0 || t.ν == 0) && continue
-        mode in (3, 4) && throw(ArgumentError("opacity sampling of lines with |mode| = $mode is not implemented"))
+        isline(t) && mode in (3, 4) && continue                  # the lines of iron have no points of their own (`IRON`)
         if !isline(t)
             push!(marks, Mark(t.ν, k, 0))
             continue
@@ -243,7 +243,8 @@ between lines is five times as wide. The Doppler widths are those at `tsnu` with
 
 A line reaches as far as its own points would in an explicit treatment, and not below the edge of its lower level; a
 merged superline from that edge down to the lower end of the line listed before it. Lines with |mode| = 3 or 4 (the
-sampling of the iron-peak elements) are not implemented.
+iron-peak elements) have no grid points of their own; their cross-sections are those of `blanket`, which sum the lines of
+the files of Kurucz over the points of this grid.
 """
 function sample(::Type{Sampled}, atoms::Atoms{T}, teff::Real; νmax::Real = 0.0, νmin::Real = 1e12, cνmax::Real = 2.0,
                 ntail::Integer = 21, Δνtail::Real = 0.25, ξ::Real = 0.0, tsnu::Real = 0.0, vtnu::Real = 0.0,
@@ -330,5 +331,5 @@ function sample(::Type{Sampled}, atoms::Atoms{T}, teff::Real; νmax::Real = 0.0,
     end
 
     Frequencies(convert(Vector{T}, ν), convert(Vector{T}, w), zeros(T, n), ones(Int, n), level, ranges, tail, collect(1:n), span,
-                Sampled(nodes, centre))
+                Sampled(nodes, centre, νstart, νcoarse, step[2natom+2]))
 end
