@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
   test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
+    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}${{ matrix.coverage && ' - coverage' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions: # needed to allow julia-actions/cache to proactively delete old caches that it has created
@@ -31,6 +31,17 @@ jobs:
           - ubuntu-latest
         arch:
           - x64
+        # The tests run on several threads. Coverage is counted in a job of its own on one thread, because the
+        # counters, which all threads share, make a threaded run several times slower. That job runs 1.10, on which
+        # the tests with coverage take much less time than on 1.13.
+        threads: [4]
+        coverage: [false]
+        include:
+          - version: '1.10'
+            os: ubuntu-latest
+            arch: x64
+            threads: 1
+            coverage: true
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -40,8 +51,14 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: ${{ matrix.coverage }}
+        env:
+          JULIA_NUM_THREADS: ${{ matrix.threads }}
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.coverage
       - uses: codecov/codecov-action@v7
+        if: matrix.coverage
         with:
           files: lcov.info
           use_oidc: true

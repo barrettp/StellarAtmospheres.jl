@@ -7,6 +7,8 @@ const REF = joinpath(@__DIR__, "reference")
 
 const DEFAULT_BEHAVIOUR = behaviour()
 
+@info "running the tests" threads = Threads.nthreads()     # shows in the log how CI ran them
+
 # the reference results come from TLUSTY, which has its own values of the physical constants and some slips of its own
 constants!(Constants(:tlusty))
 behaviour!(Tlusty208())
