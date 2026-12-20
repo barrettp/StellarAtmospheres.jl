@@ -83,6 +83,14 @@ function extrapolate(x₀::AbstractArray, x₁::AbstractArray, x₂::AbstractArr
     @. (1 - a - b) * x₀ + a * x₁ + b * x₂
 end
 
+# The variables that Ng's extrapolation takes: those of the linearization, with the mean intensities that TLUSTY's
+# RESOLV stores. It stores them after RADPRE, whose formal solutions are not those the equations are built from.
+function memorize(l::Linearization)
+    ψ = copy(l.ψ)
+    ψ[axes(l.equilibrium.intensity, 1), :] .= l.equilibrium.intensity
+    ψ
+end
+
 # whether no line is out of detailed balance
 isbalanced(atoms::Atoms) = all(t -> !isline(t) || t.mode == 0, atoms.transitions)
 
@@ -146,13 +154,13 @@ In LTE the `model` of the result has the variables of the last iteration. Out of
 populations into statistical equilibrium with the radiation, `nλ` times (`nλtemp` times once no temperature changes by
 more than a fraction `Δmaxtemp`), and the result is that of one more such step after the last iteration.
 
-The keywords are those of [`linearize`](@ref) and [`solve`](@ref)`(linearization)`, `niter`, `Δmax`, `kantorovich`
+The keywords are those of [`linearize`](@ref) and [`solve`](@ref)`(linearization)`, `niter`, `Δmax`, `popzch` (level
+groups below this fraction of the atoms of their element do not count in the convergence), `kantorovich`
 (the matrix is reused after this iteration, except where the variables are extrapolated; negative: in all iterations
 after its absolute value; zero: never), `ngstart` and `ngstep` (the first iteration with Ng extrapolation, at least 4 or
 0 for none, and the interval to the next ones), `popzero` and, for the grey model, those of `solve(spec, …)`. Out of LTE
-also those of [`irradiate`](@ref) and [`populate`](@ref), `zeroiter` (the iterations that choose the negligible levels)
-and `popzch` (level groups below this fraction of the atoms of their element do not count in the convergence). `ksng`,
-`ncorrection` and `ngformal` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is
+also those of [`irradiate`](@ref) and [`populate`](@ref) and `zeroiter` (the iterations that choose the negligible
+levels). `ksng`, `ncorrection` and `ngformal` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is
 complete because of the extrapolation schedule.
 """
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model{T},
@@ -207,13 +215,15 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         if extrapolated
             # TLUSTY extrapolates from the variables of the formal solutions, before it forms the sums
             l = linear(model, p, true, i)
-            model = relax(remake(model, extrapolate(l.ψ, past[end], past[end-1], past[end-2]), l), p, loops)
+            # TLUSTY shares each extrapolated total among the levels in the ratios of its latest OPAINI (SBPSI)
+            ψ = extrapolate(memorize(l), past[end], past[end-1], past[end-2])
+            model = relax(remake(lag(b, model, recall(s)), ψ, l), p, loops)
         end
         l = linear(model, p, p.reused, i)
         record!(s, l, atoms, abund, model; p.kept, p.zeroing, popzch)
         forms === nothing && (forms = (l.equilibrium.reint, l.equilibrium.redif))
         if !extrapolated
-            push!(past, l.ψ)
+            push!(past, memorize(l))
             length(past) > 3 && popfirst!(past)
         end
         p.reused ? (l = Linearization(matrix, l.rhs, l.ψ, l.equilibrium)) : (matrix = l.matrix)

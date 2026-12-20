@@ -41,6 +41,8 @@ What [`integrate`](@ref) gives for a model, summed over the frequencies that the
 - `counted`: whether each frequency counts in the radiative force at each depth (frequency, depth): the strongest
   points of lines are left out where the force is large (`RADPRE`)
 - `radiation`: the [`Radiation`](@ref) field at all frequencies
+- `intensity`: the mean intensity at the linearized points (point, depth) that Ng's extrapolation takes (`RADEX`): that
+  of `radiation`, or with [`Tlusty208`](@ref) that of the formal solutions of `RADPRE`, those of the `entering` model
 
 The sums of a form of the radiative equilibrium are zero at the depths where its weight is zero.
 """
@@ -56,6 +58,7 @@ struct Equilibrium{T<:Real,R<:Radiation,L<:AbstractVector,K}
     points::Vector{Int}
     counted::BitMatrix
     radiation::R
+    intensity::Matrix{T}
     kinetics::K
 end
 
@@ -174,6 +177,13 @@ end
 oppose(::Behaviour, star::Star, model::Model, gravity::Real) = fill(weigh(star), length(model.dm))
 oppose(::Corrected, disk::Disk, model::Model, gravity::Real) = weigh(disk) .* model.zd
 oppose(::Tlusty208, disk::Disk, model::Model, gravity::Real) = fill(float(gravity), length(model.dm))
+
+# The model of which TLUSTY uses what it computed for the last Λ iteration, although the populations have changed since:
+# the `entering` model, if there was one. RADPRE takes its opacities to choose the points that it leaves out, and INILAM
+# the ratios of its levels to share an extrapolated total among them.
+lag(::Corrected, model::Model, entering) = model
+lag(::Tlusty208, model::Model, ::Nothing) = model
+lag(::Tlusty208, model::Model, entering::Model) = entering
 
 # Whether each frequency counts in the radiative force at each depth (RADPRE): where the force per unit mass exceeds the
 # allowed fraction of the gravity, the points of lines are left out, the largest contributions first, until it does not.
@@ -310,7 +320,9 @@ The lines with points on the grid count in all of these, with the profiles of th
 Where the radiative force is large compared with gravity, the strongest points of lines are left out of it (`RADPRE`):
 `xgrad` = 0, -1 or -2 chooses a table of the allowed fractions of gravity and a positive value is the fraction at every
 depth. For a disk the gravity is that of each depth; with [`Tlusty208`](@ref) it is `gravity`, by default 0, which
-[`converge`](@ref) takes from the linearization before. The `counted` field of the result records which points count.
+[`converge`](@ref) takes from the linearization before. With [`Tlusty208`](@ref) the points are chosen by the opacities
+and the radiation of `entering`, the model that the last Λ iteration started from, where one is given. The `counted`
+field of the result records which points count.
 `reused` says that the sums are those of an iteration that keeps the matrix of an earlier one.
 """
 function integrate(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
@@ -335,7 +347,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
                  bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, reused::Bool = false, xgrad::Real = 0.0,
-                 gravity::Real = 0.0, kw...)
+                 gravity::Real = 0.0, entering::Union{Nothing,Model} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
@@ -368,17 +380,21 @@ o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, prof
         τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
     end
     reint, redif = forms === nothing ? divide(τ, τdiv, lowerboundary) : forms
-    counted = screen(profiles, freq.w, radiation, χ, model, oppose(behaviour(), spec.object, model, gravity); xgrad)
+    table = tabulate(atoms, freq; bfinterp)
+    chooser = lag(behaviour(), model, entering)
+    seen, extinction = chooser === model ? (radiation, χ) :
+                       trace(method, spec, atoms, table, chooser; nμ, scheme, lowerbc, λcorrection, ali, Trad, bergfc,
+                             ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus, profiles, kw...)
+    counted = screen(profiles, freq.w, seen, extinction, model, oppose(behaviour(), spec.object, model, gravity); xgrad)
 
     kinetics = spec.lte ? nothing :
                Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd)
-    table = tabulate(atoms, freq; bfinterp)
     surveys = spec.lte ? nothing :
               [survey(atoms, table, model, id; bergfc, popzero2, previous, reference, zeroed, profiles) for id in 1:nd]
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
 
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
-                    levels, points, counted, radiation, kinetics)
+                    levels, points, counted, radiation, seen.J[points, :], kinetics)
     dS, dS₋ = zeros(nx, nd), zeros(nx)
     for ij in 1:nν
         if insorted(ij, points)                          # linearized frequencies enter the equations themselves

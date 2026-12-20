@@ -145,6 +145,16 @@ end
 # whether a level is left out of the charge conservation and the rate equations
 excluded(s::Kinetics, n::Integer, d::Integer) = s.zeroed[n, d]
 
+# Whether a group whose levels are all left out of the rate equations has an identity for its equation. TLUSTY's RATMAT
+# gives one only to the levels of atoms none of whose levels are lumped (IIEXP > 0); in the others the sums of the
+# approximate lambda operator are all that is left of the equation, which is then nearly singular.
+ispinned(::Corrected, atoms::Atoms, members) = true
+function ispinned(::Tlusty208, atoms::Atoms, members)
+    atom(level) = atoms.ions[level.ion].atom
+    own = atom(atoms.levels[first(members)])
+    !any(l -> l.group < SHARED_GROUP && atom(l) == own, atoms.levels)
+end
+
 # The rate equations of the level groups at depth d, with the conservation of the atoms in the rows of the groups of
 # the reference levels (BPOP). The derivatives hold the radiation field fixed, except for what `s` has added to it.
 function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real, hcollisions::Integer,
@@ -225,10 +235,18 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
         # A negligible group loses its derivatives by the populations only, as in TLUSTY. One with no atoms enters no
         # other equation and gets no correction; TLUSTY takes an emptied one out of the system, after summing the
         # other equations with the populations that it has gained since.
-        empty[k] || continue
-        M.B[row, void[k] ? Colon() : column.(eachindex(levels)), d] .= 0
-        M.B[row, row, d] = 1
-        b[row, d] = 0
+        members = levels[k]
+        if empty[k]
+            M.B[row, void[k] ? Colon() : column.(eachindex(levels)), d] .= 0
+            M.B[row, row, d] = 1
+            b[row, d] = 0
+        elseif all(n -> s.zeroed[n, d] && !s.replaced[n, d], members) && ispinned(behaviour(), atoms, members)
+            # Levels that are left out have no rate equation of their own. What they still hold, when the radiation that
+            # leaves them out is newer than their populations, is taken away (RATMAT).
+            M.B[row, :, d] .= 0
+            M.B[row, row, d] = 1
+            b[row, d] = -sum(n -> pop[n], members)
+        end
     end
     nothing
 end

@@ -73,11 +73,12 @@ log. From the specification alone, `converge` runs the three stages in 11, 20 an
 lines agrees with TLUSTY's to 6e-6 in temperature and densities and 1e-4 in the populations.
 
 With one heavier element beside hydrogen and helium (35000 K, log g = 4), the three stages take TLUSTY's numbers of
-iterations: 11, 20 and 28 with Mg II, and 14, 20 and 28 with Si II-IV. The models agree with TLUSTY's to 7e-7 in
-temperature and densities and 5e-6 in the populations. These runs need TLUSTY's atom data, which the tests do not
-have. A run of the Mg lines stopped at 7 iterations, at the first extrapolation, differs by 5e-5, and the difference
-disappears again as the iterations go on. Carbon is not matched yet: in LTE at 20000 K the port takes 23 iterations to
-TLUSTY's 21.
+iterations: 11, 20 and 28 with Mg II, and 14, 20 and 28 with Si II-IV. With C I-IV at 20000 K they take 21, 23 and 30,
+and with C, Mg II and Si together 19, 23 and 30. The models agree with TLUSTY's to 7e-7 in temperature and densities
+and 6e-6 in the populations, except in the line stages at 20000 K, which do not converge in 30 iterations in either
+program: with the three elements they still agree to 7e-7 in temperature and densities and 2e-5 in the populations,
+with carbon alone to 2e-4 in temperature and densities and 0.4% in populations that are about 1e-10 of the largest.
+These runs need TLUSTY's atom data, which the tests do not have; made-up atoms take their place there.
 
 In LTE with these lines, from a saved model, the first three iterations agree to 1.3e-6; TLUSTY's own iterations
 diverge on that input.
