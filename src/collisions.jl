@@ -1,5 +1,5 @@
 # Collisional rates between the explicit levels: subroutine COLIS, with COLH, COLHE, COLLHE, CHEAV and IRC for the
-# ions of hydrogen and helium.
+# ions of hydrogen and helium, and its general formulas for those of heavier elements.
 
 const COLLISION_RATE = 5.465e-11                 # the factor of √T in the rate coefficients, cm³/s
 const ANION_RATE = 5.59e-15                      # H⁻ + e → H: the factor of T^(3/2)
@@ -35,6 +35,15 @@ const BETHE_LOGARITHM = degrade(3.36)
 const BETHE_NMAX = 16
 const EXPINX_CONSTANT = degrade(0.2677737343)
 
+# the general formulas of the ions of heavier elements
+const SEATON_RATE = 1.55e13
+const REGEMORTER_RATE = degrade(19.7363)
+const REGEMORTER_GAUNT = 0.25                    # the least Gaunt factor of collision code 0
+const GAUNT_RATE = degrade(0.276)                # ḡ = 0.276 eᵘ E₁(u)
+const EISSNER_RATE = 8.631e-6
+const EXPONENT_CUT = 35.0                        # excitation to upper levels with a larger hν/kT is neglected
+const TABULATED = 20                             # the largest quantum number of the hydrogenic oscillator strengths
+
 """
     Rates(up, down)
 
@@ -54,6 +63,7 @@ struct NegativeHydrogen <: Species end
 struct NeutralHydrogen <: Species end
 struct NeutralHelium <: Species end
 struct IonizedHelium <: Species end
+struct Heavy <: Species end               # any ion of an element beyond helium
 
 # (atomic number, ionic charge + 1)
 const SPECIES = Dict{Tuple{Int,Int},Species}((1, 0) => NegativeHydrogen(), (1, 1) => NeutralHydrogen(),
@@ -63,6 +73,48 @@ const SPECIES = Dict{Tuple{Int,Int},Species}((1, 0) => NegativeHydrogen(), (1, 1
 struct LymanAlpha end      # CEH12
 struct Berrington end      # COLLHE: He I between the states with n ≤ 4
 struct Bethe end           # IRC, SZIRC: ionization of a hydrogenic level at high temperature
+
+"A general formula for the collisional excitation or ionization of an ion of a heavier element."
+abstract type Formula end
+struct Seaton <: Formula end                     # ionization, from the cross-section at threshold
+struct Allen <: Formula end                      # ionization
+struct Regemorter{T<:Real} <: Formula; ḡ::T end  # excitation (Van Regemorter), with the least Gaunt factor ḡ
+struct Simple{N} <: Formula end                  # SIMPLE1 and SIMPLE2
+struct EissnerSeaton <: Formula end              # excitation, from a collision strength
+
+# the formula of a transition from `level` and the strength it takes, by the collision code of the data file
+function decode(::Type{Formula}, t::Transition, level::Level)
+    c = t.collision
+    if isline(t)
+        c == 0 && return Regemorter(admit(behaviour(), REGEMORTER_GAUNT)), t.f
+        c == 1 && return Regemorter(t.c₀), t.f
+        c == 2 && return Simple{1}(), t.f * t.c₀
+        c == 3 && return Simple{2}(), t.c₀
+        c == 4 && return EissnerSeaton(), t.c₀ / level.g
+    else
+        c == 0 && return Seaton(), t.data.σ₀
+        c == 1 && return Allen(), t.data.σ₀
+        c == 2 && return Simple{1}(), t.data.σ₀
+        c == 3 && return Simple{2}(), t.data.σ₀
+    end
+    throw(ArgumentError("collision code $c of the transition $(t.lower)→$(t.upper) is not ported: special \\
+                         formulas, charge transfer, tabulated rates and the iron-peak collision strengths"))
+end
+
+"""
+    collide(formula, T, u, a)
+
+Rate coefficient (cm³/s) by a general formula at temperature `T`, with `u` = hν/kT and `a` the strength of the
+transition: the threshold cross-section of an ionization, or the oscillator strength or collision strength (over the
+statistical weight) of a line.
+"""
+collide(::Seaton, T::Real, u::Real, a::Real) = SEATON_RATE / sqrt(T) / abs(u) * exp(-u) * a
+collide(::Allen, T::Real, u::Real, a::Real) = a * exp(-u) / (T * sqrt(T)) / u / u
+collide(f::Regemorter, T::Real, u::Real, a::Real) =
+    REGEMORTER_RATE / (T * sqrt(T)) * exp(-u) / u * max(f.ḡ, GAUNT_RATE * exp(u) * integrate(u)) * a
+collide(::Simple{1}, T::Real, u::Real, a::Real) = COLLISION_RATE * sqrt(T) * exp(-u) * a
+collide(::Simple{2}, T::Real, u::Real, a::Real) = collide(Simple{1}(), T, u, a) * (1 + u)
+collide(::EissnerSeaton, T::Real, u::Real, a::Real) = EISSNER_RATE / sqrt(T) * exp(-u) * a
 
 # the collision code of a transition, if it is one of those ported
 function screen(t::Transition)
@@ -353,23 +405,62 @@ function collide!(q, ::IonizedHelium, atoms::Atoms, ion::IonLevels, T, table; kw
     q
 end
 
+# excitation of `level` to the hydrogen-like levels above the last explicit one of its ion, up to ICUP, which is
+# counted as ionization; `b` = 1/kT
+function excite(level::Level, atoms::Atoms, ion::IonLevels, T::Real, b::Real)
+    K = constants()
+    n = level.n
+    total = 0.0
+    for m in atoms.levels[ion.nlast].n+1:ion.icup
+        u = (level.E - K.EH * attract(behaviour(), ion.iz) / m^2) * b
+        0 < u <= EXPONENT_CUT || continue
+        f = m <= TABULATED ? HYDROGENIC_OSCILLATOR[n, m] : HYDROGENIC_OSCILLATOR[n, TABULATED] * (TABULATED / m)^3
+        total += collide(Regemorter(REGEMORTER_GAUNT), T, u, f * (level.g / 2 / n^2))
+    end
+    total
+end
+
+function collide!(q, ::Heavy, atoms::Atoms, ion::IonLevels, T, table; kw...)
+    K = constants()
+    β = K.HK / T
+    b = β / K.PLANCK
+    for (k, t) in enumerate(atoms.transitions)
+        ion.nfirst <= t.lower <= ion.nlast || continue
+        t.collision == 99 && continue                   # a second record of the same pair of levels
+        !isline(t) && t.data.xsection isa InnerShell && continue
+        level = atoms.levels[t.lower]
+        formula, a = decode(Formula, t, level)
+        q[k] = collide(formula, T, t.ν * β, a)
+        isline(t) || (q[k] += excite(level, atoms, ion, T, b))
+    end
+    q
+end
+
+# the rate formulas of an ion
+function classify(ion::IonLevels)
+    ion.atom > 2 && return Heavy()
+    get(SPECIES, (ion.atom, ion.iz)) do
+        throw(ArgumentError("collisional rates of $(ion.label) are not ported"))
+    end
+end
+
 """
     collide(atoms, ne, T; bergfc = 1.0, hcollisions = 0, wnhint) -> Rates
 
 Collisional rates of all transitions of the explicit atoms at electron density `ne` and temperature `T`: subroutine
-`COLIS`. Ported for H⁻, H I, He I and He II, with the collision codes 0 and above of their data files; other ions,
-the special formulas of negative codes, tabulated rates and the hydrogen options `hcollisions` = 1 and 2 throw an
-`ArgumentError`. `wnhint` are the occupation probabilities ([`occupy`](@ref)) of the merged levels.
+`COLIS`. H⁻, H I, He I and He II have formulas of their own. The ions of heavier elements take the general formula
+of the collision code of each transition: Seaton (0), Allen (1) or SIMPLE1 and SIMPLE2 (2, 3) for ionization, and
+Van Regemorter (0, 1), SIMPLE1 and SIMPLE2 (2, 3) or Eissner-Seaton (4) for excitation; their ionization includes
+excitation to the levels above the explicit ones. Special formulas of negative codes, charge transfer, tabulated
+rates, the iron-peak collision strengths and the hydrogen options `hcollisions` = 1 and 2 throw an `ArgumentError`.
+`wnhint` are the occupation probabilities ([`occupy`](@ref)) of the merged levels.
 """
 function collide(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, hcollisions::Integer = 0,
                  wnhint::AbstractVector = first(occupy(ne, T; bergfc)))
     table = Dict((t.lower, t.upper) => k for (k, t) in enumerate(atoms.transitions))
     q = zeros(length(atoms.transitions))
     for ion in atoms.ions
-        species = get(SPECIES, (ion.atom, ion.iz)) do
-            throw(ArgumentError("collisional rates of $(ion.label) are not ported"))
-        end
-        collide!(q, species, atoms, ion, T, table; wnhint, hcollisions)
+        collide!(q, classify(ion), atoms, ion, T, table; wnhint, hcollisions)
     end
     sbf, _, g = balance(atoms, ne, T, wnhint)
     up = q .* ne

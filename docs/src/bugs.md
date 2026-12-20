@@ -25,6 +25,9 @@ the program; see [Design](design.md).
 | the collisional ionization of the merged level of H I has Boltzmann factors of 1, computed with `EH/(1/kT)` (`collide`) | with `EH/kT`: a few percent less |
 | collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
 | the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
+| the excitation of an ion of a heavier element to the levels above the explicit ones, counted as ionization, binds those levels as in a neutral atom (`COLIS`, `collide`) | by the square of the ion's charge: in a converged Mg II model populations change by up to 1.7%, and in a Si II-IV model the temperature by up to 1.6% and some populations fourfold |
+| a line of a heavier element with collision code 0 gets no upward rate, and a downward rate left over from the transition before it; none of the light-element data files of the B-star test has one | Van Regemorter's formula with ḡ = 0.25; `Tlusty208()` throws |
+| where a line has been dropped, Simpson's correction of the quadrature weights carries on through its points (`LINSEL`): 6×10⁻⁵ in the temperature of one iteration of a model with Mg II lines | it ends at them |
 | the derivatives of the rates upward out of a continuum leave out the occupation probability of the upper level (`linearize` in non-LTE) | they keep it, as the rate matrix does |
 | the approximate Stark profile of a He II line with a narrow Doppler core takes the crossover to its wings from whatever was computed before it (`DIVSTR`, `tabulate`): up to 60 per cent in a few profiles, 2 per cent in the mean intensity | its own crossover |
 | the profiles of the lines are computed once, from the model that the iterations start with (`converge`): recomputing them changes the converged `hhe35nl` model by up to 0.5% in temperature and densities and 33% in some populations | from every model |
@@ -55,7 +58,7 @@ the program; see [Design](design.md).
 | LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
 | Accretion disks | the corrections of the heights with `hydrocorr ≠ 0`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
-| Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
+| Collisional rates | the special formulas of negative collision codes, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the iron-peak collision strengths (code 9), the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator; convection and microturbulence |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |

@@ -179,8 +179,10 @@ radiative = irradiate(Feautrier(), spec, atoms, model, freq; kw...)   # radiativ
 pop = populate(atoms, abund, model, radiative; kw...)                 # statistical equilibrium, (level, depth)
 ```
 
-`collide` is `COLIS` for H⁻, H I, He I and He II, with the collision codes of the data files that TLUSTY's He and H
-model atoms use (including the Berrington-Kingston fits and the averaged levels of He I).
+`collide` is `COLIS`. H⁻, H I, He I and He II have formulas of their own, with the collision codes that TLUSTY's He
+and H model atoms use (including the Berrington-Kingston fits and the averaged levels of He I). The ions of heavier
+elements take the general formula that the data file names for each transition: Seaton, Van Regemorter,
+Eissner-Seaton, Allen and the two SIMPLE forms.
 
 `irradiate` solves the transfer equation for the populations of the model and gives the radiative rates that are
 preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = 0`.

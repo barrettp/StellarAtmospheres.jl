@@ -1347,6 +1347,19 @@ end
     end
 end
 
+@testset "Weights around a dropped line" begin
+    # nine points in decreasing frequency, the last a line's: it lies between the second and third continuum points
+    ν = [9.0, 8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 7.0]
+    order = [1, 2, 9, 3, 4, 5, 6, 7, 8]
+    wch = zeros(9)
+    kept = [trues(8); false]
+    weights(b) = behaviour(() -> StellarAtmospheres.reweigh!(zeros(9), ν, wch, order, 8, kept), b)
+    stopped, carried = weights(Corrected()), weights(Tlusty208())
+    @test stopped[9] == carried[9] == 0
+    @test stopped ≈ [1 / 2, 3 / 2, 3 / 2, 5 / 6, 4 / 3, 2 / 3, 4 / 3, 1 / 3, 0] rtol = 1e-6
+    @test carried ≈ [1 / 4, 2, 8 / 3, 1 / 36, 16 / 9, 2 / 9, 16 / 9, 1 / 9, 0] rtol = 1e-6     # on through the dropped point
+end
+
 @testset "Frequency sums" begin
     spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
     a = assemble(spec; dir = REF, kw...)
@@ -1644,6 +1657,55 @@ end
         a = atoms["hhe35nc.5"]
         @test_throws ArgumentError collide(a, 1e14, 3e4; hcollisions = 1)
         @test_throws ArgumentError collide(a, 1e14, 2e6)
+    end
+end
+
+@testset "Collision rates of heavier elements" begin
+    # a made-up Mg I and Mg II whose transitions take every general formula
+    ref = collisions(joinpath(REF, "metals", "collisions.txt"))
+    spec, kw = read(joinpath(REF, "metals", "toy.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    index(l, u) = findfirst(t -> t.lower == l && t.upper == u, a.transitions)
+    element(t) = a.ions[t.ion].atom
+
+    @testset "against TLUSTY: T = $(round(Int, b.T))" for b in ref
+        r = collide(a, b.ne, b.T)
+        @test length(b.rows) == count(t -> element(t) == 12, a.transitions)
+        k = [index(Int(row[1]), Int(row[2])) for row in b.rows]
+        @test sort!(unique(a.transitions[i].collision for i in k)) == 0:4
+        @test all(isapprox.(r.up[k], [row[3] for row in b.rows]; rtol = 1e-11))
+        @test all(isapprox.(r.down[k], [row[4] for row in b.rows]; rtol = 1e-11))
+    end
+
+    b = first(ref)
+
+    @testset "corrected behaviour: the charge that binds the upper levels" begin
+        old = collide(a, b.ne, b.T)
+        new = behaviour(() -> collide(a, b.ne, b.T), Corrected())
+        for (k, t) in enumerate(a.transitions)
+            element(t) == 12 || continue
+            if a.ions[t.ion].iz == 2 && !StellarAtmospheres.isline(t)    # Mg II: more excitation into the upper levels
+                @test new.up[k] > old.up[k]
+            else                                                        # the neutral ion and the lines are as before
+                @test new.up[k] ≈ old.up[k] rtol = 1e-6
+            end
+        end
+    end
+
+    @testset "a line with collision code 0" begin
+        t = a.transitions[index(40, 41)]
+        zeroth = StellarAtmospheres.Transition(t.ion, t.lower, t.upper, t.mode, t.f, t.σ₀, t.c₀, 0, t.ν, t.νcut,
+                                               t.points, t.profile, t.exact, t.sampling, t.data)
+        @test_throws ArgumentError StellarAtmospheres.decode(StellarAtmospheres.Formula, zeroth, a.levels[40])
+        formula, f = behaviour(() -> StellarAtmospheres.decode(StellarAtmospheres.Formula, zeroth, a.levels[40]), Corrected())
+        @test formula == StellarAtmospheres.Regemorter(0.25) && f == t.f
+    end
+
+    @testset "what is not ported: code $code" for code in (-1, 5, 9, 10, 1000)
+        t = a.transitions[index(40, 44)]
+        other = StellarAtmospheres.Transition(t.ion, t.lower, t.upper, t.mode, t.f, t.σ₀, t.c₀, code, t.ν, t.νcut,
+                                              t.points, t.profile, t.exact, t.sampling, t.data)
+        @test_throws ArgumentError StellarAtmospheres.decode(StellarAtmospheres.Formula, other, a.levels[40])
     end
 end
 

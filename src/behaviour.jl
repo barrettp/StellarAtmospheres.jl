@@ -3,8 +3,8 @@
 # Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
 # `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee` (disk.jl) and `project` and `hold`
 # (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude` and `oppose` (equilibrium.jl), and
-# `store`, `reckon`, `recount` and
-# `redirect` below.
+# `halts` (frequencies.jl), and `store`,
+# `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
@@ -31,6 +31,11 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   instead of `EH/kT`, and so are 1;
 - collisional excitation of hydrogen into the merged level also counts as ionization;
 - the collisional rate into an averaged n = 2 level of He I is taken from the ground state, whatever the lower level;
+- in the excitation of an ion of a heavier element to the levels above the explicit ones, those levels are bound as
+  in a neutral atom, whatever the charge of the ion;
+- a line of a heavier element with collision code 0 has no upward rate and takes a downward rate left over from the
+  transition before it; this is not reproduced, and such a line throws an `ArgumentError`;
+- where a line has been dropped, Simpson's correction of the quadrature weights carries on through its points;
 - for a disk, the largest line frequency and the switch-off of the molecular opacities of hot stars are decided before
   its effective temperature is known, as if it were 0;
 - the surface Eddington factor of the grey disk model is computed with 0.57753 in place of 1/√3;
@@ -57,7 +62,9 @@ The default. Sc II has its own table; values keep double precision; the pressure
 charge scaling is applied once to a cross-section at threshold, so that a continuum without a threshold takes that of
 the one before it unchanged; the pseudo-continuum of a hydrogen level above the third ends at the edge of its own
 transition; the Boltzmann factors of the merged level use `EH/kT`; excitation into the merged level is counted once;
-the rate into an averaged n = 2 level of He I is from its own lower level; the defaults that depend on the effective
+the rate into an averaged n = 2 level of He I is from its own lower level; the upper levels of an ion are bound by
+its charge; a line with collision code 0 takes Van Regemorter's formula with ḡ = 0.25; Simpson's correction of the weights
+ends at the points of a line, dropped or not; the defaults that depend on the effective
 temperature of a disk use it; the grey disk model uses 1/√3 throughout; a given `Tdisk` makes it isothermal; the
 linearized hydrostatic equilibrium of a disk has all its terms; the law of the viscosity is that of the place where it
 is evaluated; the heights are replaced up to the first depth at which they do not increase, and count the radiative
@@ -114,3 +121,12 @@ recount(::Corrected, q::Real) = zero(q)
 "The states that the rate into an averaged He I level of principal quantum number `n` is taken from, for `from`."
 redirect(::Tlusty208, from, n::Integer) = n == 2 ? (1,) : from
 redirect(::Corrected, from, n::Integer) = from
+
+"The square of the charge that binds the upper levels of an ion whose outer electron sees the charge `z`."
+attract(::Tlusty208, z::Integer) = 1
+attract(::Corrected, z::Integer) = z^2
+
+"The least Gaunt factor `ḡ` of a line with collision code 0."
+admit(::Corrected, ḡ::Real) = ḡ
+admit(::Tlusty208, ::Real) =
+    throw(ArgumentError("TLUSTY 208 gives no upward rate to a line with collision code 0, which is not reproduced"))
