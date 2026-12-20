@@ -33,7 +33,7 @@ result.model                                                # the converged mode
 ## Status
 
 On the hydrogen-helium test case, models in LTE, in non-LTE with continua and in non-LTE with lines converge and agree
-with TLUSTY. For accretion disks the LTE-grey model of an annulus is implemented, not yet the iterations that follow it.
+with TLUSTY. For accretion disks the LTE-grey model of an annulus and its first correction are implemented, not yet the iterations.
 Convection in the linearized equations and spectrum synthesis are not implemented yet.
 
 ## Documentation

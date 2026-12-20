@@ -12,8 +12,8 @@ spectrum-synthesis program Synspec.
 | Solution of the transfer equation, with the opacity of continua and lines | works |
 | Complete linearization to a converged model, LTE and non-LTE with continua and lines, without convection | works |
 | Non-LTE lines: opacity, line selection, radiative rates, statistical equilibrium, and the linearized equations and their solution | works |
-| Accretion disks: the quantities of an annulus, the frequency grid, the LTE-grey model and its radiation field | works |
-| Accretion disks beyond the LTE-grey model, and spectrum synthesis | not implemented |
+| Accretion disks: the quantities of an annulus, the frequency grid, the LTE-grey model, its radiation field and its linearized equations | works |
+| Accretion disks iterated to a converged model, and spectrum synthesis | not implemented |
 
 The linearized equations include the opacity of the lines on the grid and its derivatives.
 

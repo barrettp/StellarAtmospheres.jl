@@ -62,7 +62,7 @@ Base.show(io::IO, e::Equilibrium) =
 
 # The derivatives dS (variable, depth) of the source function at one frequency, with the corrections of the improved
 # boundary conditions, and at the lower boundary those with respect to the depth above, which `dS₋` receives.
-function derive!(dS, dS₋, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, Λ, q₀, dχ, dη)
+function derive!(dS, dS₋, boundary::Boundary, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, Λ, q₀, dχ, dη)
     nd = length(m)
     for id in 1:nd
         S = η[id] / χ[id]
@@ -79,6 +79,15 @@ function derive!(dS, dS₋, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, Λ, q₀, d�
     end
 
     fill!(dS₋, 0)
+    improve!(dS, dS₋, boundary, ν, lowerbc, m, T, ρ, wmm, χ, dχ)
+end
+
+# the corrections of the derivatives at the lower boundary of a stellar atmosphere, from the diffusion approximation;
+# the central plane of a disk needs none
+improve!(dS, dS₋, ::Midplane, ν, lowerbc, m, T, ρ, wmm, χ, dχ) = dS
+
+function improve!(dS, dS₋, ::Semiinfinite, ν, lowerbc, m, T, ρ, wmm, χ, dχ)
+    nd = length(m)
     h = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
     ∂B = differentiate(planck, ν, T[nd]) * h
     if lowerbc == 1
@@ -249,7 +258,6 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
                  bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
-    spec.object isa Star || throw(ArgumentError("the linearization of accretion disks is not implemented"))
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
     radiationpressure == 1 || throw(ArgumentError("only radiationpressure = 1 is implemented"))
@@ -265,7 +273,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     profiles = supply(profiles, spec, atoms, model, freq; abund, bergfc, kw...)
 o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, profiles, sources...)
     (; χ, η, σ, dχ, dη, σₑ) = o
-    radiation = solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ)
+    boundary = bound(spec.object; kw...)
+    radiation = solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary)
 
     # the Rosseland optical depth, and with it the depths of the two forms of the radiative equilibrium (ROSSTD); TLUSTY
     # takes it from the formal solutions of the lambda iterations, with Thomson scattering
@@ -301,7 +310,8 @@ o = differentiate(atoms, freq, model; bergfc, levels, scattering, bfinterp, prof
         χν, ην, σν = χ[ij, :], max.(η[ij, :], EMISSIVITY_FLOOR), σ[ij, :]
         J, fK, Λ = radiation.J[ij, :], radiation.fK[ij, :], radiation.Λ[ij, :]
         ∂χ, ∂η, q₀, fH = view(dχ, :, :, ij), view(dη, :, :, ij), radiation.q₀[ij], radiation.fH[ij]
-        derive!(dS, dS₋, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ, q₀, ∂χ, ∂η)
+        derive!(dS, dS₋, boundary, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ, q₀,
+                ∂χ, ∂η)
         add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, J, fK, Λ, fH, ∂χ, ∂η, model.elec)
         kinetics === nothing ||
             add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys, (dS, Λ); bergfc, index, profiles)

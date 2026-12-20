@@ -1,12 +1,13 @@
 # The linearized equations of a model and their solution: the blocks of the transfer equation at the linearized
 # frequencies (BRTE), of the hydrostatic and radiative equilibrium (BHE, BRE) and of the charge conservation and the
 # level populations (BPOP; the rate equations of non-LTE are in kinetics.jl), and the correction of the variables
-# (SOLVE). Convection (MATCON) is not included.
+# (SOLVE). A disk has its own hydrostatic equilibrium (BHED), in which the height above the central plane is a variable
+# too, and releases energy by viscosity (VISINI). Convection (MATCON) is not included.
 #
 # The variables at each depth are the mean intensities at the linearized frequencies, the total particle density, the
-# temperature, the electron density and the populations of the linearized levels (of the level groups in non-LTE). A row
-# of a derivative matrix of `Gradient` (temperature, electron density, levels) is thus the variable that many places
-# after the particle density.
+# temperature, the electron density, the populations of the linearized levels (of the level groups in non-LTE) and, for
+# a disk, the height; TLUSTY has the height before the populations. A row of a derivative matrix of `Gradient`
+# (temperature, electron density, levels) is thus the variable that many places after the particle density.
 
 """
     Linearization
@@ -18,7 +19,8 @@ the population of each level or level group of `equilibrium.levels`. The equatio
 linearized frequency, the hydrostatic equilibrium, the radiative equilibrium, the charge conservation and, for each
 population, in LTE the Saha-Boltzmann relation of the level to the reference level of its atom and in non-LTE the rate
 equation of the group. The conservation of the atoms replaces the equation of the reference level of each element.
-`equilibrium` is the [`Equilibrium`](@ref) of the model.
+For a [`Disk`](@ref) the last variable is the height above the central plane, and the last equation its relation to the
+density, dz = -dm / ρ with z = 0 at the central plane. `equilibrium` is the [`Equilibrium`](@ref) of the model.
 """
 struct Linearization{T<:Real,E<:Equilibrium}
     matrix::BlockTridiagonal{T}
@@ -47,16 +49,102 @@ Base.show(io::IO, c::Correction) =
     print(io, "Correction(", size(c.δ, 1), " variables at ", size(c.δ, 2), " depths, largest relative change ",
           maximum(abs, c.change), ")")
 
+const SQRT_PI_HALF = 8.86226925e-1              # √π / 2, the value that BHED uses
+const DIFFERENCE_STEP = 1.01                     # factor of the argument of the numerical derivative of `overlie`
+
 # the frequency that goes with the k-th linearized mean intensity where BRTE compares intensities: TLUSTY takes the
 # k-th frequency of the whole grid instead of that of the point
 pick(::Corrected, ν, points) = ν[points]
 pick(::Tlusty208, ν, points) = ν[eachindex(points)]
 
-# The derivative of the radiative force through the density in the hydrostatic equilibrium at the surface. BHE never
-# sets the switches GN and GP of its density columns, so that TLUSTY, built to keep local variables, leaves the term
-# out.
+# A derivative that TLUSTY, built to keep local variables, leaves out because a variable that it needs has no value
+# yet: BHE and BHED never set the switches GN and GP of their density columns (the radiative force at the surface, and
+# the densities in the height equation of a disk), and BHED sets the place NZD of the height only after its surface row,
+# which therefore lacks that column in the first iteration.
 keep(::Corrected, x) = x
 keep(::Tlusty208, x) = zero(x)
+
+# The column mass that decides which law of the viscosity holds for the fraction of the energy released above the point
+# `mid` halfway to the point `m`: VISINI takes the law of the point.
+decide(::Corrected, m, mid) = mid
+decide(::Tlusty208, m, mid) = m
+
+# The derivative of the column of `overlie` where the surface is at or below the height of the radiative force: BHED takes
+# the value of the function there in place of its derivative, which is -1.
+incline(::Corrected, F) = -one(F)
+incline(::Tlusty208, F) = F
+
+# The depth down to which the heights of `elevate` are replaced, given those at which they fail to increase, from the
+# central plane up: the first of these. PZEVLD goes on to the last depth before the next one, and to the surface if
+# there is none.
+divert(::Corrected, failures) = isempty(failures) ? 0 : first(failures)
+function divert(::Tlusty208, failures)
+    isempty(failures) && return 0
+    length(failures) == 1 ? 1 : failures[2] + 1
+end
+
+# What viscosity does at each depth of a model: the fraction `θ` of the flux that is released above the point halfway to
+# the depth above, the energy released per volume (`TVISC`) and its derivative with respect to the number of heavy
+# particles (`DTVISR`) (VISINI). A stellar atmosphere releases none.
+function dissipate(::Star, model::Model, wmm::AbstractVector; kw...)
+    nd = length(model.dm)
+    (; θ = zeros(nd), heating = zeros(nd), slope = zeros(nd))
+end
+
+function dissipate(disk::Disk, model::Model, wmm::AbstractVector; kw...)
+    a = accrete(disk; kw...)
+    m = model.dm
+    total = m[end]
+    flux = constants().SIG4P * a.teff^4 / total                  # released per unit column mass
+    upper(x) = x <= a.dmvisc * total
+    θ = map(eachindex(m)) do d
+        mid = d == 1 ? m[1] : (m[d] + m[d-1]) / 2
+        first(dissipate(a, mid / total, upper(decide(behaviour(), m[d], mid))))
+    end
+    slope = [flux * last(dissipate(a, m[d] / total, upper(m[d]))) * wmm[d] for d in eachindex(m)]
+    (; θ, heating = slope ./ wmm .* model.dens, slope)
+end
+
+# The variables of the heights above the central plane at the start of an iteration, a row for a disk and none for a
+# stellar atmosphere. In its first `zsymmetry` iterations TLUSTY takes the heights of a disk from the pressure gradient
+# of the model, dP/dm = Q z (PZEVLD), and afterwards from the density, dz = -dm / ρ.
+elevate(::Star, model::Model, e, w, J, fK, wmm::AbstractVector; kw...) = zeros(0, length(model.dm))
+
+function elevate(disk::Disk, model::Model, e, w, J, fK, wmm::AbstractVector; iteration::Integer, zsymmetry::Integer,
+                 hydrocorr::Integer)
+    hydrocorr == 0 || throw(ArgumentError("corrections of the heights or densities (hydrocorr ≠ 0) are not implemented"))
+    K = constants()
+    m, ρ = model.dm, model.dens
+    nd = length(m)
+    z = zeros(1, nd)
+    if iteration > zsymmetry
+        for d in nd-1:-1:1
+            z[d] = z[d+1] + (m[d+1] - m[d]) / 2 * (1 / ρ[d+1] + 1 / ρ[d])
+        end
+        return z
+    end
+
+    P = [(ρ[d] / wmm[d] + model.elec[d]) * K.BOLTZMANN * model.temp[d] for d in 1:nd]        # gas pressure
+    # the heights halfway between the points, from the gradient of the gas and the radiation pressure
+    half = zeros(nd)
+    for d in 2:nd
+        force = e.hydrostatic.value[d]
+        for k in eachindex(w)
+            force += w[k] * (fK[k, d] * J[k, d] - fK[k, d-1] * J[k, d-1])
+        end
+        half[d] = (P[d] - P[d-1] + store(behaviour(), K.PCK) * force) / (m[d] - m[d-1]) / weigh(disk)
+    end
+    # the heights at the points whose means with those above and below are these, from the central plane up
+    for d in nd-1:-1:1
+        z[d] = 2 * half[d+1] - z[d+1]
+    end
+    # where these do not increase upwards, the means of the neighbouring halfway heights take their place
+    top = divert(behaviour(), [d for d in nd-1:-1:1 if z[d] <= z[d+1]])
+    for d in 1:top
+        z[d] = d == 1 ? half[2] : (half[d] + half[d+1]) / 2
+    end
+    z
+end
 
 # add to row k of the block X of depth d the derivatives with respect to the quantities at depth j: a times those of
 # the extinction and e times those of the emissivity and the electron scattering, and r, the derivative of the density
@@ -120,7 +208,18 @@ function transfer!(M::BlockTridiagonal, b, k, p)
         b[k, d] = β + J[d] - S
     end
 
-    # the lower boundary, with the diffusion approximation for the incoming radiation
+    terminate!(p.boundary, M, b, k, p)
+end
+
+# the lower boundary of a stellar atmosphere, with the diffusion approximation for the incoming radiation
+function terminate!(::Semiinfinite, M::BlockTridiagonal, b, k, p)
+    m, ρ, wmm, T = p.m, p.ρ, p.wmm, p.T
+    nd = length(m)
+    ν = p.ν[k]
+    J, fK = view(p.J, k, :), view(p.fK, k, :)
+    χ, η, σ = view(p.χ, k, :), view(p.η, k, :), view(p.σ, k, :)
+    ω(d) = χ[d] / ρ[d]
+    source(d) = (η[d] + σ[d] * J[d]) / χ[d]
     ω₋, ω₀ = ω(nd - 1), ω(nd)
     Δτ = (ω₀ + ω₋) * (m[nd] - m[nd-1]) / 2
     γ = (fK[nd] * J[nd] - fK[nd-1] * J[nd-1]) / Δτ
@@ -143,25 +242,81 @@ function transfer!(M::BlockTridiagonal, b, k, p)
     nothing
 end
 
-# the hydrostatic equilibrium, the row of the particle density (BHE)
-function press!(M::BlockTridiagonal, b, p, e::Equilibrium, grav)
-    K = constants()
-    m, ρ, T, N, wmm = p.m, p.ρ, p.T, p.N, p.wmm
-    nd, nf = length(m), p.nf
-    row = nf + 1
-    H = e.hydrostatic
-    temp, elec = row + TEMPERATURE_ROW, row + ELECTRON_ROW      # the columns of T and nₑ
+# the central plane of a disk, through which no flux passes
+function terminate!(::Midplane, M::BlockTridiagonal, b, k, p)
+    m, ρ, wmm = p.m, p.ρ, p.wmm
+    nd = length(m)
+    J, fK = view(p.J, k, :), view(p.fK, k, :)
+    χ, η, σ = view(p.χ, k, :), view(p.η, k, :), view(p.σ, k, :)
+    ω₋, ω₀ = χ[nd-1] / ρ[nd-1], χ[nd] / ρ[nd]
+    Δτ = (ω₀ + ω₋) * (m[nd] - m[nd-1]) / 2
+    γ = (fK[nd] * J[nd] - fK[nd-1] * J[nd-1]) / Δτ
+    S = (η[nd] + σ[nd] * J[nd]) / χ[nd]
+    β = Δτ / 2 * (J[nd] - S)
+    b2 = Δτ / 2 / χ[nd]
+    c1 = (γ - β) / (ω₀ + ω₋)
+    a1, b1 = c1 / ρ[nd-1], c1 / ρ[nd]
+    couple!(M.A, k, nd, nd - 1, a1, 0.0, ω₋ * wmm[nd-1] * a1, p)
+    couple!(M.B, k, nd, nd, b1 - b2 * S, b2, ω₀ * wmm[nd] * b1, p)
+    M.A[k, k, nd] = fK[nd-1] / Δτ
+    M.B[k, k, nd] = -fK[nd] / Δτ - Δτ / 2 * (1 - σ[nd] / χ[nd])
+    b[k, nd] = γ + β
+    nothing
+end
 
-    # the surface: the weight of the first cell against the gas pressure and the radiative force
-    x1 = K.PCK / ρ[1]
-    force = H.value[1]
-    dforce = H.B[:, 1]
-    for k in 1:nf
+# the radiative force on the matter at the surface, of the frequencies of the sums and of the linearized ones, and its
+# derivatives
+function drive(p, e::Equilibrium)
+    force = e.hydrostatic.value[1]
+    dforce = e.hydrostatic.B[:, 1]
+    for k in 1:p.nf
         flux = p.w[k] * p.fH[k] * p.J[k, 1]
         force += flux * p.χ[k, 1]
         for x in axes(p.dχ, 1)
             dforce[x] += flux * p.dχ[x, 1, k]
         end
+    end
+    force, dforce
+end
+
+# the hydrostatic equilibrium between the depths d - 1 and d, where the gravity is `grav`
+function weigh!(M::BlockTridiagonal, b, d, p, e::Equilibrium, grav)
+    K = constants()
+    m, T, N = p.m, p.T, p.N
+    row = p.nf + 1
+    temp = row + TEMPERATURE_ROW
+    H = e.hydrostatic
+    force = H.value[d]
+    for k in 1:p.nf
+        force += (p.fK[k, d] * p.J[k, d] - p.fK[k, d-1] * p.J[k, d-1]) * p.w[k]
+        M.A[row, k, d] = -K.PCK * p.w[k] * p.fK[k, d-1]
+        M.B[row, k, d] = K.PCK * p.w[k] * p.fK[k, d]
+    end
+    for x in axes(p.dχ, 1)
+        M.A[row, row+x, d] = K.PCK * H.A[x, d]
+        M.B[row, row+x, d] = K.PCK * H.B[x, d]
+    end
+    M.A[row, row, d] = -K.BOLTZMANN * T[d-1]
+    M.B[row, row, d] = K.BOLTZMANN * T[d]
+    M.A[row, temp, d] -= K.BOLTZMANN * N[d-1]
+    M.B[row, temp, d] += K.BOLTZMANN * N[d]
+    b[row, d] = grav * (m[d] - m[d-1]) - K.BOLTZMANN * (T[d] * N[d] - T[d-1] * N[d-1]) - K.PCK * force
+    nothing
+end
+
+# the hydrostatic equilibrium, the row of the particle density, of a stellar atmosphere (BHE)
+function press!(M::BlockTridiagonal, b, p, e::Equilibrium, star::Star)
+    K = constants()
+    m, ρ, T, N, wmm = p.m, p.ρ, p.T, p.N, p.wmm
+    nd = length(m)
+    row = p.nf + 1
+    temp, elec = row + TEMPERATURE_ROW, row + ELECTRON_ROW      # the columns of T and nₑ
+    grav = weigh(star)
+
+    # the surface: the weight of the first cell against the gas pressure and the radiative force
+    x1 = K.PCK / ρ[1]
+    force, dforce = drive(p, e)
+    for k in 1:p.nf
         M.B[row, k, 1] = x1 * p.w[k] * p.fH[k] * p.χ[k, 1]
     end
     rtn = keep(behaviour(), x1 * wmm[1] / ρ[1] * force)
@@ -174,27 +329,78 @@ function press!(M::BlockTridiagonal, b, p, e::Equilibrium, grav)
     b[row, 1] = grav - K.BOLTZMANN * T[1] * N[1] / m[1] - x1 * force
 
     for d in 2:nd
-        force = H.value[d]
-        for k in 1:nf
-            force += (p.fK[k, d] * p.J[k, d] - p.fK[k, d-1] * p.J[k, d-1]) * p.w[k]
-            M.A[row, k, d] = -K.PCK * p.w[k] * p.fK[k, d-1]
-            M.B[row, k, d] = K.PCK * p.w[k] * p.fK[k, d]
+        weigh!(M, b, d, p, e, grav)
+    end
+    nothing
+end
+
+# the column mass, in units of ρ times the scale height, above a surface x scale heights over the height of the
+# radiative force, and its derivative with respect to x, by a difference of 1%
+function overlie(x::Real)
+    column(x) = x < SURFACE_SWITCH ? SQRT_PI_HALF * exp(x * x) * erfc(x) : (1 - 0.5 / x / x) / x / 2
+    F, F₊ = column(x), column(x * DIFFERENCE_STEP)
+    F, x > 0 ? (F₊ - F) / ((DIFFERENCE_STEP - 1) * x) : incline(behaviour(), F₊)
+end
+
+# The hydrostatic equilibrium of a disk, in which the gravity Q z grows with the height z above the central plane (BHED).
+# At the surface the first column mass is that of the layer above in equilibrium (Hubeny 1990, eq. 4.19; `ibche = 1`),
+# and below it the gravity between two depths is that at the mean of their heights.
+function press!(M::BlockTridiagonal, b, p, e::Equilibrium, disk::Disk)
+    K = constants()
+    m, ρ, T, N, z = p.m, p.ρ, p.T, p.N, p.z
+    nd = length(m)
+    row, zrow = p.nf + 1, size(b, 1)
+    temp = row + TEMPERATURE_ROW
+    Q = weigh(disk)
+
+    force, dforce = drive(p, e)
+    c = K.PCK / Q
+    zrad = c * force / ρ[1]                                     # the height of the radiative force
+    h = sqrt(2 * K.BOLTZMANN * N[1] * T[1] / ρ[1] / Q)          # the scale height of the gas
+    F, slope = overlie(max((z[1] - zrad) / h, 0.0))
+    column = ρ[1] * h * F
+    s = ρ[1] * slope                                            # -∂column/∂zrad
+    for k in 1:p.nf
+        M.B[row, k, 1] = -c * slope * p.w[k] * p.fH[k] * p.χ[k, 1]
+    end
+    for x in axes(p.dχ, 1)
+        M.B[row, row+x, 1] = -c * slope * dforce[x]
+    end
+    M.B[row, row, 1] = (column + zrad * s) / N[1]
+    M.B[row, temp, 1] += (column - s * z[1] + s * zrad) / 2 / T[1]
+    M.B[row, zrow, 1] = p.iteration == 1 ? keep(behaviour(), s) : s
+    b[row, 1] = m[1] - column
+
+    for d in 2:nd
+        weigh!(M, b, d, p, e, Q * (z[d] + z[d-1]) / 2)
+        M.A[row, zrow, d] = M.B[row, zrow, d] = -Q * (m[d] - m[d-1]) / 2
+    end
+    stack!(M, b, p)
+end
+
+# The heights of a disk, the last row: dz = -dm / ρ between two depths, and z = 0 at the central plane
+function stack!(M::BlockTridiagonal, b, p)
+    m, ρ, wmm, z = p.m, p.ρ, p.wmm, p.z
+    nd = length(m)
+    number, zrow = p.nf + 1, size(b, 1)
+    elec = number + ELECTRON_ROW
+    for d in 1:nd
+        M.B[zrow, zrow, d] = 1
+        d < nd || continue
+        half = (m[d+1] - m[d]) / 2
+        M.C[zrow, zrow, d] = -1
+        for (X, j) in ((M.B, d), (M.C, d + 1))
+            r = keep(behaviour(), wmm[j] * half / ρ[j]^2)
+            X[zrow, number, d] = r
+            X[zrow, elec, d] = -r
         end
-        for x in axes(p.dχ, 1)
-            M.A[row, row+x, d] = K.PCK * H.A[x, d]
-            M.B[row, row+x, d] = K.PCK * H.B[x, d]
-        end
-        M.A[row, row, d] = -K.BOLTZMANN * T[d-1]
-        M.B[row, row, d] = K.BOLTZMANN * T[d]
-        M.A[row, temp, d] -= K.BOLTZMANN * N[d-1]
-        M.B[row, temp, d] += K.BOLTZMANN * N[d]
-        b[row, d] = grav * (m[d] - m[d-1]) - K.BOLTZMANN * (T[d] * N[d] - T[d-1] * N[d-1]) - K.PCK * force
+        b[zrow, d] = z[d+1] - z[d] + half / ρ[d] + half / ρ[d+1]
     end
     nothing
 end
 
 # the radiative equilibrium, the row of the temperature, in its integral and differential forms (BRE)
-function heat!(M::BlockTridiagonal, b, p, e::Equilibrium, teff)
+function heat!(M::BlockTridiagonal, b, p, e::Equilibrium, teff, viscous)
     K = constants()
     m, ρ, wmm = p.m, p.ρ, p.wmm
     nd, nf = length(m), p.nf
@@ -206,11 +412,13 @@ function heat!(M::BlockTridiagonal, b, p, e::Equilibrium, teff)
 
     for d in 1:nd
         reint, redif = e.reint[d], e.redif[d]
-        b[row, d] = reint * I.value[d] - redif * D.value[d]
+        b[row, d] = reint * (I.value[d] - viscous.heating[d]) - redif * D.value[d]
         if reint > 0
             for x in xs
                 M.B[row, number+x, d] += reint * I.B[x, d]
             end
+            M.B[row, number, d] += reint * viscous.slope[d]
+            M.B[row, elec, d] -= reint * viscous.slope[d]
             for k in 1:nf
                 w = p.w[k]
                 J = p.J[k, d]
@@ -224,7 +432,7 @@ function heat!(M::BlockTridiagonal, b, p, e::Equilibrium, teff)
             end
         end
         redif > 0 || continue
-        b[row, d] += K.SIG4P * teff^4 * redif
+        b[row, d] += K.SIG4P * teff^4 * (1 - viscous.θ[d]) * redif
         if d == 1
             for k in 1:nf
                 wf = p.w[k] * p.fH[k] * redif
@@ -410,46 +618,55 @@ end
 
 The linearized equations of the `model`: the transfer equation at the linearized frequencies, the hydrostatic and
 radiative equilibrium, the charge conservation and the level populations (subroutines `MATGEN`, `BRTE`, `BHE`, `BRE`
-and `BPOP` of TLUSTY in its first iteration), with the rate equations of the level groups for a non-LTE `spec`. The
-lines with points on the grid count in all of these, with the profiles of the model unless `profiles` gives them, as in
+and `BPOP` of TLUSTY), with the rate equations of the level groups for a non-LTE `spec`, and for a disk `BHED` and the
+viscous heating of `VISINI`. The lines with points on the grid count in all of these, with the profiles of the model unless `profiles` gives them, as in
 [`integrate`](@ref). [`solve`](@ref) gives the corrections of the model.
 
 The keywords are those of [`integrate`](@ref), `radzero` (a mean intensity below this fraction of the largest
 ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity, which must be zero, and for the rate equations
 `hcollisions`, `popzero` (a level group below this fraction of the atoms of its element is left unchanged) and
 `removed` (the levels emptied at every depth: a group of only such levels is zero and takes no correction).
+
+For a disk the heights in `ψ` are computed from the model, as TLUSTY does before each iteration (`PZEVLD`): in the
+first `zsymmetry` iterations (`iteration` is the number of this one) from the gradient of the gas and radiation
+pressure, afterwards from the density.
+
 Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the frequencies that
 TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    radzero::Real = 1e-20, ξ::Real = 0.0, bergfc::Real = 1.0, hcollisions::Integer = 0,
-                   popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, kw...)
+                   popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
+                   zsymmetry::Integer = 9, hydrocorr::Integer = 0, kw...)
     ξ == 0 || throw(ArgumentError("microturbulence is not implemented in the linearized equations"))
-    o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, kw...)
+    o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, zsymmetry, kw...)
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
     wmm = abund.wmm[1:nd]
     N = model.dens ./ wmm .+ model.elec
+    w, J, fK = freq.w[points], radiation.J[points, :], radiation.fK[points, :]
+    z = elevate(spec.object, model, e, w, J, fK, wmm; iteration, zsymmetry, hydrocorr)
     p = (; nf, m = model.dm, T = model.temp, ρ = model.dens, ne = model.elec, popul = model.popul, wmm, N,
-         ν = freq.ν[points], w = freq.w[points], J = radiation.J[points, :], fK = radiation.fK[points, :],
+         z = vec(z), iteration, boundary = bound(spec.object; zsymmetry),
+         ν = freq.ν[points], w, J, fK,
          fH = radiation.fH[points], fHlower = radiation.fHlower[points], q₀ = radiation.q₀[points],
          χ = o.χ[points, :], η = o.η[points, :], σ = o.σ[points, :], dχ = o.dχ[:, :, points],
          dη = o.dη[:, :, points], σₑ = o.σₑ[points])
 
-    n = nf + 1 + FIXED_ROWS + length(levels)
+    ψ = vcat(p.J, N', model.temp', model.elec', gather(model.popul, levels), z)
+    spec.lte || vanish!(ψ, levels, removed, nf + 1 + FIXED_ROWS)
+    n = size(ψ, 1)
     M, b = BlockTridiagonal(n, nd), zeros(n, nd)
     for k in 1:nf
         transfer!(M, b, k, p)
     end
     silence!(M, b, p, pick(behaviour(), freq.ν, points), radzero)
-    press!(M, b, p, e, weigh(spec.object))
-    heat!(M, b, p, e, spec.object.teff)
+    press!(M, b, p, e, spec.object)
+    heat!(M, b, p, e, emit(spec.object), dissipate(spec.object, model, wmm; kw...))
     for d in 1:nd
         constrain!(M, b, d, p, atoms, abund, levels, e.kinetics; bergfc, hcollisions, popzero, removed)
     end
 
-    ψ = vcat(p.J, N', model.temp', model.elec', gather(model.popul, levels))
-    spec.lte || vanish!(ψ, levels, removed, nf + 1 + FIXED_ROWS)
     Linearization(M, b, ψ, e)
 end
 
@@ -496,9 +713,10 @@ function solve(l::Linearization; overrelax::Real = 1.0, limitglobal::Real = 10.0
     δ = scale .* (M \ l.rhs)
     change = map((δ, ψ) -> ψ > 0 ? δ / ψ : zero(δ), δ, l.ψ)
     number = length(l.equilibrium.points) + 1
+    populations = number .+ FIXED_ROWS .+ eachindex(l.equilibrium.levels)
     ψ = similar(l.ψ)
     for d in axes(ψ, 2), x in axes(ψ, 1)
-        c = x > number + ELECTRON_ROW ? overrelax * change[x, d] : change[x, d]
+        c = x in populations ? overrelax * change[x, d] : change[x, d]
         limit = x == number + TEMPERATURE_ROW ? limittemp :
                 x == number || x == number + ELECTRON_ROW ? limitdensity : limitglobal
         ψ[x, d] = l.ψ[x, d] * (1 + bound(bound(c, limitglobal), limit))

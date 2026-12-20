@@ -99,6 +99,15 @@ end
 Base.show(io::IO, a::Annulus) = print(io, "Annulus(teff = ", round(a.teff; digits = 1), " K, gravity = ",
     round(a.gravity; sigdigits = 4), " s⁻², mass = ", round(a.mass; sigdigits = 4), " g cm⁻²)")
 
+# The viscous dissipation of an annulus at the column mass x, in units of that to the central plane: the fraction of the
+# energy released above, and its derivative with respect to x. `upper` chooses the law above `dmvisc` or below it.
+function dissipate(a::Annulus, x::Real, upper::Bool)
+    f, d = a.fractv, a.dmvisc
+    upper && return (1 - f) * (x / d)^(a.ζ₁ + 1), (1 - f) * (a.ζ₁ + 1) / d^(a.ζ₁ + 1) * x^a.ζ₁
+    below = d^(a.ζ₀ + 1)
+    (1 - f) + f * (x^(a.ζ₀ + 1) - below) / (1 - below), f * (a.ζ₀ + 1) / (1 - below) * x^a.ζ₀
+end
+
 # the column mass to the central plane for the viscosity parameter α, by Newton's method (COLUMN)
 function estimate(α, M, Ṁ, r, teff, Q, fractv, inner)
     K = constants()

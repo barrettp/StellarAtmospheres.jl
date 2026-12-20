@@ -11,7 +11,7 @@ the program; see [Design](design.md).
 | `Tlusty208()` | `Corrected()` |
 | :--- | :--- |
 | Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
-| cross-sections and scattering and molecular opacities are rounded to single precision | double precision |
+| cross-sections, scattering and molecular opacities and the 4π/c of the heights of a disk (`PZEVLD`) are rounded to single precision | double precision |
 | the middle Simpson weight of the frequency grid uses the single-precision `4./3.` | double precision |
 | a merged superline has its first point twice and its ends at its limits, because `0.99999999` is a single-precision literal (`sample`) | just inside its limits |
 | on a frequency grid without edges or lines (`ntail ≤ 0`), Simpson's correction of the weights goes over the grid twice and one point past its end | once |
@@ -33,6 +33,11 @@ the program; see [Design](design.md).
 | for a disk, the largest line frequency (`frlmax`) is set, and the H₂⁺ and other molecular opacities of hot stars are kept, as if its effective temperature were 0, which it is until `INPDIS` has run; lines above 3.288×10¹⁵ Hz, such as the Lyman lines of He II, are left out | set from the disk's temperature |
 | the grey disk model divides the surface Eddington factor by 0.57753 where the other terms have 0.57735 for 1/√3 | 1/√3 in all |
 | the grey disk model corrects its temperatures although `Tdisk` gives them, and ends in not-a-numbers | isothermal |
+| the linearized height equation of a disk has no derivatives with respect to the densities, because `BHED` never sets two of its switches (`linearize`) | included |
+| in the first iteration the surface row of a disk has no derivative with respect to the height, because `BHED` sets the place of that column after the row | included |
+| the viscosity of a disk takes the law (`zeta0` or `zeta1`) of the depth, evaluated halfway to the depth above (`VISINI`) | the law of that halfway point |
+| where the surface of a disk is at or below the height of its radiative force, `BHED` takes the value of the column function for its derivative | the derivative, -1 |
+| heights of a disk that do not increase upwards are replaced from the first such depth, counted from the central plane, up to the last one before the second, or to the surface if there is no second (`PZEVLD`) | up to the first |
 
 ## Not yet ported
 
@@ -46,7 +51,7 @@ the program; see [Design](design.md).
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, opacity sampling |
 | LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, turbulent pressure, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
-| Accretion disks | the linearized equations and the iterations to a converged model, line profiles, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
+| Accretion disks | the iterations to a converged model, the corrections of the heights with `hydrocorr ≠ 0`, line profiles, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
 | Collisional rates | ions other than H⁻, H I, He I and He II, the special formulas of negative collision codes, tabulated rates, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator; convection and microturbulence |
