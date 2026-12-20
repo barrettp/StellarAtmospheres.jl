@@ -57,9 +57,9 @@ the program; see [Design](design.md).
 | :--- | :--- |
 | Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
 | Equation of state | the molecular equilibrium of `ifmol > 0`, elements above zinc, the Opacity Project fractions |
-| Level populations | levels of iron-peak superlevels (`Superlevel`) |
-| Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15) and the iron superlevels (`Precomputed`, `ibf` 50 to 99); evaluating one of these, or a user-defined or unknown switch, throws |
-| Frequency grid | lines with opacity distribution functions (mode 3 or 4, either sign), the grids of opacity-table and opacity-sampling models (`ioptab > 0`), the iron lines of opacity sampling (mode 3 or 4, `ispodf ≥ 1`), lines with Compton scattering |
+| Level populations | the occupation probabilities of iron-peak superlevels (`Superlevel`) outside LTE |
+| Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
+| Frequency grid | lines with opacity distribution functions (mode 3 or 4, either sign), the grids of opacity-table and opacity-sampling models (`ioptab > 0`), the iron lines of opacity sampling (mode 3 or 4, `ispodf ≥ 1`; without sampling they have no points, as in TLUSTY), lines with Compton scattering |
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling |
 | LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |

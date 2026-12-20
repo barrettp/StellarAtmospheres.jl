@@ -78,6 +78,10 @@ populations. With opacity sampling the H-He chain takes 11, 30 and 28, and agree
 and 4e-6 in populations; silicon with its lines takes 29 iterations, with `ξ = 2` too, and agrees to 3e-6 in temperature
 and densities and 2e-5 in the populations.
 
+With Fe III to V at 20000 K (the superlevels with pre-calculated cross-sections, 175 levels), the LTE stage takes 19
+iterations as TLUSTY, with the same largest changes to three digits, and its model agrees to 5e-7 in temperature, densities
+and populations. The cross-sections agree with TLUSTY's to 2e-7, its single precision, and the Rosseland opacity to 3e-9.
+
 The run with all 137 lines takes 28 iterations
  as in TLUSTY, with the same largest changes to the three digits of its
 log. From the specification alone, `converge` runs the three stages in 11, 20 and 28 iterations, and the model with

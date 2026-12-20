@@ -123,6 +123,11 @@ function absorb(xsection::Helium, g::Real, n::Integer, ν::Real)
     throw(ArgumentError("inconsistent He I level: n = $n, statistical weight $gi"))
 end
 
+# whether a cross-section is cut off at the edge of its transition: the tables of iron levels (`SIGAVE`) have their own
+# onset, below the energy of the level
+below(::XSection) = true
+below(::Precomputed) = false
+
 """
     absorb(atoms, itr, ν, mode = 0) -> σ
 
@@ -131,15 +136,15 @@ Photoionization cross-section in cm² of the bound-free transition number `itr` 
 pseudo-continuum levels (`|mode| = 5` or 15 in the transition). The cross-section is the one that the data file
 selects, an [`XSection`](@ref) of the transition: the hydrogenic expressions, the fits of Peach, Henry, Butler,
 Verner and DETAIL, the tables, Werner's Gaunt factors, the H⁻ cross-section and the He I cross-sections. The Opacity
-Project fits of `OpacityProject`, which need the file `RBF.DAT`, the inner-shell cross-sections and the
-pre-calculated cross-sections of iron superlevels are not supported yet.
+Project fits of `OpacityProject`, which need the file `RBF.DAT`, and the inner-shell cross-sections are not supported yet.
+The tables of iron levels (`Precomputed`) are read from their files.
 """
 function absorb(atoms::Atoms, itr::Integer, ν::Real, mode::Integer = 0)
     tr = atoms.transitions[itr]
     isline(tr) && throw(ArgumentError("transition $itr is a line"))
     tr.mode == 0 && return 0.0
-    mode == 0 && ν < tr.ν && return 0.0
     xsection = tr.data.xsection
+    mode == 0 && ν < tr.ν && below(xsection) && return 0.0
     xsection isa UserDefined && throw(ArgumentError("user-supplied cross-sections are not supported"))
     level = atoms.levels[tr.lower]
     ion = atoms.ions[level.ion]
@@ -184,6 +189,26 @@ end
 
 absorb(xsection::Union{Helium,Koester}, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
     absorb(xsection, level.g, level.n, ν)
+
+# The table of a level, interpolated linearly in the cross-section where one of the two points is zero and otherwise in
+# the logarithms of both (`SIGAVE`); it extrapolates above the highest frequency from the two highest points.
+function absorb(x::Precomputed, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+    f, s = x.ν, x.σ
+    isempty(f) && throw(ArgumentError("the table of a pre-calculated cross-section has not been read"))
+    k = length(f)
+    lo, hi = 1, length(f)                          # the first point below ν; the frequencies decrease
+    while lo <= hi
+        mid = (lo + hi) >> 1
+        f[mid] < ν ? (hi = mid - 1; k = mid) : (lo = mid + 1)
+    end
+    k = max(k, 2)
+    σ = if s[k-1] == 0 || s[k] == 0
+        s[k] + (ν - f[k]) / (f[k-1] - f[k]) * (s[k-1] - s[k])
+    else
+        exp10((log10(ν) - log10(f[k])) / (log10(f[k-1]) - log10(f[k])) * (log10(s[k-1]) - log10(s[k])) + log10(s[k]))
+    end
+    store(behaviour(), MEGABARN * store(behaviour(), σ))
+end
 
 absorb(::OpacityProject, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
     throw(ArgumentError("the Opacity Project fits (ibf = 9) need the file RBF.DAT, which is not supported yet"))
@@ -390,7 +415,7 @@ function evaluate!(σ::AbstractVector, xsection::X, atoms::Atoms, tr::Transition
     ion = atoms.ions[level.ion]
     for (ij, fr) in enumerate(ν)
         fr < tr.νcut && continue
-        s = mode == 0 && fr < tr.ν ? 0.0 :
+        s = mode == 0 && fr < tr.ν && below(xsection) ? 0.0 :
             ion.iz == 0 ? absorb(AnionBoundFree(), fr) : absorb(xsection, atoms, tr, level, ion, fr)
         σ[ij] = store(b, s)
     end
