@@ -81,11 +81,9 @@ function respond!(::Kinetics, (r, i)::Tuple, g::Integer, id::Integer, net::Real)
     nothing
 end
 
-# add the first n frequencies of a block to the sums
-function add!(s::Kinetics, r::Responses, n::Integer)
-    for id in axes(s.B, 3)
-        mul!(view(s.B, :, :, id), view(r.source, :, id, 1:n), view(r.net, :, id, 1:n)', true, true)
-    end
+# add the first n frequencies of a block to the sums of the depth id
+function add!(s::Kinetics, r::Responses, n::Integer, id::Integer)
+    mul!(view(s.B, :, :, id), view(r.source, :, id, 1:n), view(r.net, :, id, 1:n)', true, true)
     s
 end
 
@@ -93,29 +91,28 @@ end
 # populations abtra and emtra that absorb and emit in it, at a frequency of weight w₀ and Boltzmann factor x
 slope(σ::Real, abtra::Real, emtra::Real, x::Real, w₀::Real) = (abtra - emtra * x) * σ * w₀
 
-# Add the frequency `ij` with weight w, where the mean intensity is J at each depth, to the sums. `response` is
-# (responses, i, dS, Λ) at a frequency of the approximate lambda operator, the i-th of its block, and `nothing` at a
-# linearized one, and `index` the group of each level. The downward rates still lack the factor of `invert!`.
-function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, surveys,
+# Add the frequency `ij` with weight w to the sums of the depth id, of the survey d, where J is the mean intensity at
+# each depth. `response` is (responses, i, dS, Λ) at a frequency of the approximate lambda operator, the i-th of its
+# block, and `nothing` at a linearized one, and `index` the group of each level. The downward rates still lack the
+# factor of `invert!`.
+function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, id::Integer, d,
               response; bergfc::Real, index::AbstractVector{<:Integer}, profiles::Union{Nothing,LineProfiles} = nothing)
     K = constants()
     ν = table.ν[ij]
     w₀ = w * K.PI4H / ν                              # weight of the integral of 4πJ/hν
     B = K.BN * (ν * FREQUENCY_UNIT)^3                # 2hν³/c²
-    for (id, d) in enumerate(surveys)
-        x = exp(-K.HK * (1 / d.T) * ν)
-        prime!(response, id)
-        probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, abtra, emtra
-            t = atoms.transitions[k]
-            (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return
-            down = σ * w₀ * (J[id] + B) * x
-            s.rates.up[k, id] += σ * w₀ * J[id]
-            s.rates.down[k, id] += down
-            s.slope[k, id] += down * ν * K.HK / d.T^2
-            net = slope(σ, abtra, emtra, x, w₀)
-            for (level, sense) in ((t.lower, 1), (t.upper, -1))
-                d.replaced[level] || respond!(s, response, index[level], id, sense * net)
-            end
+    x = exp(-K.HK * (1 / d.T) * ν)
+    prime!(response, id)
+    probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, abtra, emtra
+        t = atoms.transitions[k]
+        (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return
+        down = σ * w₀ * (J[id] + B) * x
+        s.rates.up[k, id] += σ * w₀ * J[id]
+        s.rates.down[k, id] += down
+        s.slope[k, id] += down * ν * K.HK / d.T^2
+        net = slope(σ, abtra, emtra, x, w₀)
+        for (level, sense) in ((t.lower, 1), (t.upper, -1))
+            d.replaced[level] || respond!(s, response, index[level], id, sense * net)
         end
     end
     s

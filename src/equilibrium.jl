@@ -140,8 +140,9 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model, layers::Abstr
     nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     thomson = constants().THOMSON
-    c = Continuum(nν)
-    for id in 1:nd
+    buffers = [Continuum(nν) for _ in 1:recruit(nd)]
+    spread(nd, length(buffers)) do id, worker
+        c = buffers[worker]
         sweep!(c, nothing, atoms, table, layers[id], 1:nν; kw...)
         ne = model.elec[id]
         for ij in 1:nν
@@ -154,14 +155,21 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model, layers::Abstr
     χ, η, σ
 end
 
+# the work arrays of one task that differentiates the opacities of a depth
+struct Workspace{T<:Real}
+    χ::Matrix{T}                    # with respect to all populations
+    η::Matrix{T}
+    c::Continuum{T}
+end
+
+Workspace(nall::Integer, n::Integer) = Workspace(zeros(nall, n), zeros(nall, n), Continuum(n))
+
 # The derivatives of the opacities of a model with respect to the linearization variables, block by block of
 # frequencies, in work arrays that all blocks share
 struct Derivatives{T<:Real}
     dχ::Array{T,3}                  # (variable, depth, frequency of the block)
     dη::Array{T,3}
-    χ::Matrix{T}                    # with respect to all populations, at one depth
-    η::Matrix{T}
-    c::Continuum{T}
+    spaces::Vector{Workspace{T}}    # one for each task
     relations::Vector{Matrix{T}}    # `relate` at each depth
 end
 
@@ -169,60 +177,96 @@ function Derivatives(atoms::Atoms, model::Model, levels::AbstractVector, nν::In
     nd, nx, nall = length(model.dm), FIXED_ROWS + length(levels), FIXED_ROWS + length(atoms.levels)
     n = min(BLOCK, nν)
     relations = [relate(atoms, levels, model.temp[id], model.elec[id], view(model.popul, :, id)) for id in 1:nd]
-    Derivatives(zeros(nx, nd, n), zeros(nx, nd, n), zeros(nall, n), zeros(nall, n), Continuum(n), relations)
+    spaces = [Workspace(nall, n) for _ in 1:recruit(nd)]
+    Derivatives(zeros(nx, nd, n), zeros(nx, nd, n), spaces, relations)
 end
 
 # fill the derivatives of the frequencies `block`
 function differentiate!(d::Derivatives, atoms::Atoms, table::CrossSections, model::Model,
                         layers::AbstractVector{<:Layer}, block::AbstractUnitRange{<:Integer}, scattering::Behaviour; kw...)
     n = length(block)
-    for id in eachindex(layers)
-        s = Tally(float(model.temp[id]), float(model.elec[id]), layers[id].pop, d.χ, d.η)
-        differentiate!(d.c, s, atoms, table, layers[id], block, scattering; kw...)
-        mul!(view(d.dχ, :, id, 1:n), d.relations[id], view(d.χ, :, 1:n))
-        mul!(view(d.dη, :, id, 1:n), d.relations[id], view(d.η, :, 1:n))
+    spread(length(layers), length(d.spaces)) do id, worker
+        (; χ, η, c) = d.spaces[worker]
+        s = Tally(float(model.temp[id]), float(model.elec[id]), layers[id].pop, χ, η)
+        differentiate!(c, s, atoms, table, layers[id], block, scattering; kw...)
+        mul!(view(d.dχ, :, id, 1:n), d.relations[id], view(χ, :, 1:n))
+        mul!(view(d.dη, :, id, 1:n), d.relations[id], view(η, :, 1:n))
     end
     d
 end
 
-# Add all frequencies to the sums, block by block of their derivatives. The loop is in a function of its own so that the
-# types of its variables are known in it.
-function traverse!(e::Equilibrium, kinetics, responses, work::Derivatives, dχ::Array, dη::Array, frequencies,
-                   atoms::Atoms, table::CrossSections, model::Model, freq::Frequencies, abund::Abundances, layers,
-                   radiation::Radiation, χ::Matrix, η::Matrix, σ::Matrix, σₑ::Vector, counted, surveys, index,
-                   profiles; boundary::Boundary, lowerbc::Integer, reused::Bool, bergfc::Real, scattering::Behaviour,
-                   sources)
-    nν, nd, nx = length(freq), length(model.dm), size(dχ, 1)
+# The source derivatives of the frequencies of one block, dS (variable, depth, frequency) and dS₋ (variable,
+# frequency), and the depth columns of one frequency of each task
+struct Sources{T<:Real}
+    dS::Array{T,3}
+    dS₋::Matrix{T}
+    columns::Vector{NTuple{4,Vector{T}}}    # χ, η, σ and Λ
+end
+
+function Sources(nx::Integer, nd::Integer, n::Integer)
+    columns = [ntuple(_ -> zeros(nd), 4) for _ in 1:recruit(n)]
+    Sources(zeros(nx, nd, n), zeros(nx, n), columns)
+end
+
+# Add all frequencies to the sums, block by block of their derivatives: first the derivatives of the source function,
+# frequency by frequency, and then the sums, group by group of depths with the frequencies in order. The loop is in a
+# function of its own so that the types of its variables are known in it.
+function traverse!(e::Equilibrium, kinetics, responses, work::Derivatives, sources::Sources, dχ::Array, dη::Array,
+                   frequencies, atoms::Atoms, table::CrossSections, model::Model, freq::Frequencies,
+                   abund::Abundances, layers, radiation::Radiation, χ::Matrix, η::Matrix, σ::Matrix, σₑ::Vector,
+                   counted, surveys, index, profiles; boundary::Boundary, lowerbc::Integer, reused::Bool,
+                   bergfc::Real, scattering::Behaviour, contributions)
+    nν, nd = length(freq), length(model.dm)
     points = e.points
-    dS, dS₋ = zeros(nx, nd), zeros(nx)
-    χν, ην, σν, J, fK, Λ = (zeros(nd) for _ in 1:6)
+    (; dS, dS₋, columns) = sources
+    depths = share(nd)
     for block in Iterators.partition(1:nν, BLOCK)
-        differentiate!(work, atoms, table, model, layers, block, scattering; sources...)
+        differentiate!(work, atoms, table, model, layers, block, scattering; contributions...)
         clear!(responses)
-        for (i, ij) in enumerate(block)
+        spread(length(block), length(columns)) do i, worker
+            ij = block[i]
             ∂χ, ∂η = view(work.dχ, :, :, i), view(work.dη, :, :, i)
             for m in searchsorted(frequencies, ij)
                 dχ[:, :, m] .= ∂χ
                 dη[:, :, m] .= ∂η
             end
-            if insorted(ij, points)                      # linearized frequencies enter the equations themselves
-                kinetics === nothing || add!(kinetics, atoms, table, ij, freq.w[ij], view(radiation.J, ij, :), surveys,
-                                             nothing; bergfc, index, profiles)
-                continue
-            end
+            insorted(ij, points) && return      # linearized frequencies enter the equations themselves
+            χν, ην, σν, Λ = columns[worker]
             for id in 1:nd
                 χν[id], ην[id], σν[id] = χ[ij, id], max(η[ij, id], EMISSIVITY_FLOOR), σ[ij, id]
-                J[id], fK[id], Λ[id] = radiation.J[ij, id], radiation.fK[ij, id], radiation.Λ[ij, id]
+                Λ[id] = radiation.Λ[ij, id]
             end
-            q₀, fH = radiation.q₀[ij], radiation.fH[ij]
-            derive!(dS, dS₋, boundary, freq.ν[ij], lowerbc, model.dm, model.temp, model.dens, abund.wmm, χν, ην, σν, Λ,
-                    q₀, ∂χ, ∂η)
-            add!(e, freq.w[ij], σₑ[ij], dS, dS₋, lowerbc, model.dm, model.dens, χν, ην, σν, J, fK, Λ, fH, ∂χ, ∂η,
-                 model.elec; reused, counted = view(counted, ij, :))
-            kinetics === nothing || add!(kinetics, atoms, table, ij, freq.w[ij], J, surveys, (responses, i, dS, Λ);
-                                         bergfc, index, profiles)
+            derive!(view(dS, :, :, i), view(dS₋, :, i), boundary, freq.ν[ij], lowerbc, model.dm, model.temp,
+                    model.dens, abund.wmm, χν, ην, σν, Λ, radiation.q₀[ij], ∂χ, ∂η)
+            nothing                                     # or the view that `derive!` returns would be allocated
         end
-        kinetics === nothing || add!(kinetics, responses, length(block))
+        spread(length(depths)) do k, _
+            for (i, ij) in enumerate(block)
+                J = view(radiation.J, ij, :)
+                if insorted(ij, points)
+                    kinetics === nothing && continue
+                    for id in depths[k]
+                        add!(kinetics, atoms, table, ij, freq.w[ij], J, id, surveys[id], nothing; bergfc, index, profiles)
+                    end
+                    continue
+                end
+                ∂S, ∂S₋, Λ = view(dS, :, :, i), view(dS₋, :, i), view(radiation.Λ, ij, :)
+                χν, ην, σν = view(χ, ij, :), view(η, ij, :), view(σ, ij, :)
+                fK, fH, counts = view(radiation.fK, ij, :), radiation.fH[ij], view(counted, ij, :)
+                ∂χ, ∂η = view(work.dχ, :, :, i), view(work.dη, :, :, i)
+                for id in depths[k]
+                    add!(e, id, freq.w[ij], σₑ[ij], ∂S, ∂S₋, lowerbc, model.dm, model.dens, χν, ην, σν, J, fK, Λ, fH, ∂χ,
+                         ∂η, model.elec; reused, counted = counts)
+                    kinetics === nothing ||
+                        add!(kinetics, atoms, table, ij, freq.w[ij], J, id, surveys[id], (responses, i, ∂S, Λ); bergfc,
+                             index, profiles)
+                end
+            end
+            kinetics === nothing && return
+            for id in depths[k]
+                add!(kinetics, responses, length(block), id)
+            end
+        end
     end
     nothing
 end
@@ -299,27 +343,27 @@ end
 exclude(::Corrected, s, sₑ, reused::Bool) = s
 exclude(::Tlusty208, s, sₑ, reused::Bool) = reused ? s : sₑ
 
-# add the frequency with weight w, at which the electron scattering cross-section is σₑ, to the sums
-function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, σ, J, fK, Λ, fH, dχ, dη, ne; reused::Bool, counted)
+# add the frequency with weight w, at which the electron scattering cross-section is σₑ, to the sums at the depth id
+function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, σ, J, fK, Λ, fH, dχ, dη, ne;
+              reused::Bool, counted)
     nd = length(m)
     I, D, H = e.integral, e.differential, e.hydrostatic
     xs = axes(dS, 1)
 
-    # the surface
-    if counted[1]
-        H.value[1] += w * fH * χ[1] * J[1]
-        for x in xs
-            H.B[x, 1] += w * fH * χ[1] * Λ[1] * dS[x, 1] + w * fH * J[1] * dχ[x, 1]
+    if id == 1                                          # the surface
+        if counted[1]
+            H.value[1] += w * fH * χ[1] * J[1]
+            for x in xs
+                H.B[x, 1] += w * fH * χ[1] * Λ[1] * dS[x, 1] + w * fH * J[1] * dχ[x, 1]
+            end
         end
-    end
-    D.value[1] += w * fH * J[1]
-    if e.redif[1] > 0
-        for x in xs
-            D.B[x, 1] += w * fH * Λ[1] * dS[x, 1]
+        D.value[1] += w * fH * J[1]
+        if e.redif[1] > 0
+            for x in xs
+                D.B[x, 1] += w * fH * Λ[1] * dS[x, 1]
+            end
         end
-    end
-
-    for id in 2:nd
+    else
         # the hydrostatic equilibrium
         if counted[id]
             d, a = w * fK[id], w * fK[id-1]
@@ -331,22 +375,23 @@ function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, σ, J
         end
         # the differential form of the radiative equilibrium
         ddt = 1 / (χ[id] / ρ[id] + χ[id-1] / ρ[id-1])
-        inverse = ddt / ((m[id] - m[id-1]) / 2)          # 1 / Δτ
+        inverse = ddt / ((m[id] - m[id-1]) / 2)         # 1 / Δτ
         flux = (J[id] * fK[id] - J[id-1] * fK[id-1]) * inverse
         D.value[id] += w * flux
-        e.redif[id] > 0 || continue
-        here, above = w * fK[id] * inverse * Λ[id], -w * fK[id-1] * inverse * Λ[id-1]
-        E = w * flux * ddt
-        e.density[1, id] += E * χ[id]
-        e.density[2, id] += E * χ[id-1]
-        for x in xs
-            D.B[x, id] += here * dS[x, id] - E / ρ[id] * dχ[x, id]
-            D.A[x, id] += above * dS[x, id-1] - E / ρ[id-1] * dχ[x, id-1]
+        if e.redif[id] > 0
+            here, above = w * fK[id] * inverse * Λ[id], -w * fK[id-1] * inverse * Λ[id-1]
+            E = w * flux * ddt
+            e.density[1, id] += E * χ[id]
+            e.density[2, id] += E * χ[id-1]
+            for x in xs
+                D.B[x, id] += here * dS[x, id] - E / ρ[id] * dχ[x, id]
+                D.A[x, id] += above * dS[x, id-1] - E / ρ[id-1] * dχ[x, id-1]
+            end
         end
     end
 
     # the dependence of the lower boundary condition on the depth above
-    if lowerbc >= 3
+    if id == nd && lowerbc >= 3
         d = w * fK[nd] * Λ[nd]
         inverse = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
         for x in xs
@@ -356,10 +401,10 @@ function add!(e::Equilibrium, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, σ, J
     end
 
     # the integral form of the radiative equilibrium
-    for id in 1:nd
-        e.reint[id] > 0 || continue
+    if e.reint[id] > 0
         χₐ = χ[id] - ne[id] * σₑ              # without the electron scattering
-        I.value[id] += w * (η[id] - (χ[id] - exclude(behaviour(), σ[id], ne[id] * σₑ, reused)) * J[id])
+        emissivity = max(η[id], EMISSIVITY_FLOOR)
+        I.value[id] += w * (emissivity - (χ[id] - exclude(behaviour(), σ[id], ne[id] * σₑ, reused)) * J[id])
         for x in xs
             dχₐ = dχ[x, id] - (x == ELECTRON_ROW ? σₑ : 0.0)
             I.B[x, id] += w * (χₐ * Λ[id] * dS[x, id] + J[id] * dχₐ - dη[x, id])
@@ -472,8 +517,9 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     dχ, dη = zeros(nx, nd, length(frequencies)), zeros(nx, nd, length(frequencies))
     work = Derivatives(atoms, model, levels, nν)
     responses = spec.lte ? nothing : Responses(nx, length(levels), nd, min(BLOCK, nν))
-    traverse!(e, kinetics, responses, work, dχ, dη, frequencies, atoms, table, model, freq, abund, layers, radiation,
-              χ, η, σ, σₑ, counted, surveys, index, shapes; boundary, lowerbc, reused, bergfc, scattering, sources)
+    traverse!(e, kinetics, responses, work, Sources(nx, nd, min(BLOCK, nν)), dχ, dη, frequencies, atoms, table,
+              model, freq, abund, layers, radiation, χ, η, σ, σₑ, counted, surveys, index, shapes; boundary, lowerbc,
+              reused, bergfc, scattering, contributions = sources)
     if kinetics !== nothing
         invert!(kinetics, atoms, surveys)
         neglect!(kinetics, atoms, surveys; popzero2, zeroed)
