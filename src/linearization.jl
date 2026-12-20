@@ -656,8 +656,7 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
          z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry),
          ν = freq.ν[points], w, g, J, fK,
          fH = radiation.fH[points], fHlower = radiation.fHlower[points], q₀ = radiation.q₀[points],
-         χ = o.χ[points, :], η = o.η[points, :], σ = o.σ[points, :], dχ = o.dχ[:, :, points],
-         dη = o.dη[:, :, points], σₑ = o.σₑ[points])
+         χ = o.χ[points, :], η = o.η[points, :], σ = o.σ[points, :], dχ = o.dχ, dη = o.dη, σₑ = o.σₑ[points])
 
     ψ = vcat(p.J, N', model.temp', model.elec', gather(model.popul, levels), z)
     spec.lte || vanish!(ψ, levels, removed, nf + 1 + FIXED_ROWS)

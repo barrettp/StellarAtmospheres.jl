@@ -100,6 +100,9 @@ end
 # the ions of each explicit element
 group(atoms::Atoms) = [[i for i in atoms.ions if i.atom == atom] for atom in unique(i.atom for i in atoms.ions)]
 
+# the ion of the chain that has the level n
+seek(chain::AbstractVector{IonLevels}, n::Integer) = findfirst(i -> i.nfirst <= n <= i.nlast, chain)
+
 # the reference level of the element with the ions `chain`: the ground level of the ion that has the most populated
 # level, or the highest level (REFLEV with modref = 1)
 function refer(chain::AbstractVector{IonLevels}, pop::AbstractVector)
@@ -108,7 +111,7 @@ function refer(chain::AbstractVector{IonLevels}, pop::AbstractVector)
     for n in span
         pop[n] >= most && ((ref, most) = (n, pop[n]))
     end
-    ref == last(span) ? ref : chain[findfirst(i -> i.nfirst <= ref <= i.nlast, chain)].nfirst
+    ref == last(span) ? ref : chain[seek(chain, ref)].nfirst
 end
 
 """
@@ -242,15 +245,32 @@ behaviour.
 """
 function differentiate(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector,
                        wop::AbstractVector, wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector;
-                       levels::AbstractVector = linearize(atoms), scattering::Behaviour = behaviour(), kw...)
+                       levels::AbstractVector = linearize(atoms), scattering::Behaviour = behaviour(), lines = nothing,
+                       kw...)
     n, nx = length(table.ν), FIXED_ROWS + length(atoms.levels)
     s = Tally(float(T), float(ne), pop, zeros(nx, n), zeros(nx, n))
-    σₑ = [scatter(scattering, ν) for ν in table.ν]
-    s.χ[ELECTRON_ROW, :] .= σₑ
-    c = sweep(s, atoms, table, T, ne, pop, wop, wnhint, g, sbf; kw...)
-    Δ = ne .* (σₑ .- constants().THOMSON)
-    c.abso .+= Δ
-    c.scat .+= Δ
+    c = Continuum(n)
+    layer = condense(atoms, table, T, ne, pop, wop, wnhint, g, sbf; lines)
+    differentiate!(c, s, atoms, table, layer, 1:n, scattering; kw...)
     R = relate(atoms, levels, T, ne, pop)
     c, Gradient(R * s.χ, R * s.η)
+end
+
+# the opacity and emissivity of the layer at the frequencies `points` of the table, into the first elements of `c`, and
+# in the tally their derivatives with respect to the temperature, the electron density and all populations
+function differentiate!(c::Continuum, s::Tally, atoms::Atoms, table::CrossSections, layer::Layer,
+                        points::AbstractUnitRange{<:Integer}, scattering::Behaviour; kw...)
+    fill!(s.χ, 0)
+    fill!(s.η, 0)
+    for (i, ij) in enumerate(points)
+        s.χ[ELECTRON_ROW, i] = scatter(scattering, table.ν[ij])
+    end
+    sweep!(c, s, atoms, table, layer, points; kw...)
+    thomson = constants().THOMSON
+    for (i, ij) in enumerate(points)
+        Δ = layer.ne * (scatter(scattering, table.ν[ij]) - thomson)
+        c.abso[i] += Δ
+        c.scat[i] += Δ
+    end
+    c
 end

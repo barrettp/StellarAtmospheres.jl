@@ -61,8 +61,10 @@ function absorb(::AnionBoundFree, ν::Real)
     interpolate(constants().LIGHT_NM / ν, HMINUS_BF_WAVELENGTH, HMINUS_BF_CROSS) * HMINUS_BF_UNIT
 end
 
-const HMINUS_FF_LOGWAVE = log.(HMINUS_FF_EDGE ./ HMINUS_FF_WAVELENGTH)
-const HMINUS_FF_LOGCROSS = log.(HMINUS_FF_CROSS .* HMINUS_FF_UNIT)
+const HMINUS_FF_TEMPERATURES = length(HMINUS_FF_THETA)
+const HMINUS_FF_STATIC_THETA = SVector{HMINUS_FF_TEMPERATURES}(HMINUS_FF_THETA)
+const HMINUS_FF_LOGWAVE = SVector{length(HMINUS_FF_WAVELENGTH)}(log.(HMINUS_FF_EDGE ./ HMINUS_FF_WAVELENGTH))
+const HMINUS_FF_LOGCROSS = SMatrix{size(HMINUS_FF_CROSS)...}(log.(HMINUS_FF_CROSS .* HMINUS_FF_UNIT))
 
 """
     absorb(::AnionFreeFree, popi, ν, T) -> κ
@@ -75,10 +77,11 @@ function absorb(::AnionFreeFree, popi::Real, ν::Real, T::Real)
     K = constants()
     conff = K.CONFF
     wavelog = log(K.LIGHT_NM / ν)
-    fftt = map(1:length(HMINUS_FF_THETA)) do k
-        conff * exp(interpolate(wavelog, HMINUS_FF_LOGWAVE, view(HMINUS_FF_LOGCROSS, k, :))) / HMINUS_FF_THETA[k]
-    end
-    ffth = interpolate(HMINUS_THETA / T, HMINUS_FF_THETA, fftt)
+    fftt = SVector(ntuple(Val(HMINUS_FF_TEMPERATURES)) do k
+        cross = view(HMINUS_FF_LOGCROSS, k, :)
+        conff * exp(interpolate(wavelog, HMINUS_FF_LOGWAVE, cross)) / HMINUS_FF_STATIC_THETA[k]
+    end)
+    ffth = interpolate(HMINUS_THETA / T, HMINUS_FF_STATIC_THETA, fftt)
     ffth * popi / (1 - exp(-K.HK * ν / T))
 end
 

@@ -2183,7 +2183,8 @@ end
             previous = irradiate(Feautrier(), spec, a, m, freq; previous, profiles, kw...)
             basis, m = m, with(m, populate(a, abund, m, previous; kw...))
         end
-        o, e = S.prepare(Feautrier(), spec, a, abund, m, freq; previous, reference = basis.popul, profiles, kw...)
+        o, e = S.prepare(Feautrier(), spec, a, abund, m, freq; previous, reference = basis.popul, profiles,
+                         kept = 1:length(freq), kw...)
         k, ng = e.kinetics, length(e.levels)
         lines = split.(filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "sums.txt"))))
         theirs(tag) = (l for l in lines if l[1] == tag)

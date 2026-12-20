@@ -9,24 +9,27 @@ const GAUSS_TOLERANCE = 1e-14        # change of a Gauss-Legendre node at which 
 
 The angle points of the transfer equation: the `n` Gauss-Legendre points `μ` of the cosine of the polar angle on
 (0, 1), in increasing order, and their weights `w`, which add up to 1 (subroutine `RTEANG` without irradiation).
+Both are static vectors, so that the transfer equation is solved without allocating.
 """
-struct Angles{T<:Real}
-    μ::Vector{T}
-    w::Vector{T}
+struct Angles{N,T<:Real}
+    μ::SVector{N,T}
+    w::SVector{N,T}
 end
 
-function Angles(n::Integer = 3)
-    n >= 1 || throw(ArgumentError("the number of angle points must be positive"))
-    μ, w = zeros(n), zeros(n)
-    for i in 1:n
-        x = cos(π * (i - 0.25) / (n + 0.5))         # first guess of the node i of the Legendre polynomial on (-1, 1)
+Angles(n::Integer = 3) = Angles(Val(Int(n)))
+
+function Angles(::Val{N}) where {N}
+    N >= 1 || throw(ArgumentError("the number of angle points must be positive"))
+    μ, w = MVector{N,Float64}(undef), MVector{N,Float64}(undef)
+    for i in 1:N
+        x = cos(π * (i - 0.25) / (N + 0.5))         # first guess of the node i of the Legendre polynomial on (-1, 1)
         slope = 0.0
         while true
             p, q = x, 1.0                           # the Legendre polynomials of degrees k and k - 1
-            for k in 2:n
+            for k in 2:N
                 p, q = ((2k - 1) * x * p - (k - 1) * q) / k, p
             end
-            slope = n * (x * p - q) / (x * x - 1)
+            slope = N * (x * p - q) / (x * x - 1)
             step = p / slope
             x -= step
             abs(step) <= GAUSS_TOLERANCE && break
@@ -34,10 +37,10 @@ function Angles(n::Integer = 3)
         μ[i] = (1 - x) / 2
         w[i] = 1 / ((1 - x * x) * slope^2)
     end
-    Angles(μ, w)
+    Angles(SVector(μ), SVector(w))
 end
 
-Base.length(a::Angles) = length(a.μ)
+Base.length(::Angles{N}) where {N} = N
 
 """
     FormalSolver
@@ -129,33 +132,20 @@ end
 overlying(::Semiinfinite, κ, m) = κ * m / 2
 overlying(::Midplane, κ, m) = zero(κ * m)
 
-# the last row of the Feautrier system for the intensities u, coupled to the row above by a = μ/Δτ
-function terminate!(::Semiinfinite, B, u, D, S, ε, angles, Δτ, Bν, ∂B)
-    μ, w, n = angles.μ, angles.w, length(angles)
-    nd = size(u, 2)
-    for i in 1:n                                 # the diffusion approximation
-        a = μ[i] / Δτ
-        b = 1 / (2a)
-        for j in 1:n
-            B[i, j] = -ε * w[j] * b - a * D[i, j, nd-1]
-        end
-        B[i, i] += a + b + 1
-        u[i, nd] = b * S + Bν + μ[i] * ∂B + a * u[i, nd-1]
-    end
+# The last equations of the Feautrier system, B u = v, for the intensities u at the angles, coupled to the depth above,
+# where u[i] = v[i] + D[i] u[i+1] with a = μ/Δτ
+function terminate(::Semiinfinite, angles::Angles, D::SMatrix, u::SVector, S, ε, Δτ, Bν, ∂B)
+    a = angles.μ ./ Δτ                              # the diffusion approximation
+    b = 1 ./ (2 .* a)
+    B = (-ε .* angles.w') .* b .- a .* D
+    B + Diagonal(a .+ b .+ 1), b .* S .+ Bν .+ angles.μ .* ∂B .+ a .* u
 end
 
-function terminate!(::Midplane, B, u, D, S, ε, angles, Δτ, Bν, ∂B)
-    μ, w, n = angles.μ, angles.w, length(angles)
-    nd = size(u, 2)
-    for i in 1:n                                 # no flux through the central plane, to second order in Δτ
-        a = μ[i] / Δτ
-        b = 1 / (2a)
-        for j in 1:n
-            B[i, j] = -ε * w[j] * b - a * D[i, j, nd-1]
-        end
-        B[i, i] += a + b
-        u[i, nd] = b * S + a * u[i, nd-1]
-    end
+function terminate(::Midplane, angles::Angles, D::SMatrix, u::SVector, S, ε, Δτ, Bν, ∂B)
+    a = angles.μ ./ Δτ                              # no flux through the central plane, to second order in Δτ
+    b = 1 ./ (2 .* a)
+    B = (-ε .* angles.w') .* b .- a .* D
+    B + Diagonal(a .+ b), b .* S .+ a .* u
 end
 
 # the last row of the system for the mean intensity, (a, b, s), with h = 1/Δτ and the Eddington factors
@@ -183,103 +173,106 @@ function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::Abst
     nd = length(m)
     nd >= 3 || throw(ArgumentError("the transfer equation needs at least three depth points"))
     all(v -> length(v) == nd, (T, ρ, χ, η, σ)) || throw(DimensionMismatch("all depth columns must have $nd points"))
-    μ, w, n = angles.μ, angles.w, length(angles)
     R = float(promote_type(eltype(χ), eltype(η), eltype(σ), eltype(m), eltype(T), eltype(ρ)))
-    S = R[η[i] / χ[i] for i in 1:nd]                                   # thermal source function
-    ε = R[σ[i] / χ[i] for i in 1:nd]                                   # scattering fraction
-    κ = R[χ[i] / ρ[i] for i in 1:nd]                                   # extinction per gram
-    Δτ = R[(m[i+1] - m[i]) / 2 * (κ[i+1] + κ[i]) for i in 1:nd-1]
-    τ₀ = overlying(boundary, κ[1], m[1])                               # optical depth above the first point
-    Bν = planck(ν, T[nd])
-    ∂B = (Bν - planck(ν, T[nd-1])) / Δτ[nd-1]
+    r = march(Val(nd), R, angles, ν, m, T, ρ, χ, η, σ, boundary)
+    Radiation(Vector(r.J), Vector(r.fK), Vector(r.Λ), r.fH, r.fHlower, r.H, r.q₀)
+end
+
+# the depth columns as static vectors, whose length the compiler then knows
+function march(::Val{ND}, ::Type{R}, angles::Angles, ν, m, T, ρ, χ, η, σ, boundary::Boundary) where {ND,R}
+    column(x) = SVector{ND,R}(x)
+    march(angles, ν, column(m), column(T), column(ρ), column(χ), column(η), column(σ), boundary)
+end
+
+# The solution at one frequency, without allocating: J, fK and Λ, static vectors over the depths, and fH, fHlower, H
+# and q₀
+function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, ρ::SVector{ND,R}, χ::SVector{ND,R},
+               η::SVector{ND,R}, σ::SVector{ND,R}, boundary::Boundary) where {N,ND,R}
+    μ, w = angles.μ, angles.w
+    S = η ./ χ                                                        # thermal source function
+    ε = σ ./ χ                                                        # scattering fraction
+    κ = χ ./ ρ                                                        # extinction per gram
+    Δτ = MVector{ND,R}(undef)                                         # to the depth below; the last is not used
+    for i in 1:ND-1
+        Δτ[i] = (m[i+1] - m[i]) / 2 * (κ[i+1] + κ[i])
+    end
+    τ₀ = overlying(boundary, κ[1], m[1])                              # optical depth above the first point
+    Bν = planck(ν, T[ND])
+    ∂B = (Bν - planck(ν, T[ND-1])) / Δτ[ND-1]
 
     # first solution: the Feautrier intensities u of all angles, by block elimination from the surface down
-    D = zeros(R, n, n, nd - 1)                  # u[i] = v[i] + D[i] u[i+1]
-    u = zeros(R, n, nd)                         # v, and u after the back substitution
-    B = zeros(R, n, n)
-    q₀ = zero(R)                                # flux weight of the radiation that leaves above the first point
-    b = Δτ[1] / 2
-    for i in 1:n
-        P = 1 - exp(-τ₀ / μ[i])
-        q₀ += P * μ[i] * w[i]
-        for j in 1:n
-            B[i, j] = -ε[1] * w[j] * (b / μ[i] + P)
-        end
-        B[i, i] += μ[i] / Δτ[1] + 1 + b / μ[i]
-        u[i, 1] = (b / μ[i] + P) * S[1]
-    end
-    F = lu!(B)
-    for i in 1:n
-        D[i, i, 1] = μ[i] / Δτ[1]
-    end
-    ldiv!(F, view(D, :, :, 1))
-    ldiv!(F, view(u, :, 1))
-    for id in 2:nd-1
+    unit = one(SMatrix{N,N,R})
+    D = MVector{ND,typeof(unit)}(undef)         # u[i] = v[i] + D[i] u[i+1]
+    u = MVector{ND,SVector{N,R}}(undef)         # v, and u after the back substitution
+    half = Δτ[1] / 2
+    P = 1 .- exp.(-τ₀ ./ μ)
+    q₀ = sum(P .* μ .* w)                       # flux weight of the radiation that leaves above the first point
+    c = half ./ μ .+ P
+    B = (-ε[1] .* w') .* c .+ zero(unit) + Diagonal(μ ./ Δτ[1] .+ 1 .+ half ./ μ)
+    F = lu(B)
+    D[1] = F \ ((μ ./ Δτ[1]) .* unit)
+    u[1] = F \ (c .* S[1])
+    for id in 2:ND-1
         Δ = 2 / (Δτ[id-1] + Δτ[id])
         α, γ = Δ / Δτ[id-1], Δ / Δτ[id]
-        for i in 1:n
-            a = μ[i]^2 * α
-            for j in 1:n
-                B[i, j] = -ε[id] * w[j] - a * D[i, j, id-1]
-            end
-            B[i, i] += μ[i]^2 * (α + γ) + 1
-            u[i, id] = S[id] + a * u[i, id-1]
-        end
-        F = lu!(B)
-        for i in 1:n
-            D[i, i, id] = μ[i]^2 * γ
-        end
-        ldiv!(F, view(D, :, :, id))
-        ldiv!(F, view(u, :, id))
+        μα = μ .^ 2 .* α
+        B = (-ε[id] .* w') .- μα .* D[id-1] + Diagonal(μ .^ 2 .* (α + γ) .+ 1)
+        F = lu(B)
+        D[id] = F \ ((μ .^ 2 .* γ) .* unit)
+        u[id] = F \ (S[id] .+ μα .* u[id-1])
     end
-    terminate!(boundary, B, u, D, S[nd], ε[nd], angles, Δτ[nd-1], Bν, ∂B)
-    ldiv!(lu!(B), view(u, :, nd))
-    for id in nd-1:-1:1
-        mul!(view(u, :, id), view(D, :, :, id), view(u, :, id + 1), true, true)
+    B, v = terminate(boundary, angles, D[ND-1], u[ND-1], S[ND], ε[ND], Δτ[ND-1], Bν, ∂B)
+    u[ND] = lu(B) \ v
+    for id in ND-1:-1:1
+        u[id] += D[id] * u[id+1]
     end
 
-    J̃ = [sum(w[i] * u[i, id] for i in 1:n) for id in 1:nd]
-    fK = [sum(w[i] * μ[i]^2 * u[i, id] for i in 1:n) / J̃[id] for id in 1:nd]
-    fH = sum(w[i] * μ[i] * u[i, 1] for i in 1:n) / J̃[1]
-    fHlower = sum(w[i] * μ[i] * u[i, nd] for i in 1:n) / J̃[nd]
+    J̃, fK = MVector{ND,R}(undef), MVector{ND,R}(undef)
+    for id in 1:ND
+        J̃[id] = sum(w .* u[id])
+        fK[id] = sum(w .* μ .^ 2 .* u[id]) / J̃[id]
+    end
+    fH = sum(w .* μ .* u[1]) / J̃[1]
+    fHlower = sum(w .* μ .* u[ND]) / J̃[ND]
 
     # second solution: the mean intensity with these Eddington factors, a tridiagonal system
     # -a[i] J[i-1] + b[i] J[i] - c[i] J[i+1] = s[i]
-    source = R[S[i] + ε[i] * J̃[i] for i in 1:nd]
-    a, b, c, s = zeros(R, nd), zeros(R, nd), zeros(R, nd), copy(source)
-    half = Δτ[1] / 2
+    source = S .+ ε .* SVector(J̃)
+    a, b, c′, s = MVector{ND,R}(undef), MVector{ND,R}(undef), MVector{ND,R}(undef), MVector{ND,R}(source)
+    a[1] = 0
+    c′[ND] = 0
     norm = 1 / (half + q₀)
     b[1] = (fK[1] / Δτ[1] + fH + half) * norm
-    c[1] = fK[2] / Δτ[1] * norm
-    for id in 2:nd-1
+    c′[1] = fK[2] / Δτ[1] * norm
+    for id in 2:ND-1
         Δ = 2 / (Δτ[id] + Δτ[id-1])
         α, γ = Δ / Δτ[id-1], Δ / Δτ[id]
         a[id] = α * fK[id-1]
-        c[id] = γ * fK[id+1]
+        c′[id] = γ * fK[id+1]
         b[id] = (α + γ) * fK[id] + 1
     end
-    a[nd], b[nd], s[nd] = terminate(boundary, 1 / Δτ[nd-1], fK[nd-1], fK[nd], fHlower, s[nd], Bν, ∂B)
+    a[ND], b[ND], s[ND] = terminate(boundary, 1 / Δτ[ND-1], fK[ND-1], fK[ND], fHlower, s[ND], Bν, ∂B)
 
-    d, J, z = zeros(R, nd), zeros(R, nd), zeros(R, nd)      # J[i] = J′[i] + d[i] J[i+1], z the inverse pivots
-    z[1] = 1 / b[1]
-    d[1] = c[1] * z[1]
+    d, J, z = MVector{ND,R}(undef), MVector{ND,R}(undef), MVector{ND,R}(undef)   # J[i] = J′[i] + d[i] J[i+1]
+    z[1] = 1 / b[1]                             # z the inverse pivots
+    d[1] = c′[1] * z[1]
     J[1] = s[1] * z[1]
-    for id in 2:nd
+    for id in 2:ND
         z[id] = 1 / (b[id] - a[id] * d[id-1])
-        d[id] = c[id] * z[id]
+        d[id] = c′[id] * z[id]
         J[id] = (s[id] + a[id] * J[id-1]) * z[id]
     end
     # back substitution, and the diagonal of the inverse from the elimination from the bottom up, e
-    Λ = zeros(R, nd)
-    Λ[nd] = z[nd]
-    e = a[nd] / b[nd]
-    for id in nd-1:-1:1
+    Λ = MVector{ND,R}(undef)
+    Λ[ND] = z[ND]
+    e = a[ND] / b[ND]
+    for id in ND-1:-1:1
         J[id] += d[id] * J[id+1]
         Λ[id] = z[id] / (1 - d[id] * e)
-        e = a[id] / (b[id] - c[id] * e)
+        e = a[id] / (b[id] - c′[id] * e)
     end
     H = fH * J[1] - source[1] * q₀
-    Radiation(J, fK, Λ, fH, fHlower, H, q₀)
+    (; J = SVector(J), fK = SVector(fK), Λ = SVector(Λ), fH, fHlower, H, q₀)
 end
 
 """
@@ -287,19 +280,32 @@ end
 
 The radiation field at the frequencies `ν`, for matrices (frequency, depth) `χ`, `η` and `σ`.
 """
-function solve(method::Feautrier, angles::Angles, ν::AbstractVector, m::AbstractVector, T::AbstractVector,
+function solve(::Feautrier, angles::Angles, ν::AbstractVector, m::AbstractVector, T::AbstractVector,
                ρ::AbstractVector, χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix;
                boundary::Boundary = Semiinfinite())
     nν, nd = length(ν), length(m)
+    nd >= 3 || throw(ArgumentError("the transfer equation needs at least three depth points"))
+    length(T) == length(ρ) == nd || throw(DimensionMismatch("all depth columns must have $nd points"))
     size(χ) == size(η) == size(σ) == (nν, nd) || throw(DimensionMismatch("expected $nν frequencies at $nd depths"))
     J, fK, Λ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
-    fH, fHlower, H, q₀ = zeros(nν), zeros(nν), zeros(nν), zeros(nν)
-    for ij in 1:nν
-        r = solve(method, angles, ν[ij], m, T, ρ, view(χ, ij, :), view(η, ij, :), view(σ, ij, :); boundary)
-        J[ij, :], fK[ij, :], Λ[ij, :] = r.J, r.fK, r.Λ
-        fH[ij], fHlower[ij], H[ij], q₀[ij] = r.fH, r.fHlower, r.H, r.q₀
+    r = Radiation(J, fK, Λ, zeros(nν), zeros(nν), zeros(nν), zeros(nν))
+    R = float(promote_type(eltype(χ), eltype(η), eltype(σ), eltype(m), eltype(T), eltype(ρ)))
+    march!(r, Val(nd), R, angles, ν, m, T, ρ, χ, η, σ, boundary)
+end
+
+# fill the radiation field at all frequencies
+function march!(r::Radiation, ::Val{ND}, ::Type{R}, angles::Angles, ν, m, T, ρ, χ, η, σ,
+                boundary::Boundary) where {ND,R}
+    mₛ, Tₛ, ρₛ = SVector{ND,R}(m), SVector{ND,R}(T), SVector{ND,R}(ρ)
+    row(x, ij) = SVector(ntuple(id -> R(x[ij, id]), Val(ND)))
+    for ij in eachindex(ν)
+        f = march(angles, ν[ij], mₛ, Tₛ, ρₛ, row(χ, ij), row(η, ij), row(σ, ij), boundary)
+        for id in 1:ND
+            r.J[ij, id], r.fK[ij, id], r.Λ[ij, id] = f.J[id], f.fK[id], f.Λ[id]
+        end
+        r.fH[ij], r.fHlower[ij], r.H[ij], r.q₀[ij] = f.fH, f.fHlower, f.H, f.q₀
     end
-    Radiation(J, fK, Λ, fH, fHlower, H, q₀)
+    r
 end
 
 # the settings of the formal solution for which only one value is implemented
@@ -366,16 +372,25 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real 
     nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     thomson = constants().THOMSON
+    c = Continuum(nν)
     for id in 1:nd
-        T, ne = model.temp[id], model.elec[id]
-        wop, wn = weigh(atoms, ne, T; bergfc)
-        sbf, _, g = balance(atoms, ne, T, wn)
-        c = absorb(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf; bergfc,
-                   lines = profiles === nothing ? nothing : view(profiles, id), sources...)
+        ne = model.elec[id]
+        layer = condense(atoms, table, model, id; bergfc, profiles)
+        sweep!(c, nothing, atoms, table, layer, 1:nν; bergfc, sources...)
         # OPACF0 has only Thomson scattering in the extinction; the transfer equation needs all scattering (OPACF1)
         χ[:, id] .= c.abso .+ (c.scat .- ne * thomson)
         η[:, id] .= c.emis
         σ[:, id] .= c.scat
     end
     χ, η, σ
+end
+
+# what the sweep over the frequencies takes at the depth `id` of a model, whose levels are occupied as in LTE
+function condense(atoms::Atoms, table::CrossSections, model::Model, id::Integer; bergfc::Real = 1.0,
+                  profiles::Union{Nothing,LineProfiles} = nothing)
+    T, ne = model.temp[id], model.elec[id]
+    wop, wn = weigh(atoms, ne, T; bergfc)
+    sbf, _, g = balance(atoms, ne, T, wn)
+    condense(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf;
+             lines = profiles === nothing ? nothing : view(profiles, id))
 end

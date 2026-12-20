@@ -50,7 +50,7 @@ end
 function probe(f::F, atoms::Atoms, table::CrossSections, profiles::Union{Nothing,LineProfiles}, ij::Integer,
                id::Integer, d; bergfc::Real) where {F}
     for (j, k) in enumerate(table.transitions)
-        f(k, section(atoms, table, ij, j, d.dissolved, d.ne, d.T; bergfc), d.abtra[j], d.emtra[j])
+        f(k, section(table, ij, j, d.dissolved, d.ne, d.T; bergfc), d.abtra[j], d.emtra[j])
     end
     shine(f, profiles, ij, id, d.lines)
 end
@@ -61,6 +61,34 @@ function shine(f::F, profiles::LineProfiles, ij::Integer, id::Integer, (abtra, e
     for e in profiles.start[ij]:profiles.start[ij+1]-1
         j = profiles.line[e]
         f(profiles.transitions[j], profiles.σ[e, id], abtra[j], emtra[j])
+    end
+end
+
+# Add the rates at one depth, of the survey d, to `up` and `down`: the continua one after another, so that each column
+# of the table is read in order, and then the lines. J, Λ, B, x and w₀ are as in `contribute`, at each frequency.
+function gather!(up::AbstractVector, down::AbstractVector, atoms::Atoms, table::CrossSections,
+                 profiles::Union{Nothing,LineProfiles}, id::Integer, d, J::AbstractVector, Λ::AbstractVector,
+                 B::AbstractVector, x::AbstractVector, w₀::AbstractVector; bergfc::Real)
+    function add!(k, ij, σ, absorbing, emitting)
+        upward, downward = contribute(σ, J[ij], Λ[ij], B[ij], x[ij], absorbing, emitting, w₀[ij])
+        up[k] += upward
+        down[k] += downward
+    end
+    for (j, k) in enumerate(table.transitions)
+        t = atoms.transitions[k]
+        (d.zeroed[t.lower] || d.zeroed[t.upper]) && continue
+        for ij in eachindex(J)
+            σ = section(table, ij, j, d.dissolved, d.ne, d.T; bergfc)
+            σ > 0 && add!(k, ij, σ, d.abtra[j], d.emtra[j])
+        end
+    end
+    profiles === nothing && return
+    for ij in eachindex(J)
+        shine(profiles, ij, id, d.lines) do k, σ, absorbing, emitting
+            t = atoms.transitions[k]
+            (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return
+            add!(k, ij, σ, absorbing, emitting)
+        end
     end
 end
 
@@ -98,25 +126,20 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
     hk, bn, pi4h = K.HK, K.BN, K.PI4H
     nk, nd = length(atoms.transitions), length(model.dm)
     up, down = zeros(nk, nd), zeros(nk, nd)
+    ν = freq.ν
+    w₀ = [freq.w[ij] * pi4h / ν[ij] for ij in eachindex(ν)]     # weights of the integral of 4πJ/hν
+    B = [bn * (ν[ij] * FREQUENCY_UNIT)^3 for ij in eachindex(ν)]    # 2hν³/c²
+    x, Λ = zeros(length(ν)), zeros(length(ν))
     for id in 1:nd
         d = survey(atoms, table, model, id; bergfc, popzero2, previous, zeroed, profiles)
         (; T, ne, sbf, g) = d
         hkt1 = hk * (1 / T)
-        for ij in eachindex(freq.ν)
-            ν = freq.ν[ij]
-            J = radiation.J[ij, id]
-            w₀ = freq.w[ij] * pi4h / ν                  # weight of the integral of 4πJ/hν
-            x = exp(-hkt1 * ν)
-            B = bn * (ν * FREQUENCY_UNIT)^3             # 2hν³/c²
-            Λ = precond == 0 ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
-            probe(atoms, table, profiles, ij, id, d; bergfc) do k, σ, absorbing, emitting
-                t = atoms.transitions[k]
-                (σ <= 0 || d.zeroed[t.lower] || d.zeroed[t.upper]) && return
-                upward, downward = contribute(σ, J, Λ, B, x, absorbing, emitting, w₀)
-                up[k, id] += upward
-                down[k, id] += downward
-            end
+        for ij in eachindex(ν)
+            x[ij] = exp(-hkt1 * ν[ij])
+            Λ[ij] = precond == 0 ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
         end
+        gather!(view(up, :, id), view(down, :, id), atoms, table, profiles, id, d, view(radiation.J, :, id), Λ, B, x,
+                w₀; bergfc)
         for (k, t) in enumerate(atoms.transitions)
             down[k, id] == 0 || (down[k, id] *= invert(atoms, t, T, ne, sbf, g))
         end
