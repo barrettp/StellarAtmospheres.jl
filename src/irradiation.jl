@@ -13,7 +13,7 @@ function survey(atoms::Atoms, table::CrossSections, model::Model, id::Integer; b
                 zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, profiles::Union{Nothing,LineProfiles} = nothing)
     T, ne = model.temp[id], model.elec[id]
     pop = view(model.popul, :, id)
-    wop, wnhint = weigh(atoms, ne, T; bergfc)
+    wop, wnhint = weigh(atoms, ne, T; bergfc, iron = profiles === nothing ? nothing : profiles.iron, depth = id)
     sbf, _, g = balance(atoms, ne, T, wnhint)
 abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
 for (j, k) in enumerate(table.transitions)                     # for the derivatives of the rate equations

@@ -105,20 +105,22 @@ const SUPERLINE_CHANGE = 1e-3
 
 # The profiles that later models take over from the first: TLUSTY computes those of the classical lines once, from the
 # model that the iterations start with (ICOMP in OPAINI), and those of the superlines where the temperature changes.
-# By default each model has its own.
+# By default each model has its own, except for the cross-sections of the iron lines, which hold from one renewal to the next
+# (IROSET), as they do for TLUSTY: made for every model they change with the selection of the lines and the iterations
+# do not converge.
 freeze(::Corrected, profiles) = nothing
 freeze(::Tlusty208, profiles) = profiles
 
 # the grid and the line profiles of the iterations that start from `model`: those that TLUSTY selects before its first
 # iteration (LINSEL), unless `profiles` gives them for the grid as it is
-arrange(profiles::LineProfiles, method, spec, atoms, abund, model, freq; kw...) = freq, profiles
+arrange(profiles::LineProfiles, method, spec, atoms, abund, model, freq; kw...) = freq, profiles, profiles.iron
 
 function arrange(::Nothing, method, spec, atoms, abund, model, freq; kw...)
     iron = blanket(spec, atoms, model, freq; kw...)             # sets the points of the lines of iron in the grid
-    any(!isempty, freq.span) || return freq, nothing
+    any(!isempty, freq.span) || return freq, nothing, nothing
     grid, profiles = select(method, spec, atoms, model, freq,
                             tabulate(spec, atoms, abund, model, freq; iron, kw...); kw...)
-    grid, freeze(behaviour(), profiles)
+    grid, freeze(behaviour(), profiles), iron
 end
 
 # what TLUSTY leaves in its variables for the next linearization: GRAV, which RADPRE reads before it is set again, holds
@@ -186,7 +188,8 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ, nλtemp = $nλtemp"))
     spec.lte || ngformal <= 0 || max(nλ, nλtemp) < ngformal ||
         throw(ArgumentError("the acceleration of the Λ iterations (iacpp) is not implemented"))
-    grid, held = arrange(profiles, method, spec, atoms, abund, model, freq; bergfc, kw...)
+    grid, held, iron = arrange(profiles, method, spec, atoms, abund, model, freq; bergfc, kw...)
+    iron = Ref{Any}(iron)               # the cross-sections of the iron lines, held between renewals
     b = behaviour()
     s = track(spec, T)
     history = Iteration{T}[]
@@ -202,12 +205,13 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
     plan(i) = (reused = matrix !== nothing && isreused(b, i; kantorovich, ngstart, ngstep);
                (; reused, kept = !reused && (ngstart == 0 || i < ngstart), zeroing = i <= zeroiter))
     relax(model, p, loops) =
-        relax!(s, method, spec, atoms, abund, model, grid; kw..., profiles = held, loops, p..., popzero, bergfc)
+        relax!(s, method, spec, atoms, abund, model, grid; kw..., profiles = held, iron = iron[], loops, p..., popzero,
+               bergfc)
     # reused: TLUSTY then takes the opacities of the formal solutions, whose electron scattering is Thomson's, and not
     # those of the derivatives (ALISK2 in place of ALIST2)
     left = (;)                          # what the last linearization leaves for the next
     linear(model, p, reused, i) =
-        linearize(method, spec, atoms, abund, model, grid; kw..., left..., profiles = held, bergfc, forms, reused,
+        linearize(method, spec, atoms, abund, model, grid; kw..., left..., profiles = held, iron = iron[], bergfc, forms, reused,
                   iteration = i, scattering = reused ? Corrected() : b,
                   configure(s; p.kept, p.zeroing, popzero)...)
     remake(model, ψ, l) = rebuild(s, model, atoms, abund, ψ, length(l.equilibrium.points) + 1, groups;
@@ -217,7 +221,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         p = plan(i)
         extrapolated = isaccelerated(i; ngstart, ngstep) && length(past) >= 3
         model = relax(model, p, loops)
-        i == 1 && (forms = divide(s, method, spec, atoms, abund, grid; kw..., profiles = held, bergfc))
+        i == 1 && (forms = divide(s, method, spec, atoms, abund, grid; kw..., profiles = held, iron = iron[], bergfc))
         if extrapolated
             # TLUSTY extrapolates from the variables of the formal solutions, before it forms the sums
             l = linear(model, p, true, i)
@@ -237,13 +241,14 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         left = bequeath(spec.object, l.ψ)
         number = length(l.equilibrium.points) + 1
         temperature = maximum(abs, view(c.change, number + TEMPERATURE_ROW, :))
-        if profiles === nothing && held !== nothing && !isempty(atoms.iron)
+        if profiles === nothing && iron[] !== nothing
             # TLUSTY makes the cross-sections of the iron lines again after the iterations in IRON_RESET, if the temperature
             # has changed by more than Δmaxtemp in one since the last time (LIROST) and with the model of the iteration (IROSET)
             i == 1 && (changed = false)
             changed |= temperature > Δmaxtemp
             if i in IRON_RESET && changed
-                held = refresh(held, spec, atoms, abund, model, grid; bergfc, kw...)
+                held === nothing ? (iron[] = blanket(spec, atoms, model, grid; bergfc, kw...)) :
+                                   (held = refresh(held, spec, atoms, abund, model, grid; bergfc, kw...); iron[] = held.iron)
                 changed = false
             end
         end
@@ -267,7 +272,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         model = settle(spec.object, model, () -> linear(model, plan(next), true, next))
     end
 
-    radiation = solve(method, spec, atoms, model, grid; kw..., profiles = held, abund, bergfc)
+    radiation = solve(method, spec, atoms, model, grid; kw..., profiles = held, iron = iron[], abund, bergfc)
     Convergence(model, radiation, history, converged)
 end
 

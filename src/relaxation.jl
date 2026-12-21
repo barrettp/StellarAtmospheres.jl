@@ -28,12 +28,16 @@ track(spec::Spec, ::Type{T}) where {T} = spec.lte ? Thermal() : Statistical{T}()
 relax!(::Thermal, method, spec, atoms, abund, model, freq; kw...) = model
 
 function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model,
-                freq::Frequencies; loops::Integer, reused::Bool, kept::Bool, zeroing::Bool, popzero::Real, kw...)
+                freq::Frequencies; loops::Integer, reused::Bool, kept::Bool, zeroing::Bool, popzero::Real,
+                profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     zeroed = zeroing ? nothing : s.zeroed
     for _ in 1:loops
-        s.rates = irradiate(method, spec, atoms, model, freq; previous = s.rates, zeroed, abund, kw...)
+        # the profiles of the model, if they are not held: the rates and the populations take the same
+        shapes = supply(profiles, spec, atoms, model, freq; abund, kw...)
+        s.rates = irradiate(method, spec, atoms, model, freq; previous = s.rates, zeroed, abund, profiles = shapes, kw...)
         reference = reused ? s.reference : model.popul
-        popul = populate(atoms, abund, model, s.rates; kw..., reference, zeroed, popzero = kept ? popzero : 0.0)
+        popul = populate(atoms, abund, model, s.rates; kw..., profiles = shapes, reference, zeroed,
+                         popzero = kept ? popzero : 0.0)
         kept && !zeroing && (s.zeroed .|= popul .== 0)
         s.entering, model = model, Model(model, popul)
     end

@@ -32,11 +32,12 @@ struct Kinetics{T<:Real}
     J::Array{T,3}
     replaced::BitMatrix
     zeroed::BitMatrix
+    iron::Union{Nothing,IronSections}
 end
 
-Kinetics(nk::Integer, nx::Integer, ng::Integer, nf::Integer, nlevel::Integer, nd::Integer) =
+Kinetics(nk::Integer, nx::Integer, ng::Integer, nf::Integer, nlevel::Integer, nd::Integer; iron = nothing) =
     Kinetics(Rates(zeros(nk, nd), zeros(nk, nd)), zeros(nk, nd), zeros(nx, ng, nd), zeros(nf, ng, nd),
-             falses(nlevel, nd), falses(nlevel, nd))
+             falses(nlevel, nd), falses(nlevel, nd), iron)
 
 Base.show(io::IO, k::Kinetics) =
     print(io, "Kinetics(", size(k.B, 3), " depths, ", size(k.B, 2), " level groups, ", size(k.slope, 1),
@@ -187,11 +188,11 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
     (; atoms, abund, levels, R) = c
     T, ne = p.T[d], p.ne[d]
     pop = view(p.popul, :, d)
-    wop, wnhint = weigh(atoms, ne, T; bergfc)
+    wop, wnhint = weigh(atoms, ne, T; bergfc, iron = s.iron, depth = d)
     sbf, _, g = balance(atoms, ne, T, wnhint)
-    collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint)
+    collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint, iron = s.iron)
     δT = COLLISION_STEP * T
-    warmer = collide(atoms, ne, T + δT; bergfc, hcollisions, wnhint)
+    warmer = collide(atoms, ne, T + δT; bergfc, hcollisions, wnhint, iron = s.iron)
 
     number = p.nf + 1
     temp, elec = number + TEMPERATURE_ROW, number + ELECTRON_ROW

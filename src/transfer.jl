@@ -373,14 +373,15 @@ function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
 
-    χ, η, σ = opacify(atoms, table, model; profiles, sources...)
+    iron = spec.lte || profiles === nothing ? nothing : profiles.iron
+    χ, η, σ = opacify(atoms, table, model; profiles, iron, sources...)
     boundary = bound(spec.object; kw...)
     solve(method, Angles(nμ), table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary), χ
 end
 
 # the extinction, thermal emissivity and scattering coefficient of a model, matrices (frequency, depth)
 function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real = 1.0,
-                 profiles::Union{Nothing,LineProfiles} = nothing, sources...)
+                 profiles::Union{Nothing,LineProfiles} = nothing, iron = nothing, sources...)
     nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     thomson = constants().THOMSON
@@ -388,7 +389,7 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real 
     spread(nd, length(buffers)) do id, worker
         c = buffers[worker]
         ne = model.elec[id]
-        layer = condense(atoms, table, model, id; bergfc, profiles)
+        layer = condense(atoms, table, model, id; bergfc, profiles, iron)
         sweep!(c, nothing, atoms, table, layer, 1:nν; bergfc, sources...)
         # OPACF0 has only Thomson scattering in the extinction; the transfer equation needs all scattering (OPACF1)
         χ[:, id] .= c.abso .+ (c.scat .- ne * thomson)
@@ -400,9 +401,9 @@ end
 
 # what the sweep over the frequencies takes at the depth `id` of a model, whose levels are occupied as in LTE
 function condense(atoms::Atoms, table::CrossSections, model::Model, id::Integer; bergfc::Real = 1.0,
-                  profiles::Union{Nothing,LineProfiles} = nothing)
+                  profiles::Union{Nothing,LineProfiles} = nothing, iron = nothing)
     T, ne = model.temp[id], model.elec[id]
-    wop, wn = weigh(atoms, ne, T; bergfc)
+    wop, wn = weigh(atoms, ne, T; bergfc, iron, depth = id)
     sbf, _, g = balance(atoms, ne, T, wn)
     condense(atoms, table, T, ne, view(model.popul, :, id), wop, wn, g, sbf;
              lines = profiles === nothing ? nothing : view(profiles, id))

@@ -22,7 +22,8 @@ place of those that the rates show to be negligible). Other keywords are ignored
 function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rates; bergfc::Real = 1.0,
                   hcollisions::Integer = 0, popzero::Real = 1e-20, popzero2::Real = 1e-20, refmode::Integer = 1,
                   ltedepth::Integer = 1000, reference::AbstractMatrix = model.popul,
-                  zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
+                  zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
+                  profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     nk, nd = length(atoms.transitions), length(model.dm)
     size(radiative.up) == size(radiative.down) == (nk, nd) ||
         throw(DimensionMismatch("the radiative rates must have $nk transitions at $nd depths"))
@@ -33,12 +34,13 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
     nd < ltedepth && !any(l -> l.lte, atoms.levels) || throw(ArgumentError("levels forced to LTE are not implemented"))
 
     chains = group(atoms)
+    iron = profiles === nothing ? nothing : profiles.iron
     pop = zeros(length(atoms.levels), nd)
     for id in 1:nd
         T, ne = model.temp[id], model.elec[id]
-        wop, wnhint = weigh(atoms, ne, T; bergfc)
+        wop, wnhint = weigh(atoms, ne, T; bergfc, iron, depth = id)
         sbf, usum, _ = balance(atoms, ne, T, wnhint)
-        collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint)
+        collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint, iron)
         rates = Rates(view(radiative.up, :, id), view(radiative.down, :, id))
         for chain in chains
             span = first(chain).nfirst:last(chain).nnext

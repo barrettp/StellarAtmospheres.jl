@@ -115,6 +115,9 @@ strength `gf exp(-E/kT)` at the temperature of one depth, sums them over the sup
 function of Traving and the Doppler widths and dampings of three depths, and keeps the logarithms of the cross-sections in a
 `IronSections`. `tabulate` evaluates the line profile of an iron transition from these, in the logarithm of the column mass,
 and `converge` makes them again after iterations 7, 11 and 15 when the temperature has changed by more than `Δmaxtemp`.
+Out of LTE `blanket` also gives the occupation probabilities of the superlevels at every depth (`weigh`, with the keywords
+`iron` and `depth`; they are 1 in LTE) and the collision strengths between them, which the collision code 9 of the data
+file takes (`collide`, keyword `iron`). The `LineProfiles` and the `Kinetics` of a model carry these sections.
 The LTE model at the start of a chain has the classical grid, as in TLUSTY.
 
 The sampled lines whose profiles do not change with the model (those of the opacity distribution functions of

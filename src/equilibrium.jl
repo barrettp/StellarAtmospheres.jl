@@ -479,7 +479,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     nx = FIXED_ROWS + length(levels)
     shapes = supply(profiles, spec, atoms, model, freq; abund, bergfc, kw...)
     table = tabulate(atoms, freq; bfinterp)
-    layers = [condense(atoms, table, model, id; bergfc, profiles = shapes) for id in 1:nd]
+    iron = spec.lte || !(shapes isa LineProfiles) ? nothing : shapes.iron
+    layers = [condense(atoms, table, model, id; bergfc, profiles = shapes, iron) for id in 1:nd]
     σₑ = [scatter(scattering, ν) for ν in freq.ν]
     χ, η, σ = opacify(atoms, table, model, layers, σₑ; sources...)
     boundary = bound(spec.object; kw...)
@@ -505,7 +506,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     counted = screen(shapes, freq.w, seen, extinction, model, oppose(behaviour(), spec.object, model, gravity); xgrad)
 
     kinetics = spec.lte ? nothing :
-               Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd)
+               Kinetics(length(atoms.transitions), nx, length(levels), length(points), length(atoms.levels), nd;
+                        iron = shapes isa LineProfiles ? shapes.iron : nothing)
     surveys = spec.lte ? nothing :
               [survey(atoms, table, model, id; bergfc, popzero2, previous, reference, zeroed, profiles = shapes)
                for id in 1:nd]

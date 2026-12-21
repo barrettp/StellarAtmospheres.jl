@@ -88,10 +88,17 @@ and densities and 2e-5 in the populations.
 The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same
 change at each, among them the rises after the cross-sections are made again (TLUSTY does this after iterations 7, 11 and
 15 if the temperature changed by more than `Δmaxtemp` since the last time), and agrees to 4e-7 in temperature, densities
-and mass, and 3e-6 in the populations. The made-up Fe III takes 23 iterations and agrees to 4e-7. With the profiles made
-for each model instead of held (the `Corrected` behaviour, also with the constants of TLUSTY) the model differs by up to 6%
-in temperature at the surface, from the cross-sections of iron: TLUSTY holds those of an earlier model between its
-renewals. Without the lines of iron the two agree to 8e-6, and this difference has not been studied further.
+and mass, and 3e-6 in the populations. The made-up Fe III takes 23 iterations and agrees to 4e-7.
+
+Out of LTE, the continuum stage of the B star (`g2nc`: 24 iterations, with the cross-sections of iron made again after the
+7th, 11th and 15th) has the same change at every iteration as TLUSTY, with 8e-7 in temperature and densities and 8e-6 in
+the populations at the end, in 55 s (TLUSTY takes 72 s). The collision strengths of all 2989 pairs of superlevels agree to
+5e-15, the collision rates of all 3379 transitions to 1e-13 and the radiative rates of the first iteration to 7e-6. The
+made-up Fe III takes 27 iterations out of LTE and agrees to 5e-7. With the `Corrected` behaviour, which makes the
+profiles of the other lines for each model but holds the cross-sections of iron, as TLUSTY does, the toy takes 19
+iterations and differs from TLUSTY by 6e-3 in temperature. The cross-sections made for each model do not converge out of
+LTE: the selection of the lines follows the populations of the iron ions, and the iterations stall at changes of 0.5.
+The LTE chain of the B star with the `Corrected` behaviour takes 16 iterations and differs from TLUSTY by 3e-3 in temperature.
 
 With Fe III to V at 20000 K (the superlevels with pre-calculated cross-sections, 175 levels), the LTE stage takes 19
 iterations as TLUSTY, with the same largest changes to three digits, and its model agrees to 5e-7 in temperature, densities

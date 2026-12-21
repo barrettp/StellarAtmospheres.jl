@@ -2535,6 +2535,65 @@ end
     end
 end
 
+@testset "Iron superlevels out of LTE" begin
+    # The made-up Fe III of the iron lines again, out of LTE from its LTE model: TLUSTY takes 27 iterations, with the
+    # cross-sections made again after the 7th, 11th and 15th.
+    S = StellarAtmospheres
+    spec, kw = read(joinpath(REF, "iron", "toyfen.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    abund = compose(spec; dir = REF, kw...)
+    freq = sample(spec, atoms; kw...)
+    model = read(joinpath(REF, "iron", "toyfe.7"), Model)
+    iron = S.blanket(spec, atoms, model, freq; kw...)
+    ion = atoms.ions[findfirst(i -> i.atom == 26, atoms.ions)]
+    n = ion.nfirst - 1
+    pair(i, j) = findfirst(t -> t.lower == n + i && t.upper == n + j, atoms.transitions)
+
+    @testset "collision strengths" begin
+        # OMECOL of TLUSTY for the pairs of the four superlevels, from the strengths of all pairs of levels and of the lines
+        theirs = ((1, 2) => 3.73470956098216e-10, (1, 3) => 2.54927110390054e-8, (1, 4) => 1.94930102447058e-14,
+                  (2, 3) => 3.56817233876765e-10, (2, 4) => 2.30648080109623e-13, (3, 4) => 1.19131075102221e-11)
+        for ((i, j), ω) in theirs
+            @test iron.omega[pair(i, j)] ≈ ω rtol = 1e-12
+        end
+        @test iron.teff == emit(spec.object) && all(t -> atoms.transitions[t].collision == 9, keys(iron.omega))
+        # where an odd superlevel lies below an even one the lines are left out, as in TLUSTY, unless corrected
+        A = [0.0 1.0 2.0; 1.0 0.0 3.0; 4.0 5.0 0.0]
+        @test S.reflect(Tlusty208(), A, 3, 1) == 4.0 && S.reflect(Corrected(), A, 3, 1) == 2.0
+        @test S.reflect(Tlusty208(), A, 1, 3) == S.reflect(Corrected(), A, 1, 3) == 2.0
+    end
+
+    @testset "rates and weights at a depth" begin
+        id = 20
+        T, ne = model.temp[id], model.elec[id]
+        wop, wnhint = S.weigh(atoms, ne, T; iron, depth = id)
+        @test wop[ion.nfirst:ion.nlast] == iron.wop[findfirst(i -> i.atom == 26, atoms.ions)][:, id]
+        @test all(wop[ion.nfirst:ion.nlast] .< 1) && all(==(1), S.weigh(atoms, ne, T)[1][ion.nfirst:ion.nlast])
+        # code 9 takes the strength at Teff to T
+        q = S.collide(atoms, ne, T; wnhint, iron)
+        for (i, j) in ((1, 3), (2, 4), (3, 4))
+            k = pair(i, j)
+            u = atoms.transitions[k].ν * constants().HK / T
+            @test q.up[k] ≈ ne * iron.omega[k] * sqrt(iron.teff / T) * exp(-u * (1 - T / iron.teff)) rtol = 1e-12
+        end
+        @test_throws ArgumentError S.collide(atoms, ne, T; wnhint)               # without the strengths it has none
+    end
+
+    @testset "the iterations" begin
+        c = converge(Feautrier(), spec, atoms, abund, model, freq; kw...)
+        theirs = read(joinpath(REF, "iron", "toyfen.7"), Model)
+        changes = [3.25, 0.505, 0.486, 0.136, 0.996, 0.953, 1.35, 0.438, 0.415, 0.267, 2.01, 0.755, 0.377, 0.273, 2.27,
+                   0.838, 0.404, 0.292, 0.0864, 0.0354, 0.0404, 0.038, 0.00492, 0.00366, 0.00287, 0.00228, 0.000943]
+        @test c.converged && length(c.history) == 27
+        @test all(isapprox.([h.change for h in c.history], changes; rtol = 1e-2))
+        for field in (:dm, :temp, :elec, :dens)
+            @test all(isapprox.(getfield(c.model, field), getfield(theirs, field); rtol = 3e-6))
+        end
+        big = theirs.popul .> 1e-10 .* maximum(theirs.popul; dims = 1)
+        @test all(isapprox.(c.model.popul[big], theirs.popul[big]; rtol = 1e-5))
+    end
+end
+
 @testset "Microturbulence" begin
     S = StellarAtmospheres
     # in km/s below 1000, else in cm/s; a negative velocity broadens the lines and exerts no pressure
