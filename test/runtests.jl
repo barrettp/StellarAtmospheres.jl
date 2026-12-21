@@ -2726,6 +2726,9 @@ end
         @test size(wm) == (nd, nd) && all(isfinite, wm) && all(isfinite, wr)
         @test wm[1, 1] ≈ -2.362e-11 rtol = 1e-3
         @test wm[69, 69] ≈ 8.210e7 rtol = 1e-3
+        # the differential form of the equilibrium at every depth, the surface included
+        wm2, wr2, = StellarAtmospheres.eliminate(freq, model, slope, rad, zeros(nd), ones(nd), angles)
+        @test all(isfinite, wm2) && all(isfinite, wr2) && wr2[1] != 0
         flux = constants().SIG4P * spec.object.teff^4
         @test [wr[1], wr[35], wr[69]] .+ flux .* redif[[1, 35, 69]] ≈ [2.165e-8, 20.20, 2.212e11] rtol = 1e-3
     end
