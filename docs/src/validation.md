@@ -87,10 +87,11 @@ and densities and 2e-5 in the populations.
 
 The Rybicki scheme (`converge(Rybicki(), …)`) on the LTE H-He model from the grey model, with `ifryb = 1` in TLUSTY,
 reproduces the rows of the radiative equilibrium of TLUSTY's first iteration at the depths 1, 35 and 69 to 4e-4. The
-first iteration takes steps of 12.5 and 33.4 at the surface, where the grey start has no temperature structure, so that
-the iterations of the two programs part ways there and the largest changes differ until the last few; the converged
-models agree to 6e-4 in temperature and densities (TLUSTY stops at a change of 5e-4 after 20 iterations, this code after
-16 at 7e-4). With `Corrected()` the model takes 20 iterations and agrees to 3e-4. The run takes 3.5 s (TLUSTY 0.4 s).
+iterations do not follow TLUSTY's: its first step changes the temperature by a factor of 12.5 at the surface, where the
+grey start has no temperature structure, and its changes then fall in 20 iterations, while this code, which scales the
+rows of the system before solving it, takes 6 iterations to a change of 3e-4 and 11 to 6e-6. The converged models agree
+to 3e-4 in temperature and densities, which is the distance of TLUSTY's own model (it stops at a change of 5e-4) from the
+solution that this code reaches at 1e-9 after 27 iterations. The run takes about 2 s (TLUSTY 0.4 s).
 
 The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same
 change at each, among them the rises after the cross-sections are made again (TLUSTY does this after iterations 7, 11 and

@@ -2731,10 +2731,10 @@ end
     end
 
     @testset "against TLUSTY" begin
-        c = converge(Rybicki(), spec, a, abund, start, freq; kw...)
-        @test c.converged && 12 <= length(c.history) <= 20
+        c = converge(Rybicki(), spec, a, abund, start, freq; kw..., Δmax = 1e-5)
+        @test c.converged && 8 <= length(c.history) <= 20
         @test findall(h -> h.extrapolated, c.history) == filter(<=(length(c.history)), [7, 11, 15, 19])
-        @test agree(c.model, 2e-3)
+        @test agree(c.model, 1e-3)
         # the populations of the levels that are negligible at a depth are not compared
         floor = 1e-6 .* maximum(theirs.popul; dims = 1)
         @test all(isapprox.(c.model.popul, theirs.popul; rtol = 5e-2, atol = 0) .| (abs.(c.model.popul .- theirs.popul) .< floor))
@@ -2742,10 +2742,14 @@ end
     end
 
     @testset "corrected behaviour" begin
-        c = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw...), Corrected())
-        @test c.converged && length(c.history) <= 25
-        @test agree(c.model, 2e-3)
-        @test StellarAtmospheres.swing(Tlusty208()) > StellarAtmospheres.swing(Corrected())
+        c = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw..., Δmax = 1e-5), Corrected())
+        @test c.converged && length(c.history) <= 20
+        @test agree(c.model, 1e-3)
+        # the iterations do not depend on the size of the displacement of the derivatives, as the rows are scaled
+        for δ in (0.0099, 0.0102)
+            d = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw..., δ), Corrected())
+            @test d.converged && length(d.history) <= 10
+        end
     end
 
     @testset "other models" begin

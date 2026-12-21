@@ -7,6 +7,7 @@
 const RYBICKI_STEP = 1e-2          # relative displacement of the temperature for the derivatives (DELT of OPACTR)
 const RADIATION_SCALE = 4          # the radiative force of the displaced model goes as the fourth power of the temperature
 const THIRD = 1 / 3
+const PRESSURE_FLOOR = 1e-3        # the least gas pressure, as a fraction of the weight of the gas above (Corrected)
 
 """
     Slope
@@ -32,16 +33,25 @@ unit(::Tlusty208, T::AbstractVector, id::Integer) = T[end]
 # the gas pressure of the model displaced in temperature by the fraction δ: the radiative force follows the fourth power
 # of the temperature (`grd` is the acceleration at the first depth and the flux difference elsewhere)
 function displace(model::Model, grd::AbstractVector, gravity::Real, δ::Real)
+    hydrostatic(model.dm, grd, gravity, fill(1 + RADIATION_SCALE * δ, length(model.dm)))
+end
+
+# The gas pressure from the surface down at which the weight of the gas balances the radiative force `grd`, scaled at each
+# depth by `scale` (RYBHEQ, RYBCHN). TLUSTY lets it go negative when the force exceeds the gravity; the corrected behaviour
+# keeps it above a fraction of the weight of the gas, as a model of that much radiation cannot be in equilibrium anyway.
+function hydrostatic(dm::AbstractVector, grd::AbstractVector, gravity::Real, scale::AbstractVector)
     K = constants()
-    nd = length(model.dm)
-    scale = 1 + RADIATION_SCALE * δ
-    pg = zeros(nd)
-    pg[1] = model.dm[1] * (gravity - grd[1] * scale)
-    for id in 2:nd
-        pg[id] = pg[id-1] + gravity * (model.dm[id] - model.dm[id-1]) - K.PCK * grd[id] * scale
+    pg = zeros(length(dm))
+    for id in eachindex(dm)
+        pg[id] = id == 1 ? dm[1] * (gravity - grd[1] * scale[1]) :
+                 pg[id-1] + gravity * (dm[id] - dm[id-1]) - K.PCK * grd[id] * scale[id]
+        pg[id] = least(behaviour(), pg[id], PRESSURE_FLOOR * gravity * dm[id])
     end
     pg
 end
+
+least(::Tlusty208, pg::Real, floor::Real) = pg
+least(::Corrected, pg::Real, floor::Real) = max(pg, floor)
 
 """
     differentiate(Rybicki(), atoms, abund, table, model, grd, gravity; δ = RYBICKI_STEP, kw...) -> Slope
@@ -252,11 +262,7 @@ function support(atoms::Atoms, abund::Abundances, model::Model, grd::AbstractVec
                  bergfc::Real = 1.0, popzero::Real = 1e-20)
     K = constants()
     nd = length(model.dm)
-    pg = zeros(nd)
-    pg[1] = model.dm[1] * (gravity - grd[1])
-    for id in 2:nd
-        pg[id] = pg[id-1] - K.PCK * grd[id] + gravity * (model.dm[id] - model.dm[id-1])
-    end
+    pg = hydrostatic(model.dm, grd, gravity, ones(nd))
     elec, dens = zeros(nd), zeros(nd)
     for id in 1:nd
         N = pg[id] / (K.BOLTZMANN * model.temp[id])
@@ -272,11 +278,6 @@ end
 # corrected behaviour keeps them within the factor `limit` of the temperatures of the iteration
 bound(::Tlusty208, new::AbstractVector, old::AbstractVector, limit::Real) = new
 bound(::Corrected, new::AbstractVector, old::AbstractVector, limit::Real) = clamp.(new, old ./ limit, old .* limit)
-
-# The largest factor by which an iteration changes a temperature. TLUSTY's 1.25 suits its derivatives of the opacities,
-# which are in error (`unit`); the correct ones make steps of that size oscillate at the surface of the grey start.
-swing(::Tlusty208) = 1.25
-swing(::Corrected) = 1.1
 
 const RADIATION_CLAMP = 0.2       # the largest relative change of the temperature that scales the radiative force (RYBCHN)
 
@@ -311,12 +312,9 @@ function advance(abund::Abundances, model::Model, grd::AbstractVector, gravity::
         T[id] = model.temp[id] * (1 + clamp(relative, below, above))
         largest = max(largest, abs(relative))
     end
-    pg, elec, dens = zeros(nd), zeros(nd), zeros(nd)
+    scale = [1 + RADIATION_SCALE * clamp(T[id] / model.temp[id] - 1, -RADIATION_CLAMP, RADIATION_CLAMP) for id in 1:nd]
+    pg, elec, dens = hydrostatic(model.dm, grd, gravity, scale), zeros(nd), zeros(nd)
     for id in 1:nd
-        dtod = clamp(T[id] / model.temp[id] - 1, -RADIATION_CLAMP, RADIATION_CLAMP)
-        scale = 1 + RADIATION_SCALE * dtod
-        pg[id] = id == 1 ? model.dm[1] * (gravity - grd[1] * scale) :
-                 pg[id-1] + gravity * (model.dm[id] - model.dm[id-1]) - K.PCK * grd[id] * scale
         N = pg[id] / (K.BOLTZMANN * T[id])
         ne, = neutralize(abund, id, T[id], N, model.elec[id] / N)
         elec[id], dens[id] = ne, abund.wmm[id] * (N - ne)
@@ -334,7 +332,7 @@ field (`RYBHEQ`), the temperature corrections follow from the elimination of the
 from the `ngstart`-th, and every `ngstep`-th after, start from the temperatures extrapolated from the last four.
 """
 function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
-                  niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = swing(behaviour()), ngstart::Integer = 7,
+                  niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = 1.25, ngstart::Integer = 7,
                   ngstep::Integer = 4, nμ::Integer = 3, bergfc::Real = 1.0, popzero::Real = 1e-20, τdiv::Real = 0.5,
                   ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1,
                   rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, kw...)
@@ -379,7 +377,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         # RYBSOL
         wm, wr, vau, val = eliminate(freq, model, slope, radiation, reint, redif, angles)
         wr .+= flux .* redif
-        change = (wm .- vau) \ (wr .- val)
+        change = equilibrate(wm .- vau, wr .- val)
         model, largest = advance(abund, model, grd, gravity, change; limittemp)
         push!(history, Iteration{Float64}(largest, largest, false, extrapolated))
         converged = largest <= Δmax
@@ -388,4 +386,13 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     χ, _, _, radiation = observe(atoms, table, model, angles, boundary; bergfc, sources...)
     model = support(atoms, abund, model, accelerate(freq, χ, radiation, model), gravity; bergfc, popzero)
     Convergence(model, solve(Feautrier(), spec, atoms, model, freq; abund, bergfc), history, converged)
+end
+
+# the solution of A x = b after scaling the rows and then the columns of A to the same largest element: the rows of the
+# system of the Rybicki scheme differ by some twenty orders of magnitude between the surface and the deep layers
+function equilibrate(A::AbstractMatrix, b::AbstractVector)
+    r = 1 ./ maximum(abs, A; dims = 2)
+    B = r .* A
+    c = 1 ./ maximum(abs, B; dims = 1)
+    vec(c) .* ((B .* c) \ (vec(r) .* b))
 end

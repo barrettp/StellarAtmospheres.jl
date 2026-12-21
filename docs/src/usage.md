@@ -290,8 +290,11 @@ finite differences (`differentiate`); `eliminate` gives the matrices of the firs
 temperatures are extrapolated (Ng) in the seventh iteration and every fourth one after. It takes the model to start from,
 for example that of the LTE-grey model, and the result has the type of `converge(Feautrier(), …)`.
 
-With `Corrected()` the largest change of a temperature in an iteration is a factor of 1.1 (`limittemp`), and an
-extrapolated temperature stays within that factor of the temperature of the iteration; see *Bugs and limitations*.
+The rows of the system for the temperature corrections differ by some twenty orders of magnitude between the surface and
+the deep layers; they and then the columns are scaled to the same largest element before the solution, without which
+the iterations of the grey start run away at single depths for some displacements of the derivatives. With `Corrected()`
+an extrapolated temperature stays within the factor `limittemp` of the temperature of the iteration, and a gas pressure
+stays above a thousandth of the weight of the gas above it.
 
 ## Lines
 
