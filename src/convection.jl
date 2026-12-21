@@ -191,7 +191,7 @@ that of the elements is taken as a difference of large numbers, which can leave 
 """
 function mix(c::Abundances, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
                       hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real, kw...)
-    none = (; flxcnv = 0.0, vconv = 0.0, a = 0.0, b = 0.0, ddel = 0.0, grdadb = 0.0, anerel = get(kw, :anerel, 0.0))
+    none = (; flxcnv = 0.0, vconv = 0.0, a = 0.0, b = 0.0, ddel = 0.0, grdadb = 0.0, excess = 0.0, anerel = get(kw, :anerel, 0.0))
     hmix < 0 && return none
     g = differentiate(c, id, T, pg, prad; kw...)
     ddel = delta - g.grdadb
@@ -208,5 +208,5 @@ function mix(c::Abundances, id::Integer, T::Real, ptot::Real, pg::Real, prad::Re
     a = flux > 0 ? flco * vco / flux * delta : 0.0
     dlt = exceed(behaviour(), b, ddel)
     vconv = vco * sqrt(dlt)
-    (; flxcnv = flco * vconv * dlt, vconv, a, b, ddel, grdadb = g.grdadb, anerel = g.anerel)
+    (; flxcnv = flco * vconv * dlt, vconv, a, b, ddel, grdadb = g.grdadb, excess = dlt, anerel = g.anerel)
 end
