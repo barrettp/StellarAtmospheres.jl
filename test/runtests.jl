@@ -2688,3 +2688,74 @@ end
         @test old.w ≈ new.w rtol = 1e-7
     end
 end
+
+@testset "Rybicki scheme" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    start = solve(spec, a, abund, freq; kw...)
+    theirs = read(joinpath(REF, "hhe", "hhe35ltr.7"), Model)        # TLUSTY's model of ifryb = 1
+    agree(m, rtol) = all(all(isapprox.(getfield(m, f), getfield(theirs, f); rtol)) for f in (:temp, :elec, :dens))
+
+    @testset "matrices of the first iteration" begin
+        # the radiative equilibrium rows of TLUSTY's first iteration (after RYBENE) at depths 1, 35 and 69
+        table = StellarAtmospheres.tabulate(a, freq)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1,
+                                            rayleighHe = 1, h2plus = 1)
+        angles = Angles(3)
+        boundary = StellarAtmospheres.bound(spec.object; kw...)
+        χ, η, σ, rad = StellarAtmospheres.observe(a, table, start, angles, boundary; bergfc = 1.0, sources...)
+        model = StellarAtmospheres.support(a, abund, start, StellarAtmospheres.accelerate(freq, χ, rad, start),
+                                           StellarAtmospheres.weigh(spec.object))
+        χ, η, σ, rad = StellarAtmospheres.observe(a, table, model, angles, boundary; bergfc = 1.0, sources...)
+        grd = StellarAtmospheres.accelerate(freq, χ, rad, model)
+        slope = StellarAtmospheres.differentiate(a, abund, table, model, grd, StellarAtmospheres.weigh(spec.object);
+                                                 sources...)
+        nd = length(model.dm)
+        κ = [first(StellarAtmospheres.average(freq.ν, freq.w, StellarAtmospheres.Continuum(χ[:, id], η[:, id], σ[:, id]),
+                                              model.temp[id])) / model.dens[id] for id in 1:nd]
+        τ = zeros(nd)
+        τ[1] = κ[1] * model.dm[1] / 2
+        for id in 2:nd
+            τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
+        end
+        reint, redif = StellarAtmospheres.divide(τ, 0.5, 0)
+        @test all(==(1), reint) && findfirst(>(0), redif) == 49
+        wm, wr, vau, val = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles)
+        @test size(wm) == (nd, nd) && all(isfinite, wm) && all(isfinite, wr)
+        @test wm[1, 1] ≈ -2.362e-11 rtol = 1e-3
+        @test wm[69, 69] ≈ 8.210e7 rtol = 1e-3
+        # the differential form of the equilibrium at every depth, the surface included
+        wm2, wr2, = StellarAtmospheres.eliminate(freq, model, slope, rad, zeros(nd), ones(nd), angles)
+        @test all(isfinite, wm2) && all(isfinite, wr2) && wr2[1] != 0
+        flux = constants().SIG4P * spec.object.teff^4
+        @test [wr[1], wr[35], wr[69]] .+ flux .* redif[[1, 35, 69]] ≈ [2.165e-8, 20.20, 2.212e11] rtol = 1e-3
+    end
+
+    @testset "against TLUSTY" begin
+        c = converge(Rybicki(), spec, a, abund, start, freq; kw..., Δmax = 1e-5)
+        @test c.converged && 8 <= length(c.history) <= 20
+        @test findall(h -> h.extrapolated, c.history) == filter(<=(length(c.history)), [7, 11, 15, 19])
+        @test agree(c.model, 1e-3)
+        # the populations of the levels that are negligible at a depth are not compared
+        floor = 1e-6 .* maximum(theirs.popul; dims = 1)
+        @test all(isapprox.(c.model.popul, theirs.popul; rtol = 5e-2, atol = 0) .| (abs.(c.model.popul .- theirs.popul) .< floor))
+        @test c.radiation.J == solve(Feautrier(), spec, a, c.model, freq; kw...).J
+    end
+
+    @testset "corrected behaviour" begin
+        c = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw..., Δmax = 1e-5), Corrected())
+        @test c.converged && length(c.history) <= 20
+        @test agree(c.model, 1e-3)
+        # the iterations do not depend on the size of the displacement of the derivatives, as the rows are scaled
+        for δ in (0.0099, 0.0102)
+            d = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw..., δ), Corrected())
+            @test d.converged && length(d.history) <= 10
+        end
+    end
+
+    @testset "other models" begin
+        @test_throws ArgumentError converge(Rybicki(), read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec, a, abund, start, freq)
+    end
+end

@@ -46,6 +46,7 @@ the program; see [Design](design.md).
 | the viscosity of a disk takes the law (`zeta0` or `zeta1`) of the depth, evaluated halfway to the depth above (`VISINI`) | the law of that halfway point |
 | where the surface of a disk is at or below the height of its radiative force, `BHED` takes the value of the column function for its derivative | the derivative, -1 |
 | heights of a disk that do not increase upwards are replaced from the first such depth, counted from the central plane, up to the last one before the second, or to the surface if there is no second (`PZEVLD`) | up to the first |
+| the temperature derivatives of the opacities of the Rybicki scheme (`OPACTR`) are divided by the temperature of the deepest depth point, which the displacement loop leaves in `T`, at every depth | by the temperature of the depth |
 | in the iterations that keep the matrix of an earlier one, the surface of a disk ignores the height of its radiative force: `RHSGEN` uses a variable that it never sets (`linearize` with `reused`) | the height of the force, as in the other iterations |
 | the net cooling of the other iterations leaves only electron scattering out of the extinction, so that Rayleigh scattering counts as absorption (`ALIFR1`) | all scattering left out, as in the rest of TLUSTY: 2×10⁻⁶ in the `hhe35nl` model |
 | for a disk, the radiative force of lines is measured against a gravity that is not set before the first linearization and afterwards is that between the two deepest points (`RADPRE`), which leaves out more lines | the gravity at each depth |
@@ -67,6 +68,7 @@ the program; see [Design](design.md).
 | Collisional rates | the special formulas of negative collision codes, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator |
+| Rybicki scheme | models with lines, out of LTE, with convection (`RYBENE`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
 | Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
 | Other programs | spectrum synthesis (Synspec) |

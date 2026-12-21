@@ -279,6 +279,23 @@ With lines on the grid, `converge` takes the grid as `sample` gives it and selec
 (see *Lines*). Every model has its own line profiles; with `Tlusty208()` all have those of the starting model, as in
 TLUSTY.
 
+### The Rybicki scheme
+
+`converge(Rybicki(), spec, atoms, abund, model, freq; kw...)` iterates an LTE stellar atmosphere without lines with the
+temperatures as the only variables (`ifryb = 1`): at each frequency the radiation field is eliminated from the
+equations, which leaves one dense system of the temperature corrections of all depths, and the densities follow from the
+hydrostatic equilibrium, with the radiative force of the radiation field and with the force's fourth-power scaling for
+the displaced temperature. The derivatives of the opacities with respect to the temperature at constant gas pressure are
+finite differences (`differentiate`); `eliminate` gives the matrices of the first iteration. As in TLUSTY, the
+temperatures are extrapolated (Ng) in the seventh iteration and every fourth one after. It takes the model to start from,
+for example that of the LTE-grey model, and the result has the type of `converge(Feautrier(), …)`.
+
+The rows of the system for the temperature corrections differ by some twenty orders of magnitude between the surface and
+the deep layers; they and then the columns are scaled to the same largest element before the solution, without which
+the iterations of the grey start run away at single depths for some displacements of the derivatives. With `Corrected()`
+an extrapolated temperature stays within the factor `limittemp` of the temperature of the iteration, and a gas pressure
+stays above a thousandth of the weight of the gas above it.
+
 ## Lines
 
 Lines that are not in detailed balance have points on the frequency grid. Their profiles
