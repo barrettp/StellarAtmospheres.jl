@@ -85,6 +85,13 @@ populations. With opacity sampling the H-He chain takes 11, 30 and 28, and agree
 and 4e-6 in populations; silicon with its lines takes 29 iterations, with `ξ = 2` too, and agrees to 3e-6 in temperature
 and densities and 2e-5 in the populations.
 
+The Rybicki scheme (`converge(Rybicki(), …)`) on the LTE H-He model from the grey model, with `ifryb = 1` in TLUSTY,
+reproduces the rows of the radiative equilibrium of TLUSTY's first iteration at the depths 1, 35 and 69 to 4e-4. The
+first iteration takes steps of 12.5 and 33.4 at the surface, where the grey start has no temperature structure, so that
+the iterations of the two programs part ways there and the largest changes differ until the last few; the converged
+models agree to 6e-4 in temperature and densities (TLUSTY stops at a change of 5e-4 after 20 iterations, this code after
+16 at 7e-4). With `Corrected()` the model takes 20 iterations and agrees to 3e-4. The run takes 3.5 s (TLUSTY 0.4 s).
+
 The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same
 change at each, among them the rises after the cross-sections are made again (TLUSTY does this after iterations 7, 11 and
 15 if the temperature changed by more than `Δmaxtemp` since the last time), and agrees to 4e-7 in temperature, densities

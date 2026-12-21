@@ -9,7 +9,7 @@ Fortran input files, and the model-atmosphere container [`Model`](@ref).
 """
 module StellarAtmospheres
 
-using LinearAlgebra: BLAS, Diagonal, lu, lu!, ldiv!, mul!
+using LinearAlgebra: BLAS, Diagonal, Tridiagonal, lu, lu!, ldiv!, mul!
 using Printf: Printf
 using StaticArrays: MVector, SMatrix, SVector
 
@@ -47,6 +47,7 @@ include("collisions.jl")
 include("equilibrium.jl")
 include("tridiagonal.jl")
 include("linearization.jl")
+include("rybicki.jl")
 include("relaxation.jl")
 include("iteration.jl")
 include("irradiation.jl")
@@ -68,7 +69,7 @@ export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, Anio
 export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections, LineProfiles
 export Frequencies, sample, select
 export integrate, approximate, interpolate, solve
-export Angles, FormalSolver, Feautrier, Radiation
+export Angles, FormalSolver, Feautrier, Rybicki, Radiation
 export Gradient, linearize, lump, relate, Linearized, Equilibrium, Kinetics
 export BlockTridiagonal, Linearization, Correction
 export Iteration, Convergence, converge
