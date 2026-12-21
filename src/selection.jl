@@ -28,7 +28,7 @@ The other keywords are those of the formal solution ([`solve`](@ref)).
 function select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies, profiles::LineProfiles;
                 strength1::Real = 0.001, strength2::Real = 0.02, bfinterp::Integer = 1, kw...)
     table = tabulate(atoms, freq; bfinterp)
-    current = LineProfiles(profiles.transitions, profiles.start, profiles.line, copy(profiles.σ))
+    current = LineProfiles(profiles.transitions, profiles.start, profiles.line, copy(profiles.σ), profiles.iron)
     linear = linearize(atoms, freq)
     range = copy(freq.range)
     kept = trues(length(freq))
@@ -72,7 +72,7 @@ function select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq:
     lines = profiles.transitions[.!weak]
     trimmed = [φ[j][range[k] .- first(freq.range[k]) .+ 1, :]
                for (j, k) in enumerate(profiles.transitions) if !weak[j]]
-    selected, overlap(selected, lines, trimmed, size(profiles.σ, 2))
+    selected, overlap(selected, lines, trimmed, size(profiles.σ, 2), profiles.iron)
 end
 
 # TLUSTY selects no lines with opacity sampling (LINSEL)

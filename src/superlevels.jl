@@ -20,6 +20,9 @@ const IRON_FLOOR = 1e-40                       # added to a cross-section before
 const IRON_RESET = (7, 11, 15)                 # the iterations after which the cross-sections are made again if the model changes
 const IRON_OVERLAP = 0.5                       # the grid point of a line is looked for again if it is farther than this fraction of a step
 const IRON_UNITS = 1e8                         # Å per cm, in the conversion of energies in cm⁻¹ to temperatures
+const IRON_COLLISION = degrade(8.63e-6)        # collision strength of every pair of levels, Eissner–Seaton: 8.63e-6 Γ / √Teff
+const IRON_GAMMA = degrade(0.05)               # Γ of that formula, and the normalization of the strengths of the data file
+const IRON_GAUNT = 0.25                        # the least Gaunt factor of the strengths from the lines
 
 # the arithmetic of the arrays of TLUSTY, which are single precision (VDOP, AGAM, SIG0 and SIGFE)
 single(::Tlusty208) = Float32
@@ -174,31 +177,6 @@ function weigh(s::Superlevels{R}, data::IronData, T::AbstractVector) where {R}
     wop
 end
 
-"""
-    IronSections{R}
-
-The cross-sections of the iron lines of a model, the result of [`blanket`](@ref). `depths` are the depths at which they are
-computed (`JIDR`) and `index` and `weight` those that interpolate them to every depth (`JIDI` and `XJID`): the logarithm of
-the cross-section at depth d is `weight[d] log σ[index[d]] + (1 - weight[d]) log σ[index[d]+1]`. `transitions` are the
-transitions between superlevels that have lines, `range` the points of the grid that each line reaches, and `σ` the logarithms
-of its cross-section at the depths, for each of these points. `oscillator` has the oscillator strength that the collisions
-of each transition between superlevels use (`OSC0`), and `wop` the occupation probabilities of the levels of each ion.
-"""
-struct IronSections{R<:Real}
-    depths::Vector{Int}
-    index::Vector{Int}
-    weight::Vector{Float64}
-    transitions::Vector{Int}
-    range::Vector{UnitRange{Int}}
-    σ::Vector{Matrix{R}}
-    oscillator::Dict{Int,Float64}
-    wop::Dict{Int,Matrix{Float64}}
-    lines::Dict{Int,Int}
-end
-
-Base.show(io::IO, f::IronSections) = print(io, "IronSections(", length(f.transitions), " transitions, ", sum(length, f.range; init = 0),
-    " cross-sections at ", length(f.depths), " depths)")
-
 "True for a line between superlevels of the iron-peak ions, with the cross-sections of opacity sampling."
 isiron(t::Transition) = isline(t) && abs(t.mode) in (3, 4)
 
@@ -236,9 +214,52 @@ function stratify(dm::AbstractVector, jids::Integer)
     depths, index, weight
 end
 
+const IRON_WAVENUMBER = 1e7                    # cm⁻¹ of a wavelength of 1 nm
+
+# the part of the collision strength between the superlevels of the levels ke (even) and ko (odd) from a line of
+# oscillator strength gf that is u kT above the ground (INKUL), with the Van Regemorter formula and its Gaunt factor
+function excite!(omes::AbstractMatrix, sl::Superlevels, ke::Integer, ko::Integer, nev::Integer, gf::Real, u::Real,
+                 cvr::Real, gst::Real)
+    k1, k2 = sl.even[ke], sl.odd[ko] + nev
+    (k1 == 0 || sl.odd[ko] == 0) && return omes
+    g = max(GAUNT_RATE * exp(u) * integrate(u), IRON_GAUNT)
+    omes[k1, k2] += (cvr / u * gf * g - gst) * exp(-u)
+    omes
+end
+
+# The lines add to the strength of the pair (even, odd) of superlevels only, the first index being the even one. TLUSTY
+# takes the strength of the pair (lower, upper) in the order of energy, so that where an odd superlevel is below an even
+# one it leaves them out.
+reflect(::Tlusty208, omes::AbstractMatrix, i::Integer, j::Integer) = omes[i, j]
+reflect(::Corrected, omes::AbstractMatrix, i::Integer, j::Integer) = omes[min(i, j), max(i, j)]
+
+# the collision strengths of every pair of levels of the list, the same for all (LEVCD): 8.63e-6 Γ exp(-ΔE/kTeff) / √Teff,
+# for the superlevels that they belong to
+function connect(data::IronData, sl::Superlevels, teff::Real)
+    K = constants()
+    nev, nod = length(sl.weight[1]), length(sl.weight[2])
+    omes = zeros(nev + nod, nev + nod)
+    energy = Float64[]
+    which = Int[]
+    for (E, s) in zip(data.levels.even.E, sl.even)
+        s > 0 && (push!(energy, E); push!(which, s))
+    end
+    for (E, s) in zip(data.levels.odd.E, sl.odd)
+        s > 0 && (push!(energy, E); push!(which, s + nev))
+    end
+    tk0 = 1 / (IRON_UNITS / K.HK / K.LIGHT) / teff
+    gst = IRON_COLLISION * IRON_GAMMA / sqrt(teff)
+    for i in 1:length(energy)-1, j in i+1:length(energy)
+        a, b = which[i], which[j]
+        omes[a, b] += gst * exp(-abs(energy[i] - energy[j]) * tk0)
+        omes[b, a] = omes[a, b]
+    end
+    omes
+end
+
 # the lines of the list that are strong enough at the temperatures and ionization of the model (the selection in INKUL)
 function pick(data::IronData, ion::IonLevels, atoms::Atoms, model::Model, depths, iobs::Integer, limits::NTuple{2,Float64},
-              ξ::Real, strengthmin::Real, teff::Real)
+              ξ::Real, strengthmin::Real, teff::Real, sl::Superlevels, omes::AbstractMatrix)
     K = constants()
     b = behaviour()
     R = single(b)
@@ -252,6 +273,10 @@ function pick(data::IronData, ion::IonLevels, atoms::Atoms, model::Model, depths
     end
     e0 = limit(ion.atom, ion.iz)
     tk35 = jidn > 3 ? 1 / bolcm / teff : 1 / bolcm / model.temp[depths[2]]
+    tref = jidn > 3 ? teff : model.temp[depths[2]]
+    cvr = REGEMORTER_RATE / tref / sqrt(tref)
+    gst = IRON_COLLISION * IRON_GAMMA / sqrt(teff)
+    nev = length(sl.weight[1])
     mass = ELEMENTS[ion.atom].weight * K.HMASS
     vt0 = [IRON_VELOCITY / sqrt(2 * K.BOLTZMANN / mass * model.temp[id] + ξ^2) for id in depths]
     gt0 = [IRON_STARK.t * log10(model.temp[id]) for id in depths]
@@ -261,15 +286,20 @@ function pick(data::IronData, ion::IonLevels, atoms::Atoms, model::Model, depths
     vdop, agam, sig0 = R[], R[], R[]
     for k in eachindex(lines.λ)
         λ = lines.λ[k]
-        (λ < λmin || λ > λmax) && continue
-        iobs == 0 && lines.flag[k] == 1 && continue
         ke, ko = lines.even[k], lines.odd[k]
+        gf = exp(K.LN10 * lines.loggf[k])
+        # the lines outside the window of the grid do not make cross-sections, but give their share of the strengths
+        if λ < λmin || λ > λmax
+            excite!(omes, sl, ke, ko, nev, gf, tk35 * IRON_WAVENUMBER / λ, cvr, gst)
+            continue
+        end
+        iobs == 0 && lines.flag[k] == 1 && continue
         eev, eod = levels.even.E[ke], levels.odd.E[ko]
         iobs == 2 && (eod > e0 || eev > e0) && continue
-        gf = exp(K.LN10 * lines.loggf[k])
         e00 = eod < eev ? eod : eev
         strength = jidn > 3 ? xion * gf * exp(-e00 * 8 / e0) : xion * gf * exp(-e00 * tk35)
         strength < strengthmin && continue
+        excite!(omes, sl, ke, ko, nev, gf, tk35 * IRON_WAVENUMBER / λ, cvr, gst)
         push!(wave, λ * 10)
         push!(even, ke)
         push!(odd, ko)
@@ -320,6 +350,7 @@ function blanket(spec::Spec, atoms::Atoms, model::Model, freq::Frequencies{<:Rea
     ranges = UnitRange{Int}[]
     cross = Matrix{R}[]
     oscillator, wop, count = Dict{Int,Float64}(), Dict{Int,Matrix{Float64}}(), Dict{Int,Int}()
+    omega = Dict{Int,Float64}()
     vt = stir(ξ)
     for (kion, data) in sort!(collect(atoms.iron); by = first)
         ion = atoms.ions[kion]
@@ -329,7 +360,8 @@ function blanket(spec::Spec, atoms::Atoms, model::Model, freq::Frequencies{<:Rea
         sl = assign(data, iobs == 0)
         length(sl.order) == expected || throw(ArgumentError("the $(length(sl.order)) superlevels of $(ion.label) are not its $expected levels"))
         wop[kion] = weigh(sl, data, model.temp)
-        wave, even, odd, vdop, agam, sig0 = pick(data, ion, atoms, model, depths, iobs, (λmin, λmax), vt, strengthmin, teff)
+        omes = connect(data, sl, teff)
+        wave, even, odd, vdop, agam, sig0 = pick(data, ion, atoms, model, depths, iobs, (λmin, λmax), vt, strengthmin, teff, sl, omes)
         count[kion] = length(wave)
         # the lines of each pair of superlevels, in the order of the list
         nev, nod = length(sl.weight[1]), length(sl.weight[2])
@@ -346,6 +378,8 @@ function blanket(spec::Spec, atoms::Atoms, model::Model, freq::Frequencies{<:Rea
             iron = isiron(t)
             oscillator[k] = iron ? Float64(strengthmin) : 0.0
             lower, upper = sl.order[il], sl.order[iu]
+            p0, s0 = branch(sl, lower)
+            omega[k] = reflect(b, omes, lower, upper) / sl.weight[p0][s0] * t.c₀ / IRON_GAMMA
             nev_l = lower <= nev
             ke, ko = nev_l ? (lower, upper - nev) : (upper, lower - nev)
             (ke < 1 || ke > nev || ko < 1 || ko > nod) && continue
@@ -396,7 +430,7 @@ function blanket(spec::Spec, atoms::Atoms, model::Model, freq::Frequencies{<:Rea
     for (j, k) in zip(perm, transitions[perm])
         freq.range[k] = freq.span[k] = ranges[j]
     end
-    IronSections{R}(depths, index, weight, transitions[perm], ranges[perm], cross[perm], oscillator, wop, count)
+    IronSections{R}(depths, index, weight, transitions[perm], ranges[perm], cross[perm], oscillator, wop, count, omega, teff)
 end
 
 """
@@ -416,7 +450,7 @@ function refresh(p::LineProfiles, spec::Spec, atoms::Atoms, abund::Abundances, m
         push!(φ, shape(iron, j, nd))
     end
     order = sortperm(lines)
-    overlap(freq, lines[order], φ[order], nd)
+    overlap(freq, lines[order], φ[order], nd, iron)
 end
 
 # a grid with explicit lines has none of iron

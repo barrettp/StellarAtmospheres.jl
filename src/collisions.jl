@@ -81,13 +81,14 @@ struct Allen <: Formula end                      # ionization
 struct Regemorter{T<:Real} <: Formula; ḡ::T end  # excitation (Van Regemorter), with the least Gaunt factor ḡ
 struct Simple{N} <: Formula end                  # SIMPLE1 and SIMPLE2
 struct EissnerSeaton <: Formula end              # excitation, from a collision strength
+struct Kurucz{T<:Real} <: Formula; teff::T end   # excitation between superlevels of iron, from strengths at Teff (code 9)
 
 # the formula of a transition from `level` and the strength it takes, by the collision code of the data file
 # The function f is called with the formula and the strength in the branch that knows the formula, so that the
 # choice allocates nothing.
 decode(::Type{Formula}, t::Transition, level::Level) = decode(tuple, Formula, t, level)
 
-function decode(f::F, ::Type{Formula}, t::Transition, level::Level) where {F}
+function decode(f::F, ::Type{Formula}, t::Transition, level::Level, iron = nothing, k::Integer = 0) where {F}
     c = t.collision
     if isline(t)
         c == 0 && return f(Regemorter(admit(behaviour(), REGEMORTER_GAUNT)), t.f)
@@ -95,6 +96,7 @@ function decode(f::F, ::Type{Formula}, t::Transition, level::Level) where {F}
         c == 2 && return f(Simple{1}(), t.f * t.c₀)
         c == 3 && return f(Simple{2}(), t.c₀)
         c == 4 && return f(EissnerSeaton(), t.c₀ / level.g)
+        c == 9 && iron !== nothing && return f(Kurucz(iron.teff), get(iron.omega, k, 0.0))
     else
         c == 0 && return f(Seaton(), t.data.σ₀)
         c == 1 && return f(Allen(), t.data.σ₀)
@@ -119,6 +121,7 @@ collide(f::Regemorter, T::Real, u::Real, a::Real) =
 collide(::Simple{1}, T::Real, u::Real, a::Real) = COLLISION_RATE * sqrt(T) * exp(-u) * a
 collide(::Simple{2}, T::Real, u::Real, a::Real) = collide(Simple{1}(), T, u, a) * (1 + u)
 collide(::EissnerSeaton, T::Real, u::Real, a::Real) = EISSNER_RATE / sqrt(T) * exp(-u) * a
+collide(f::Kurucz, T::Real, u::Real, a::Real) = a * sqrt(f.teff) / sqrt(T) * exp(-u * (1 - T / f.teff))
 
 # the collision code of a transition, if it is one of those ported
 function screen(t::Transition)
@@ -241,7 +244,7 @@ function collide!(q, ::NegativeHydrogen, atoms::Atoms, ion::IonLevels, T, table;
     q
 end
 
-function collide!(q, ::NeutralHydrogen, atoms::Atoms, ion::IonLevels, T, table; wnhint, hcollisions)
+function collide!(q, ::NeutralHydrogen, atoms::Atoms, ion::IonLevels, T, table; wnhint, hcollisions, kw...)
     hcollisions == 0 ||
         throw(ArgumentError("hydrogen collision option $hcollisions is not ported: only 0, by the data file's codes"))
     T > HYDROGEN_HOT && throw(ArgumentError("hydrogen collisions above $HYDROGEN_HOT K are not ported"))
@@ -424,7 +427,7 @@ function excite(level::Level, atoms::Atoms, ion::IonLevels, T::Real, b::Real)
     total
 end
 
-function collide!(q, ::Heavy, atoms::Atoms, ion::IonLevels, T, table; kw...)
+function collide!(q, ::Heavy, atoms::Atoms, ion::IonLevels, T, table; iron = nothing, kw...)
     K = constants()
     β = K.HK / T
     b = β / K.PLANCK
@@ -434,7 +437,7 @@ function collide!(q, ::Heavy, atoms::Atoms, ion::IonLevels, T, table; kw...)
         !isline(t) && t.data.xsection isa InnerShell && continue
         level = atoms.levels[t.lower]
         u = t.ν * β
-        q[k] = decode((formula, a) -> collide(formula, T, u, a), Formula, t, level)
+        q[k] = decode((formula, a) -> collide(formula, T, u, a), Formula, t, level, iron, k)
         isline(t) || (q[k] += excite(level, atoms, ion, T, b))
     end
     q
@@ -456,15 +459,16 @@ Collisional rates of all transitions of the explicit atoms at electron density `
 of the collision code of each transition: Seaton (0), Allen (1) or SIMPLE1 and SIMPLE2 (2, 3) for ionization, and
 Van Regemorter (0, 1), SIMPLE1 and SIMPLE2 (2, 3) or Eissner-Seaton (4) for excitation; their ionization includes
 excitation to the levels above the explicit ones. Special formulas of negative codes, charge transfer, tabulated
-rates, the iron-peak collision strengths and the hydrogen options `hcollisions` = 1 and 2 throw an `ArgumentError`.
+rates and the hydrogen options `hcollisions` = 1 and 2 throw an `ArgumentError`. The collision strengths between the
+superlevels of the iron-peak ions (code 9) are those of the `iron` sections that [`blanket`](@ref) makes.
 `wnhint` are the occupation probabilities ([`occupy`](@ref)) of the merged levels.
 """
 function collide(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, hcollisions::Integer = 0,
-                 wnhint::AbstractVector = first(occupy(ne, T; bergfc)))
+                 wnhint::AbstractVector = first(occupy(ne, T; bergfc)), iron = nothing)
     table = Dict((t.lower, t.upper) => k for (k, t) in enumerate(atoms.transitions))
     q = zeros(length(atoms.transitions))
     for ion in atoms.ions
-        collide!(q, classify(ion), atoms, ion, T, table; wnhint, hcollisions)
+        collide!(q, classify(ion), atoms, ion, T, table; wnhint, hcollisions, iron)
     end
     sbf, _, g = balance(atoms, ne, T, wnhint)
     up = q .* ne

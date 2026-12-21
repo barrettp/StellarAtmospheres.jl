@@ -215,14 +215,19 @@ damp(::Profile, atoms::Atoms, upper::Level, ν₀::Real, T::Real, ne::Real, nh::
 
 The cross-sections of the explicit lines of a model, per atom in the lower level: `σ[e, id]` in cm² at depth `id` for the
 entry `e`. The entries of the grid point `ij` are `start[ij]:start[ij+1]-1`, one for each line that acts there, its own and
-those that overlap it, and `line[e]` is the line, an index into `transitions`. [`tabulate`](@ref) computes them.
+those that overlap it, and `line[e]` is the line, an index into `transitions`. [`tabulate`](@ref) computes them. `iron` has
+the cross-sections, occupation probabilities and collision strengths of the iron lines of opacity sampling that the entries
+of their lines were made from, if any.
 """
 struct LineProfiles{T<:Real}
     transitions::Vector{Int}
     start::Vector{Int}
     line::Vector{Int}
     σ::Matrix{T}
+    iron::Union{Nothing,IronSections}
 end
+
+LineProfiles(transitions, start, line, σ) = LineProfiles(transitions, start, line, σ, nothing)
 
 Base.show(io::IO, p::LineProfiles) = print(io, "LineProfiles(", length(p.transitions), " lines, ", length(p.line),
     " entries at ", size(p.σ, 2), " depths)")
@@ -282,7 +287,8 @@ end
 locate(p::LineProfiles, ij::Integer, j::Integer) = p.start[ij] - 1 + findfirst(==(j), view(p.line, p.start[ij]:p.start[ij+1]-1))
 
 # the entries at all the points of the grid, of the lines with profiles φ at their own points
-function overlap(freq::Frequencies, lines::AbstractVector{<:Integer}, φ::AbstractVector{<:AbstractMatrix}, nd::Integer)
+function overlap(freq::Frequencies, lines::AbstractVector{<:Integer}, φ::AbstractVector{<:AbstractMatrix}, nd::Integer,
+                 iron::Union{Nothing,IronSections} = nothing)
     n = length(freq)
     count = zeros(Int, n)
     for k in lines, ij in view(freq.order, freq.span[k])
@@ -298,14 +304,14 @@ function overlap(freq::Frequencies, lines::AbstractVector{<:Integer}, φ::Abstra
         line[e] = j
         interpolate!(view(σ, e, :), freq, freq.range[k], φ[j], ij)
     end
-    LineProfiles(collect(Int, lines), start, line, σ)
+    LineProfiles(collect(Int, lines), start, line, σ, iron)
 end
 
 # the profiles at some of the points of the grid
 function Base.getindex(p::LineProfiles, points::AbstractVector{<:Integer})
     entries = [e for ij in points for e in p.start[ij]:p.start[ij+1]-1]
     start = cumsum([1; [p.start[ij+1] - p.start[ij] for ij in points]])
-    LineProfiles(p.transitions, start, p.line[entries], p.σ[entries, :])
+    LineProfiles(p.transitions, start, p.line[entries], p.σ[entries, :], p.iron)
 end
 
 # what the profiles of the lines of a model are computed from
@@ -367,7 +373,7 @@ function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, fre
             store.(Ref(b), shape(freq.treatment, superline(k), atoms, k, ν, run))   # PRFLIN is single precision
         end
     end
-    overlap(freq, lines, φ, length(model.dm))
+    overlap(freq, lines, φ, length(model.dm), iron)
 end
 
 """

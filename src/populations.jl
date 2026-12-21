@@ -59,13 +59,16 @@ function occupy(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
 end
 
 """
-    weigh(atoms, ne, T; bergfc = 1.0, lte = true) -> (wop, wnhint)
+    weigh(atoms, ne, T; bergfc = 1.0, iron = nothing, depth = 0) -> (wop, wnhint)
 
 Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`Occupation`)
-get the occupation probability of their quantum number, merged and other levels get 1. Superlevels
-(iron-peak superlevels, whose probabilities are initialized elsewhere) are not supported unless `lte`.
+get the occupation probability of their quantum number, merged and other levels get 1. The superlevels of the
+iron-peak ions get 1 too, as in LTE, unless the `iron` sections of the lines (see [`blanket`](@ref)) are given: then they
+get those that `blanket` made for the model, at `depth`. Levels of those ions that the data file leaves without the
+code of superlevels (`IFWOP = 2`) keep 1.
 """
-function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = true)
+function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, iron::Union{Nothing,IronSections} = nothing,
+               depth::Integer = 0)
     wnhint, a = occupy(ne, T; bergfc)
     wop = ones(length(atoms.levels))
     for (i, l) in enumerate(atoms.levels)
@@ -73,7 +76,14 @@ function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, lte::Bool = 
         z = atoms.ions[l.ion].iz
         wop[i] = z == 1 ? wnhint[l.n] : occupy(Float64(l.n), a, ne, Float64(z); bergfc)
     end
-    any(l -> l.mode isa Superlevel, atoms.levels) && !lte && throw(ArgumentError("occupation probabilities of ODF levels are not supported yet"))
+    if iron !== nothing && depth > 0
+        for (k, w) in iron.wop
+            ion = atoms.ions[k]
+            for (i, level) in enumerate(ion.nfirst:ion.nlast)
+                atoms.levels[level].mode isa Superlevel && (wop[level] = w[i, depth])   # the others have 1
+            end
+        end
+    end
     wop, wnhint
 end
 

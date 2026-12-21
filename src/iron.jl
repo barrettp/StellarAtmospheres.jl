@@ -165,3 +165,31 @@ function Base.read(gam::AbstractString, lin::AbstractString, ::Type{IronData};
         throw(ArgumentError("$lin has a line to a level that $gam does not have"))
     IronData{R}(levels, lines, (collect(R, bands[1]), collect(R, bands[2])))
 end
+
+"""
+    IronSections{R}
+
+The cross-sections of the iron lines of a model, the result of [`blanket`](@ref). `depths` are the depths at which they are
+computed (`JIDR`) and `index` and `weight` those that interpolate them to every depth (`JIDI` and `XJID`): the logarithm of
+the cross-section at depth d is `weight[d] log σ[index[d]] + (1 - weight[d]) log σ[index[d]+1]`. `transitions` are the
+transitions between superlevels that have lines, `range` the points of the grid that each line reaches, and `σ` the logarithms
+of its cross-section at the depths, for each of these points. `oscillator` has the oscillator strength that the collisions
+of each transition between superlevels use (`OSC0`), `wop` the occupation probabilities of the levels of each ion at every
+depth, and `omega` the collision strength of each transition between them (`OMECOL`), at the effective temperature `teff`.
+"""
+struct IronSections{R<:Real}
+    depths::Vector{Int}
+    index::Vector{Int}
+    weight::Vector{Float64}
+    transitions::Vector{Int}
+    range::Vector{UnitRange{Int}}
+    σ::Vector{Matrix{R}}
+    oscillator::Dict{Int,Float64}
+    wop::Dict{Int,Matrix{Float64}}
+    lines::Dict{Int,Int}
+    omega::Dict{Int,Float64}
+    teff::Float64
+end
+
+Base.show(io::IO, f::IronSections) = print(io, "IronSections(", length(f.transitions), " transitions, ", sum(length, f.range; init = 0),
+    " cross-sections at ", length(f.depths), " depths)")
