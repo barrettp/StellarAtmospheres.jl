@@ -335,17 +335,22 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
                   niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = 1.25, ngstart::Integer = 7,
                   ngstep::Integer = 4, nμ::Integer = 3, bergfc::Real = 1.0, popzero::Real = 1e-20, τdiv::Real = 0.5,
                   ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1,
-                  rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, kw...)
+                  rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
+                  τ₁::Real = 1e-7, kw...)
     spec.lte || throw(ArgumentError("the Rybicki scheme is implemented for LTE models only"))
     spec.object isa Star || throw(ArgumentError("the Rybicki scheme is implemented for stars only"))
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     table = tabulate(atoms, freq)
     angles, boundary, gravity = Angles(nμ), bound(spec.object; kw...), weigh(spec.object)
     nd = length(model.dm)
-    flux = constants().SIG4P * spec.object.teff^4
+    K = constants()
+    flux = K.SIG4P * spec.object.teff^4
+    # the total pressure of the grey model, which TLUSTY keeps (PZEVAL): the weight of the gas and the radiation pressure
+    # at the surface
+    ptotal = gravity .* model.dm .+ K.RADCON * spec.object.teff^4 * (1 / EDDINGTON_FACTOR + τ₁)
     history = Iteration{Float64}[]
     past = Vector{Float64}[]
-    forms = nothing
+    forms = taurs = nothing
     converged = false
     for i in 1:niter
         extrapolated = isaccelerated(i; ngstart, ngstep) && length(past) >= 3
@@ -362,21 +367,21 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, sources...)
         grd = accelerate(freq, χ, radiation, model)
         slope = differentiate(atoms, abund, table, model, grd, gravity; δ, bergfc, popzero, sources...)
-        if forms === nothing
-            κ = map(1:nd) do id
-                first(average(freq.ν, freq.w, Continuum(χ[:, id], η[:, id], σ[:, id]), model.temp[id])) / model.dens[id]
-            end
+        κ = [first(average(freq.ν, freq.w, Continuum(χ[:, id], η[:, id], σ[:, id]), model.temp[id])) / model.dens[id]
+             for id in 1:nd]
+        if forms === nothing         # the Rosseland depths and the forms of the equilibrium of the first iteration are kept
             τ = zeros(nd)
             τ[1] = κ[1] * model.dm[1] / 2
             for id in 2:nd
                 τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
             end
-            forms = divide(τ, τdiv, 0)
+            forms, taurs = divide(τ, τdiv, 0), τ
         end
         reint, redif = forms
         # RYBSOL
         wm, wr, vau, val = eliminate(freq, model, slope, radiation, reint, redif, angles)
         wr .+= flux .* redif
+        convect!(wm, wr, model, abund, ptotal, pressure(freq, radiation), κ, taurs, reint, redif, gravity, flux; hmix, kw...)
         change = equilibrate(wm .- vau, wr .- val)
         model, largest = advance(abund, model, grd, gravity, change; limittemp)
         push!(history, Iteration{Float64}(largest, largest, false, extrapolated))
@@ -395,4 +400,95 @@ function equilibrate(A::AbstractMatrix, b::AbstractVector)
     B = r .* A
     c = 1 ./ maximum(abs, B; dims = 1)
     vec(c) .* ((B .* c) \ (vec(r) .* b))
+end
+
+# the radiation pressure at every depth, in dynes (`PRADT` of TLUSTY, which keeps it without the factor 4π/c)
+function pressure(freq::Frequencies, radiation::Radiation)
+    pra = zeros(size(radiation.J, 2))
+    for id in eachindex(pra), j in eachindex(freq.w)
+        pra[id] += freq.w[j] * radiation.fK[j, id] * radiation.J[j, id]
+    end
+    constants().PCK .* pra
+end
+
+"""
+    convect!(wm, wr, model, abund, ptotal, pradt, abrosd, reint, redif, gravity, flux; hmix, topdepth, dert, ...)
+
+Add the convective flux and its derivatives with respect to the temperatures of a layer and of its neighbours to the
+radiative equilibrium rows `wm` and `wr` of the Rybicki scheme from the depth `topdepth` on, in its integral (`reint`) and
+differential (`redif`) forms (the second part of `RYBENE`). `ptotal` and `pradt` are the total and radiation pressures,
+`abrosd` the Rosseland mean opacity per gram and `flux` the flux of the star.
+"""
+function convect!(wm::AbstractMatrix, wr::AbstractVector, model::Model, abund::Abundances, ptotal::AbstractVector,
+                  pradt::AbstractVector, abrosd::AbstractVector, taurs::AbstractVector, reint::AbstractVector, redif::AbstractVector,
+                  gravity::Real, flux::Real; hmix::Real, topdepth::Integer = 31, dert::Real = 0.01, mltype::Integer = 1,
+                  δTderiv::Real = 0.01, δP::Real = 0.01, entropy::Integer = 1, kw...)
+    hmix > 0 || return wm, wr, zeros(length(model.dm))
+    nd = length(model.dm)
+    T, ρ, dm = model.temp, model.dens, model.dm
+    aconml, bconml, cconml = mix(mltype)
+    flxc = zeros(nd)
+    anerel(id) = model.elec[id] / (ρ[id] / abund.wmm[id] + model.elec[id])
+    mixing(id, t0, p0, pr0, ab0, dlt) = mix(abund, id, t0, p0, p0 - pr0, pr0, ab0, dlt; hmix, grav = gravity, flux, aconml,
+                                           bconml, cconml, dift = δTderiv, difp = δP, ifentr = entropy,
+                                           anerel = anerel(id), tau = taurs[id])
+    for id in topdepth:nd
+        Tid, P, Tm, Pm = T[id], ptotal[id], T[id-1], ptotal[id-1]
+        pr0 = sqrt(pradt[id] * pradt[id-1])
+        t0, p0, ab0 = sqrt(Tid * Tm), sqrt(P * Pm), sqrt(abrosd[id] * abrosd[id-1])
+        dlp = 1 / log(P / Pm)
+        dlt = log(Tid / Tm) * dlp
+        ddt0, ddtm = dlp / Tid, -dlp / Tm
+        m = mixing(id, t0, p0, pr0, ab0, dlt)
+        flxc[id] = m.flxcnv
+        dhcdd = 0.0
+        if m.excess > 0
+            bb = m.b / 2
+            dhcdd = 1.5 / m.excess * m.flxcnv * (1 - bb / sqrt(bb * bb + (dlt - m.grdadb)))
+        end
+        m1 = mixing(id, (1 + dert) * t0, p0, pr0, ab0, dlt)
+        dhcdt0 = (m1.flxcnv - m.flxcnv) * 0.5 / dert
+        dhcdt = dhcdt0 / Tid + dhcdd * ddt0
+        dhcdtm = dhcdt0 / Tm + dhcdd * ddtm
+        if redif[id] > 0
+            wm[id, id-1] += dhcdtm * redif[id]
+            wm[id, id] += dhcdt * redif[id]
+            wr[id] -= flxc[id] * redif[id]
+        end
+        reint[id] > 0 || continue
+        if id < nd
+            Tp, Pp = T[id+1], ptotal[id+1]
+            t0, p0, ab0 = sqrt(Tid * Tp), sqrt(P * Pp), sqrt(abrosd[id] * abrosd[id+1])
+            dlp = 1 / log(Pp / P)
+            dlt = log(Tp / Tid) * dlp
+            ddtp0, ddtpm = dlp / Tp, -dlp / Tid
+            m = mixing(id, t0, p0, pr0, ab0, dlt)
+            dhcddp = m.excess > 0 ? 1.5 / m.excess * m.flxcnv : 0.0
+            m1 = mixing(id, 1.001 * t0, p0, pr0, ab0, dlt)
+            dhcdt0 = (m1.flxcnv - m.flxcnv) * 500
+            dhcdtp = dhcdt0 / Tp + dhcddp * ddtp0
+            dhcdtu = dhcdt0 / Tid + dhcddp * ddtpm
+            rdelm = ρ[id] / ((dm[id+1] - dm[id-1]) / 2) * reint[id]
+            wm[id, id-1] -= rdelm * dhcdtm
+            wm[id, id] += rdelm * (dhcdtp - dhcdtu)
+            wm[id, id+1] += rdelm * dhcdtp
+            wr[id] -= rdelm * (m.flxcnv - flxc[id])
+        else
+            Tp, Pp = T[id-2], ptotal[id-2]
+            t0, p0, ab0 = sqrt(Tid * Tp), sqrt(P * Pp), sqrt(abrosd[id] * abrosd[id-2])
+            dlp = 1 / log(Pp / P)
+            dlt = log(Tp / Tid) * dlp
+            ddtp0 = dlp / Tp
+            m = mixing(id, t0, p0, pr0, ab0, dlt)
+            m.flxcnv > 0 || continue
+            dhcddp = m.excess > 0 ? 1.5 / m.excess * m.flxcnv : 0.0
+            m1 = mixing(id, 1.001 * t0, p0, pr0, ab0, dlt)
+            dhcdtp = (m1.flxcnv - m.flxcnv) * 1e3 / t0 * 0.5 + dhcddp * ddtp0
+            rdelm = ρ[id] / ((dm[id] - dm[id-2]) / 2) * reint[id]
+            wm[id, id-1] += rdelm * (dhcdt - dhcdtp)
+            wm[id, id] += rdelm * dhcdt
+            wr[id] -= rdelm * (flxc[id] - m.flxcnv)
+        end
+    end
+    wm, wr, flxc
 end

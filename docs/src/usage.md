@@ -290,6 +290,11 @@ finite differences (`differentiate`); `eliminate` gives the matrices of the firs
 temperatures are extrapolated (Ng) in the seventh iteration and every fourth one after. It takes the model to start from,
 for example that of the LTE-grey model, and the result has the type of `converge(Feautrier(), …)`.
 
+With `hmix > 0` the convective flux of the mixing-length theory is part of the radiative equilibrium (`convect!`, the second
+part of `RYBENE`) from the depth `topdepth` on, with its derivatives with respect to the temperatures of a layer and of the
+layers next to it. The pressures are those of TLUSTY's grey model with the radiation pressure of the first iteration
+(`PTOTAL`, which it keeps), the radiation pressure of the iteration and the Rosseland depth of the first one.
+
 The rows of the system for the temperature corrections differ by some twenty orders of magnitude between the surface and
 the deep layers; they and then the columns are scaled to the same largest element before the solution, without which
 the iterations of the grey start run away at single depths for some displacements of the derivatives. With `Corrected()`

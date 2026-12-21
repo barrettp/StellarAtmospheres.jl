@@ -93,6 +93,14 @@ rows of the system before solving it, takes 6 iterations to a change of 3e-4 and
 to 3e-4 in temperature and densities, which is the distance of TLUSTY's own model (it stops at a change of 5e-4) from the
 solution that this code reaches at 1e-9 after 27 iterations. The run takes about 2 s (TLUSTY 0.4 s).
 
+With convection (`hmix0 = 1`, H-He at 9000 K, where the convective flux is 0.3% of the total) the rows of TLUSTY's first
+iteration agree to 1e-3 or better in the convective layers (diagonal and neighbouring elements, residual and flux), the
+Rosseland opacities and total pressures to 1e-5, and the convective fluxes to 1e-5. The iterations of TLUSTY, which
+takes 23 of them to a change of 2e-4, do not follow; the converged models agree to 5e-4 in temperature (3.6e-3 in the
+electron density, which changes steeply with temperature in the ionization zone) when this code converges to 1e-5, in 11
+iterations with `Corrected()`. At 7000 K TLUSTY itself fails with the Rybicki scheme and convection (a temperature falls
+below 1000 K).
+
 The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same
 change at each, among them the rises after the cross-sections are made again (TLUSTY does this after iterations 7, 11 and
 15 if the temperature changed by more than `Δmaxtemp` since the last time), and agrees to 4e-7 in temperature, densities

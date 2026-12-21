@@ -2759,3 +2759,66 @@ end
         @test_throws ArgumentError converge(Rybicki(), read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec, a, abund, start, freq)
     end
 end
+
+@testset "Rybicki scheme with convection" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe9conv.5"), Spec)           # 9000 K, hmix0 = 1
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    start = solve(spec, a, abund, freq; kw...)
+    theirs = read(joinpath(REF, "hhe", "hhe9convr.7"), Model)           # TLUSTY's model of ifryb = 1
+    agree(m, rtol) = all(all(isapprox.(getfield(m, f), getfield(theirs, f); rtol)) for f in (:temp, :elec, :dens))
+
+    @testset "rows of the first iteration" begin
+        # the rows of TLUSTY's first iteration (after RYBENE) in the convective layers: the diagonal, the elements next to it
+        # and the residual of the radiative equilibrium, and the convective flux
+        table = StellarAtmospheres.tabulate(a, freq)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 0, heminus = 1, rayleighH = 1,
+                                            rayleighHe = 1, h2plus = 1)
+        angles = Angles(3)
+        boundary = StellarAtmospheres.bound(spec.object; kw...)
+        gravity = StellarAtmospheres.weigh(spec.object)
+        χ, η, σ, rad = StellarAtmospheres.observe(a, table, start, angles, boundary; bergfc = 1.0, sources...)
+        ptotal = gravity .* start.dm .+ StellarAtmospheres.pressure(freq, rad)[1]
+        model = StellarAtmospheres.support(a, abund, start, StellarAtmospheres.accelerate(freq, χ, rad, start), gravity)
+        χ, η, σ, rad = StellarAtmospheres.observe(a, table, model, angles, boundary; bergfc = 1.0, sources...)
+        slope = StellarAtmospheres.differentiate(a, abund, table, model, StellarAtmospheres.accelerate(freq, χ, rad, model),
+                                                 gravity; sources...)
+        nd = length(model.dm)
+        κ = [first(StellarAtmospheres.average(freq.ν, freq.w, StellarAtmospheres.Continuum(χ[:, id], η[:, id], σ[:, id]),
+                                              model.temp[id])) / model.dens[id] for id in 1:nd]
+        τ = zeros(nd)
+        τ[1] = κ[1] * model.dm[1] / 2
+        for id in 2:nd
+            τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
+        end
+        reint, redif = StellarAtmospheres.divide(τ, 0.5, 0)
+        wm, wr, = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles)
+        flux = constants().SIG4P * spec.object.teff^4
+        wr .+= flux .* redif
+        wm0 = copy(wm)
+        _, _, flxc = StellarAtmospheres.convect!(wm, wr, model, abund, ptotal, StellarAtmospheres.pressure(freq, rad), κ, τ,
+                                                 reint, redif, gravity, flux; hmix = 1.0)
+        @test wm != wm0
+        for (id, diag, up, down, res, conv) in ((50, -6.859e6, 2.165e-2, -4.39951e6, 2.476e9, 281.743),
+                                                (55, 3.801e5, 0.5953, -3.75683e6, 3.077e7, 3.49263e8),
+                                                (58, 1.615e6, 3.485e-5, 1.89263e6, -1.544e8, 582.763))
+            @test wm[id, id] ≈ diag rtol = 2e-3
+            @test wm[id, id+1] ≈ up rtol = 2e-3
+            @test wm[id, id-1] ≈ down rtol = 2e-3
+            @test wr[id] ≈ res rtol = 2e-3
+            @test flxc[id] ≈ conv rtol = 2e-3
+        end
+        @test all(==(0), flxc[1:44]) && flxc[55] > 1e8
+        # without convection nothing is added
+        @test StellarAtmospheres.convect!(copy(wm0), zeros(nd), model, abund, ptotal, ones(nd), κ, τ, reint, redif, gravity,
+                                          flux; hmix = -1.0)[3] == zeros(nd)
+    end
+
+    @testset "corrected behaviour" begin
+        c = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw..., Δmax = 1e-5), Corrected())
+        @test c.converged && length(c.history) <= 15
+        @test all(isapprox.(c.model.temp, theirs.temp; rtol = 2e-3))
+        @test agree(c.model, 1e-2)
+    end
+end
