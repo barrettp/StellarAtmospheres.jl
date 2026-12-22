@@ -1,0 +1,19 @@
+ 20000. 8.0        ! TEFF, GRAV
+ T  T              ! LTE,  LTGRAY
+ 'dwarf.flag'         ! general optional parameters
+*-----------------------------------------------------------------
+* frequencies
+ 50                ! NFREAD
+*-----------------------------------------------------------------
+* data for atoms
+ 1                 ! NATOMS
+* mode abn modpf
+    2   0   0
+*-----------------------------------------------------------------
+* data for ions
+*iat    iz   nlevs  ilast ilvlin  nonstd typion  filei
+   1     0     3      0      0      0    ' H 1' './data/h1.dat'
+   1     1     1      1      0      0    ' H 2' ' '
+   0     0     0     -1      0      0    '    ' ' '
+*
+* end

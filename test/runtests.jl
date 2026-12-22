@@ -72,7 +72,7 @@ end
         @test length(KEYWORDS) == 236 && length(unique(k[2] for k in KEYWORDS)) == 236
         @test all(k -> k[4] isa k[3] && Base.isidentifier(string(k[2])), KEYWORDS)
         kw = parse(Keywords, "IFRYB=1,IFMOL=1,IHYDPR=2\nIPRINT=3, ITEK=40 IACC=40\nTAUDIV=1.e-2 CHMAX=1.D-5")
-        @test kw == (rybicki = 1, molecules = 1, hydrogenprofile = 2, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
+        @test kw == (rybicki = 1, molecules = 1, hydrogenprofile = :tremblay, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
         @test parse(Keywords, "") == (;) && parse(Keywords, "IPRINT=3") == (;)         # IPRINT is not a keyword; it is skipped with its value
         @test parse(Keywords, "ND=50 ND=60") == (nd = 60,)                      # the last value counts
         @test parse(Keywords, "TAUF=1e-9 ND") == (τ₁ = 1e-9,)                    # a word matches the leading characters of a keyword
@@ -115,7 +115,7 @@ end
         s, kw = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
         @test s.object == Star(10000.0, 8.0) && s.nfread == 200
         @test s.keywordfile == "cwd.flag"
-        @test (kw.rybicki, kw.molecules, kw.hydrogenprofile, kw.kantorovich, kw.ngstart) == (1, 1, 2, 40, 40)
+        @test (kw.rybicki, kw.molecules, kw.hydrogenprofile, kw.kantorovich, kw.ngstart) == (1, 1, :tremblay, 40, 40)
         @test kw.hmix == 0.6 && kw.mltype == 2 && kw.τdiv == 1e-2
         @test [(l.nfirst, l.nlast, l.nnext) for l in tabulate(s)] == [(1, 16, 17)]
         @test_throws ArgumentError read(joinpath(REF, "cwd", "t100g80l.5"), Spec; dir = REF)  # keyword file not found
@@ -459,6 +459,11 @@ end
         @test build("IHYDPR=1").ihydpr == 21
         @test count(t -> t.profile isa Lemke, build("IHYDPR=1").transitions) > 0
         @test build("IHYDPR=2").ihydpr == 22
+        @test parse(Keywords, "IHYDPR=0") == (hydrogenprofile = nothing,)
+        @test parse(Keywords, "IHYDPR=1") == (hydrogenprofile = :lemke,)
+        @test_throws ArgumentError parse(Keywords, "IHYDPR=3")
+        @test_throws "not :voigt" assemble(input("").spec; dir = REF, hydrogenprofile = :voigt)
+        @test_throws TypeError assemble(input("").spec; dir = REF, hydrogenprofile = 2)
         # with an opacity table every classical line of the other elements that has no profile type becomes Voigt
         he = build("IOPTAB=1")
         hel = [t for t in he.transitions if isline(t) && t.ion != 1 && abs(t.mode) == 1 && t.mode != 0]
@@ -3130,6 +3135,104 @@ end
         c = behaviour(() -> solveit(), Corrected())
         @test c.converged && length(c.history) <= 25
         @test agree(c.model, theirs, 1e-2)
+    end
+end
+
+# data/tremblay.dat has the tables of the lines 1-2, 1-3 and 2-3 of TLUSTY's file. dwarf is a white dwarf of 20000 K,
+# log g = 8, of hydrogen with three levels: grey.7 is TLUSTY's grey model, dwarf.7 its converged one with IFRYB = 1 and
+# profiles.txt the cross-sections of an instrumented run at chosen temperatures and densities
+@testset "Tabulated hydrogen profiles" begin
+    dir = joinpath(REF, "dwarf")
+    tables = read(joinpath(REF, "data", "tremblay.dat"), StarkTable)
+    spec, kw = read(joinpath(dir, "dwarf.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, atoms; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    start = read(joinpath(dir, "grey.7"), Model)
+    theirs = read(joinpath(dir, "dwarf.7"), Model)
+    quantum(a, t) = (a.levels[t.lower].n, a.levels[t.upper].n)
+    hα = only(t for t in atoms.transitions if StellarAtmospheres.isline(t) && quantum(atoms, t) == (2, 3))
+    line = (; ν₀ = hα.ν, f = hα.f, n = 2, m = 3, z = 1)
+    gas(T, ne) = (; ne, T, ξ = 0.0, crossover = Ref(0.0))
+    largest(m, f) = maximum(abs.(getfield(m, f) ./ getfield(theirs, f) .- 1))
+
+    @testset "tables" begin
+        @test sort(collect(keys(tables))) == [(1, 2), (1, 3), (2, 3)]
+        t = tables[(2, 3)]
+        @test size(t.P) == (length(t.Δλ), length(t.T), length(t.ne))
+        @test hα.profile isa Tremblay && hα.profile.table.P == t.P
+        @test repr(t) == "StarkTable($(length(t.Δλ)) wavelengths, 7 temperatures, 17 densities)"
+    end
+
+    @testset "cross-sections against TLUSTY" begin
+        rows = [split(l) for l in eachline(joinpath(dir, "profiles.txt")) if !startswith(l, "#")]
+        blocks, k, worst = 0, 1, 0.0
+        while k <= length(rows)
+            n, m, _, np = parse.(Int, rows[k][1:4])
+            T, ne = parse.(Float64, rows[k][5:6])
+            ν = [parse(Float64, r[1]) for r in rows[k+1:k+np]]
+            σ = [parse(Float64, r[2]) for r in rows[k+1:k+np]]
+            t = only(t for t in atoms.transitions if StellarAtmospheres.isline(t) && quantum(atoms, t) == (n, m))
+            ours = StellarAtmospheres.shape(t.profile, ν, 0.0, (; ν₀ = t.ν, f = t.f, n, m, z = 1), gas(T, ne))
+            worst = max(worst, maximum(abs.(ours ./ σ .- 1)))
+            blocks, k = blocks + 1, k + np + 1
+        end
+        @test blocks == 18 && worst < 1e-10
+    end
+
+    @testset "interpolation" begin
+        t = tables[(2, 3)]
+        i, a, b = 5, 3, 4
+        x, y = (t.T[a] + t.T[a+1]) / 2, (t.ne[b] + t.ne[b+1]) / 2
+        corners = t.P[i, a:a+1, b:b+1]
+        behaviour(DEFAULT_BEHAVIOUR) do
+            @test StellarAtmospheres.evaluate(behaviour(), t, i, x, y) ≈ sum(corners) / 4
+        end
+        # at the points of the table both give its values; between them TLUSTY's formula does not
+        for b in (Corrected(), Tlusty208())
+            @test StellarAtmospheres.evaluate(b, t, i, t.T[3], t.ne[4]) ≈ t.P[i, 3, 4]
+        end
+        @test !isapprox(StellarAtmospheres.evaluate(Tlusty208(), t, i, x, y), sum(corners) / 4; rtol = 1e-4)
+        @test StellarAtmospheres.evaluate(Corrected(), t, i, t.T[1], 9.0) === nothing
+        # a missing value in either column that brackets the density leaves the asymptotic formula
+        for e in (b, b + 1)
+            gappy = StarkTable(t.Δλ, t.T, t.ne, copy(t.P), t.K)
+            gappy.P[i, a, e] = -999.0
+            @test StellarAtmospheres.evaluate(Corrected(), gappy, i, x, y) === nothing
+        end
+    end
+
+    @testset "lines without a table or a depth" begin
+        ν = [hα.ν]
+        @test_throws ArgumentError StellarAtmospheres.shape(Lemke(), ν, 0.0, line, gas(2e4, 1e16))
+        @test StellarAtmospheres.shape(Lemke(), ν, 0.0, line, gas(nothing, 1e16)) == [0.0]
+        # the tables of Lemke have the same layout
+        mktempdir() do tmp
+            mkpath(joinpath(tmp, "data"))
+            for f in ("h1.dat", "irwin_bc.dat")
+                cp(joinpath(REF, "data", f), joinpath(tmp, "data", f))
+            end
+            none = assemble(spec; dir = tmp, kw..., hydrogenprofile = :lemke)
+            @test all(t -> !(t.profile isa Lemke) || t.profile.table === nothing, none.transitions)
+            cp(joinpath(REF, "data", "tremblay.dat"), joinpath(tmp, "data", "lemke.dat"))
+            some = assemble(spec; dir = tmp, kw..., hydrogenprofile = :lemke)
+            @test count(t -> t.profile isa Lemke && t.profile.table !== nothing, some.transitions) == 3
+        end
+    end
+
+    @testset "white dwarf against TLUSTY" begin
+        c = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
+        @test c.converged && length(c.history) <= 12
+        @test all(largest(c.model, f) < 3e-5 for f in (:temp, :elec, :dens))
+    end
+
+    @testset "corrected behaviour" begin
+        behaviour(DEFAULT_BEHAVIOUR) do
+            a = assemble(spec; dir = REF, kw...)
+            c = converge(Rybicki(), spec, a, abund, start, freq; kw...)
+            @test c.converged
+            @test all(largest(c.model, f) < 1e-2 for f in (:temp, :elec, :dens))
+        end
     end
 end
 

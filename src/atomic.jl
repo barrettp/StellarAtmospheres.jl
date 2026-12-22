@@ -329,11 +329,31 @@ Voigt(::Nothing) = Voigt{Float64}(nothing)
 "Approximate Stark profile with Doppler broadening after Hubeny et al. (1994) (`IPROF` = ±2)."
 struct Stark <: Profile end
 
-"Hydrogen line profile from the tables of Lemke (`IPROF` = ±3)."
-struct Lemke <: Profile end
+"A profile of a hydrogen line from a table, which `assemble` reads from the files of its `dir`."
+abstract type Tabulated <: Profile end
 
-"Hydrogen line profile from the tables of Tremblay (`IPROF` = ±4)."
-struct Tremblay <: Profile end
+"Hydrogen line profile from the `table` of its line in `data/lemke.dat` (`IPROF` = ±3)."
+struct Lemke <: Tabulated
+    table::Union{Nothing,StarkTable{Float64}}
+end
+Lemke() = Lemke(nothing)
+
+"Hydrogen line profile from the `table` of its line in `data/tremblay.dat` (`IPROF` = ±4)."
+struct Tremblay <: Tabulated
+    table::Union{Nothing,StarkTable{Float64}}
+end
+Tremblay() = Tremblay(nothing)
+
+# the file of the tables of a profile
+source(::Lemke) = "lemke.dat"
+source(::Tremblay) = "tremblay.dat"
+
+# the profile with the table of its line, of the principal quantum numbers n and m, if `dir` has it
+attach(p::Profile, dir::AbstractString, n::Integer, m::Integer) = p
+function attach(p::Tabulated, dir::AbstractString, n::Integer, m::Integer)
+    path = joinpath(dir, "data", source(p))
+    isfile(path) ? typeof(p)(get(select(StarkTable, path), (n, m), nothing)) : p
+end
 
 "A profile that a user-supplied routine gives (`IPROF` ≥ 10); not supported."
 struct UserProfile <: Profile end

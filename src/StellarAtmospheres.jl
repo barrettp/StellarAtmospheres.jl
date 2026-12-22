@@ -22,6 +22,7 @@ include("nstpar.jl")
 include("spec.jl")
 include("disk.jl")
 include("input.jl")
+include("broadening.jl")
 include("atomic.jl")
 include("iron.jl")
 include("irwin.jl")
@@ -66,7 +67,7 @@ export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonL
 export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
 export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
-export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile
+export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile, StarkTable
 export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
 export Abundances, compose, partition, balance, neutralize
 export Molecule, MoleculeTable, Mixture, associate, Induced, Neutrals, MolecularAnion, Methylidyne, Hydroxyl,

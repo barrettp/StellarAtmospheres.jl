@@ -117,6 +117,14 @@ electron density, which changes steeply with temperature in the ionization zone)
 iterations with `Corrected()`. At 7000 K TLUSTY itself fails with the Rybicki scheme and convection (a temperature falls
 below 1000 K).
 
+The tabulated profiles of hydrogen (`hydrogenprofile = :lemke` or `:tremblay`) reproduce 8874 cross-sections of an
+instrumented run of TLUSTY to 1e-13 with `Tlusty208()`. On a white dwarf of pure hydrogen (20000 K, log g = 8, nine
+levels) with the Rybicki scheme, from TLUSTY's grey model, the converged models agree to 3e-6 in temperature and 7e-6 in
+the densities with the tables of Lemke, of Tremblay and with the approximate profiles, each in 11 iterations; the tables
+change the densities by up to 0.25%. The LTE-grey model of this star differs from TLUSTY's by 20% in the column mass,
+because it leaves the lines out of its Rosseland mean. Started from it, the scheme converges too, to a model that agrees
+at equal column mass to 8e-4 in temperature and 0.3% in the densities.
+
 With molecules (30 elements, `ifmol = 1`), from the grey model with `Tlusty208()`: at 3500 K TLUSTY takes 21 iterations and
 this code 21, at 5000 K 25 and 24; the models agree to 2e-5 in temperature, 3e-5 in the mass density and 2e-4 in the
 electron density. With convection both diverge, with the same changes in the first three iterations. TLUSTY's complete

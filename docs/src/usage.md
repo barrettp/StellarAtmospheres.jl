@@ -361,6 +361,15 @@ broadening (`LINPRO`, `LINSET`) and the opacity distribution functions of the me
 Stark components up to level 80 (`ODFFR`, `ODFHYD`). Each line has them at its own points and, interpolated in
 frequency, at the points of the lines that overlap it.
 
+The lines of hydrogen can take their profiles from tables: `hydrogenprofile = :lemke` gives those of Lemke to the lines
+from the levels 1 to 4, `hydrogenprofile = :tremblay` those of Tremblay & Bergeron to the lines from the levels 1 and 2
+up to the level 10. `assemble` reads them from `data/lemke.dat` and `data/tremblay.dat` of its `dir`, which come with
+TLUSTY (`IHYDPR` = 1 and 2 of its keyword files):
+
+```julia
+atoms = assemble(spec; dir, hydrogenprofile = :tremblay)
+```
+
 `select(Feautrier(), spec, atoms, model, freq, profiles)` then chooses as `LINSEL` does: a line whose depth in the
 surface flux is below `strength1` is dropped, one below `strength2` loses three points at each end, and the quadrature
 weights and the profiles are returned without those points. As TLUSTY does, `tabulate(atoms, freq)` interpolates the
