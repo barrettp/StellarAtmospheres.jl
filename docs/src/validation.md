@@ -9,6 +9,7 @@ differences. The hhe case is a hydrogen-helium atmosphere with an effective temp
 | :--- | :--- |
 | Model files | written byte for byte as TLUSTY writes them |
 | Level populations in LTE | 1e-12 on the hhe case |
+| Molecular equilibrium | 4e-12 in the 9604 calls of `MOLEQ` of the LTE white dwarf of TLUSTY's distribution (6000 to 9000 K) and in 450 of a model of 3500 K with 30 elements (2800 to 8600 K), in their order; with `Corrected()`, charge is conserved to 1e-6 and the abundances of the first 30 elements to 1e-5 |
 | Continuum opacity | 2e-12 on the hhe case |
 | H⁻ opacity | 2e-13 in the model of an 11500 K atmosphere |
 | H₂⁺ opacity, with the cool equation of state | 1e-12 in models of a 7000 K atmosphere, radiative and convective |
@@ -102,8 +103,9 @@ temperature and 5e-3 in the densities: it keeps the merged superlines of hydroge
 (1.5e-3 in temperature by themselves), and computes the profiles of each model where TLUSTY holds those of the first. On
 4 threads and once compiled, the run takes about 2 s with `Tlusty208()` and 7 s with `Corrected()` (TLUSTY 6 s).
 
-Out of LTE there is nothing to compare with: TLUSTY's Rybicki scheme (`ifryb` 1, 2 and 3) diverges on the H-He models of
-the continua and of the lines, even from the models that its complete linearization converged.
+Out of LTE the scheme has not been compared. TLUSTY's (`ifryb` 1, 2 and 3) diverges on the H-He models of the continua
+and of the lines, even from the models that its complete linearization converged; it does converge on the white dwarf of
+its distribution, which needs molecules and Tremblay profiles.
 
 With convection (`hmix0 = 1`, H-He at 9000 K, where the convective flux is 0.3% of the total) the rows of TLUSTY's first
 iteration agree to 1e-3 or better in the convective layers (diagonal and neighbouring elements, residual and flux), the

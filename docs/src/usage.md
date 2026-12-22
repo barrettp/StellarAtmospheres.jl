@@ -74,6 +74,24 @@ The equation of state (`compose`, `partition`, `balance`, `neutralize`) covers a
 of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen through zinc and the Irwin ones below
 16000 K; Fe IV to IX and Ni IV to IX have their own tables (`partition(Iron(), …)`, `partition(Nickel(), …)`).
 
+### Molecules
+
+```julia
+abund = compose(spec; dir, molecules = 1)        # reads data/tsuji.molec_bc2 and data/irwin_bc.dat of `dir`
+gas = associate(abund, 1, 3500.0, 1e17, 1e12)    # depth, T, total particle density, guess of the electron density
+gas.elec, gas.dens, gas.molecules                # in the order of `abund.moleculetable`
+```
+
+`associate` solves the equilibrium of the 92 elements, their ions and the molecules of TLUSTY's table (`MOLEQ`), and
+gives the electron and mass densities, the densities of the neutral, once and twice ionized atoms and of the molecules,
+and the internal energy and entropy. It is not yet part of the equation of state of the models: `neutralize` throws where
+`molecules > 0` and the temperature is below `Tmolecules`.
+
+As in TLUSTY, the particles of the gas add up to the given density only approximately (to 1% at 2500 K), because the
+pressure of hydrogen is estimated from hydrogen and helium alone. With `Tlusty208()` the iterations stop early and the
+result depends on where they start, so TLUSTY's calls are reproduced only in their order, with the pressures that each
+leaves passed to the next (`pressures`).
+
 The level populations (`occupy`, `weigh`, `balance`, `populate`) give the Hummer-Mihalas occupation probabilities, the
 Saha-Boltzmann factors with the upper sums, and the LTE populations of the explicit levels.
 
@@ -294,8 +312,7 @@ The lines of the grid are in LTE. They are selected from the model that the iter
 `converge(Feautrier(), …)`, and need no lower stage in detailed balance. Where the radiative force is large compared with
 gravity, the strongest points of lines are left out of it (`xgrad`, `RADPRE`). As in TLUSTY, the hydrostatic equilibrium
 is solved twice in an iteration from the second one on, first with the points that the last iteration left in. Out of LTE
-the scheme is not implemented (TLUSTY's diverges on the H-He models), nor are microturbulence and the iron lines of
-opacity sampling.
+the scheme is not implemented, nor are microturbulence and the iron lines of opacity sampling.
 
 With `hmix > 0` the convective flux of the mixing-length theory is part of the radiative equilibrium (`convect!`, the second
 part of `RYBENE`) from the depth `topdepth` on, with its derivatives with respect to the temperatures of a layer and of the

@@ -37,6 +37,8 @@ struct Abundances{T<:Real}
     molecules::Int                 # IFMOL
     tmolim::T                      # TMOLIM
     irwintable::Union{Nothing,IrwinTable}   # Irwin partition functions, if their data file was found
+    solar::Vector{T}                        # solar abundances of all elements (IABSET), relative to hydrogen
+    moleculetable::Union{Nothing,MoleculeTable}   # the molecules of the equilibrium, if `molecules > 0`
 end
 
 Base.length(c::Abundances) = length(c.mode)
@@ -47,6 +49,8 @@ function Base.show(io::IO, c::Abundances)
     print(io, "Abundances(", n, " elements, ", count(==(2), c.mode), " explicit, ", count(c), " depths)")
 end
 
+const TRACE_ABUNDANCE = degrade(1.0e-10)      # of an element that the input does not name, or leaves out
+
 """
     compose(spec) -> Abundances
 
@@ -56,7 +60,9 @@ ionization stages, and the sums over elements.
 """
 function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1, table::Integer = 0,
                    irwin::Integer = 1, irwintable::Integer = 1, molecules::Integer = 0, Tmolecules::Real = 9000.0,
-                   kw...) where {T}
+                   moltable::Integer = 1, kw...) where {T}
+    molecules == 0 || moltable == 1 ||
+        throw(ArgumentError("the original molecule table (moltable = 0) is not supported"))
     ab = spec.abundances
     natoms = length(ab)
     natoms <= 30 || throw(ArgumentError("more than 30 elements are not supported yet"))
@@ -77,7 +83,7 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
         a = ab[i]
         a.modpf == 0 || throw(ArgumentError("partition-function mode $(a.modpf) of element $i is not supported yet"))
         if a.mode == 0
-            abund[i, :] .= solar[i] * 1e-10
+            abund[i, :] .= solar[i] * TRACE_ABUNDANCE
             continue
         end
         mode[i] = a.mode == 1 ? 1 : 2
@@ -115,5 +121,6 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
     end
     wmm = wmy .* constants().HMASS ./ ytot
     Abundances{T}(mode, stage, weight, abund, ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
-                 irwin, molecules, T(Tmolecules), irwin > 0 ? select(dir, irwintable) : nothing)
+                 irwin, molecules, T(Tmolecules), irwin > 0 || molecules > 0 ? select(dir, irwintable) : nothing, T.(solar),
+                 molecules > 0 ? select(MoleculeTable, dir) : nothing)
 end

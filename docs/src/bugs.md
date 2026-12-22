@@ -53,6 +53,14 @@ the program; see [Design](design.md).
 | the points of lines left out of the radiative force (`RADPRE`), the mean intensities that Ng's extrapolation takes (`RESOLV`) and the shares of the levels in an extrapolated level group (`INILAM`) come from the populations that the last Λ iteration started from (`converge`) | from the populations it ended with |
 | in an atom with lumped levels, a level group that is left out of the rate equations but still holds atoms is not pinned to them (`RATMAT`): its linearized equation is nearly singular, and the first iteration of a carbon model at 20000 K changes such a group by a factor of 257000 before the change is limited | pinned to its population |
 | a line with inverted populations has a negative opacity until the 100th iteration (`itlas`, after which `LASER` drops the line). Where the total opacity of a depth then comes close to zero, the source function there is meaningless and the iterations jump (`OPACFD`, `OPACF1`) | it neither absorbs nor amplifies, and keeps its spontaneous emission |
+| the charge balance of the molecular equilibrium leaves out the positive molecular ions, which it sums and does not use, and counts a doubly ionized atom as one charge (`RUSSEL`): 7×10⁻⁵ in the electron density at 3500 K | both counted |
+| the doubly ionized atoms are not among the particles and nuclei of the molecular equilibrium: `MOLEQ` computes them and nothing reads them (`ANION2`), though they are most of some elements at 8000 K (`associate`) | counted |
+| the entropy of the molecular equilibrium multiplies d ln u / d ln T of each species by k T² (`MOLEQ`) | d ln u / d ln T |
+| the electron takes the mass of uranium in the partition function from which molecules without Irwin data take theirs (`MOLEQ`), which changes their entropy | the mass of the electron |
+| the molecular equilibrium takes the abundances of its first call, and the helium of the first depth, for every depth | those of the depth |
+
+Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
+earlier call; `associate` gives zero.
 
 ## Convergence with `Corrected()`
 
@@ -64,7 +72,7 @@ The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe
 | Part | Missing |
 | :--- | :--- |
 | Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
-| Equation of state | the molecular equilibrium of `ifmol > 0`, elements above zinc, the Opacity Project fractions |
+| Equation of state | the use of the molecular equilibrium (`associate`) in the models with `ifmol > 0`, the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
 | Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), the grids of opacity-table models (`ioptab > 0`), lines with Compton scattering |
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
