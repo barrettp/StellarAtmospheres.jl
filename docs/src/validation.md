@@ -105,9 +105,9 @@ temperature and 5e-3 in the densities: it keeps the merged superlines of hydroge
 (1.5e-3 in temperature by themselves), and computes the profiles of each model where TLUSTY holds those of the first. On
 4 threads and once compiled, the run takes about 2 s with `Tlusty208()` and 7 s with `Corrected()` (TLUSTY 6 s).
 
-Out of LTE the scheme has not been compared. TLUSTY's (`ifryb` 1, 2 and 3) diverges on the H-He models of the continua
+Out of LTE the scheme is not implemented. TLUSTY's (`ifryb` 1, 2 and 3) diverges on the H-He models of the continua
 and of the lines, even from the models that its complete linearization converged; it does converge on the white dwarf of
-its distribution, which needs molecules and Tremblay profiles.
+its distribution.
 
 With convection (`hmix0 = 1`, H-He at 9000 K, where the convective flux is 0.3% of the total) the rows of TLUSTY's first
 iteration agree to 1e-3 or better in the convective layers (diagonal and neighbouring elements, residual and flux), the
@@ -121,9 +121,20 @@ The tabulated profiles of hydrogen (`hydrogenprofile = :lemke` or `:tremblay`) r
 instrumented run of TLUSTY to 1e-13 with `Tlusty208()`. On a white dwarf of pure hydrogen (20000 K, log g = 8, nine
 levels) with the Rybicki scheme, from TLUSTY's grey model, the converged models agree to 3e-6 in temperature and 7e-6 in
 the densities with the tables of Lemke, of Tremblay and with the approximate profiles, each in 11 iterations; the tables
-change the densities by up to 0.25%. The LTE-grey model of this star differs from TLUSTY's by 20% in the column mass,
-because it leaves the lines out of its Rosseland mean. Started from it, the scheme converges too, to a model that agrees
-at equal column mass to 8e-4 in temperature and 0.3% in the densities.
+change the densities by up to 0.25%. The LTE-grey model of this star agrees to 5e-7: TLUSTY takes its Rosseland mean
+over the continuum points only and adds no opacity of lines. With `Corrected()` the mean is over all points, and the
+column masses differ by 20%.
+
+The white dwarf of TLUSTY's distribution (`tests/tlusty/cwd`: 10000 K, log g = 8, pure hydrogen, 16 levels, with
+molecules, convection and the profiles of Tremblay) has been compared in LTE. Without the absorption of CH and OH the
+LTE-grey model is TLUSTY's to 2e-9 as it leaves `LTEGR` (the model file differs by 4e-7 in column mass and temperature,
+and by 1e-3 in the densities of the deepest points, which TLUSTY computes again before writing it); with them the
+electron density at the surface differs by 1e-3 (see [Bugs and limitations](bugs.md)). The converged model
+(`chmax = 1e-6`), from the grey model of this code, takes 14 iterations and agrees at equal column mass to 2e-5 in
+temperature and mass density and 2e-4 in the electron density. With `Corrected()` it differs by 1.5% in temperature
+and 18% in the electron density, because TLUSTY keeps the line profiles of the grey model: started four times again
+from its own result, TLUSTY comes to within 0.08% in temperature and 0.7% in the electron density of the corrected
+model. The non-LTE model of this test case has not been compared.
 
 With molecules (30 elements, `ifmol = 1`), from the grey model with `Tlusty208()`: at 3500 K TLUSTY takes 21 iterations and
 this code 21, at 5000 K 25 and 24; the models agree to 2e-5 in temperature, 3e-5 in the mass density and 2e-4 in the

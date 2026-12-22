@@ -169,6 +169,10 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     warm = star.teff > NO_MOLECULES_TEFF
     cold = enable(star; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced = work.induced)
 
+    # the points of the Rosseland mean. TLUSTY computes the profiles of the lines that have points there, but not their
+    # populations, so that its grey model has no line opacity (OPACF0)
+    points = gauge(behaviour(), freq)
+
     # Rosseland opacity per gram of one depth point from the LTE populations (OPACF0 and MEANOP). TLUSTY takes the
     # occupation probabilities at the electron density `before`, of the equation of state
     function rosseland(id, Tm, ne, rho, neutrals, before)
@@ -179,7 +183,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
         c = absorb(atoms, crosssections, Tm, ne, pop, wop, wn, g, sbf; ffedge = ifmoff > 0, bergfc = bergfc,
                       irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
                       ioph2p = warm ? 0 : h2plus, neutrals, cold...)
-        ross, _ = average(freq.ν, freq.w, c, Tm)
+        ross, _ = average(view(freq.ν, points), view(freq.w, points), c, Tm)
         ross / rho
     end
 
