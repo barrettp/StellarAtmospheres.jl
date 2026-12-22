@@ -4,8 +4,14 @@ include("keywords.jl")
 const KEYWORD_INDEX = Dict{Symbol,Int}(
     s => i for (i, k) in enumerate(KEYWORDS) for s in (k[1], k[2]))
 
+"For the keywords whose numbers in a keyword file stand for a name or for `nothing`: these, from the number 0 up."
+const KEYWORD_NAMES = (; hydrogenprofile = (nothing, :lemke, :tremblay))
+
+# the value of a keyword that the number v of a keyword file stands for
+denote(keyword::Symbol, v::Real) = haskey(KEYWORD_NAMES, keyword) ? KEYWORD_NAMES[keyword][v+1] : v
+
 "The default value of every keyword, by Julia name (the defaults of `NSTPAR`)."
-const KEYWORD_DEFAULTS = Dict{Symbol,Real}(k[2] => k[4] for k in KEYWORDS)
+const KEYWORD_DEFAULTS = Dict{Symbol,Union{Real,Symbol,Nothing}}(k[2] => denote(k[2], k[4]) for k in KEYWORDS)
 
 const KEYWORD_SEPARATORS = (' ', '(', ')', '=', '*', '/', ',', '\t')
 
@@ -22,7 +28,7 @@ end
 
 function extract(k::Tuple, text::AbstractString)
     try
-        k[3] === Int ? parse(Int, text) : scan(Float64, text)
+        denote(k[2], k[3] === Int ? parse(Int, text) : scan(Float64, text))
     catch
         throw(ArgumentError("invalid value `$text` for keyword $(uppercase(string(k[1])))"))
     end
@@ -41,7 +47,8 @@ struct Keywords end
 Parse the contents of a TLUSTY keyword file, e.g. `"IFRYB=1, IACC=40"`, into the keywords that it sets, by
 their Julia names: `(rybicki = 1, kantorovich = 40)`. Words alternate between keyword and value; separators are
 blanks, commas, `=`, `*`, `/` and parentheses. A word that is not a keyword is skipped together with the value that
-follows it, as in the Fortran code, and a keyword that occurs twice has its last value. The result can be passed
+follows it, as in the Fortran code, and a keyword that occurs twice has its last value. `IHYDPR` = 0, 1 and 2 give
+`hydrogenprofile` = `nothing`, `:lemke` and `:tremblay`. The result can be passed
 to the functions that take keyword arguments, `solve(spec, atoms, abund, freq; parse(Keywords, text)...)`; they ignore
 the keywords that they do not use. The table of keywords, with the defaults, is [`KEYWORDS`](@ref).
 """
@@ -50,7 +57,7 @@ function Base.parse(::Type{Keywords}, text::AbstractString)
     for line in eachline(IOBuffer(text))
         append!(words, separate(line))
     end
-    found = Pair{Symbol,Real}[]
+    found = Pair{Symbol,Union{Real,Symbol,Nothing}}[]
     i = 1
     while i <= length(words)
         k = identify(words[i])

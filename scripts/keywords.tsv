@@ -17,7 +17,7 @@ ifrayl	rayleigh	M	Rayleigh scattering in full-table mode: >0 analytic H, He, H2;
 hcmass	hmass	M	mass of the hydrogen layer in stratified (white-dwarf) models
 radstr	radius	M	stellar radius in solar radii
 bergfc	bergfc	?	pseudocontinuum factor; guide text and table disagree on its default
-ihydpr	hydrogenprofile	M	hydrogen line broadening: 0 per line, 1 Lemke tables, 2 Tremblay-Bergeron
+ihydpr	hydrogenprofile	M	hydrogen line broadening: 0 per line (nothing), 1 Lemke tables (:lemke), 2 Tremblay-Bergeron (:tremblay)
 iirwin	irwin	M	Irwin partition functions for T below 16000 K
 icompt	scattering	M	include Compton scattering
 izscal	zscale	M	disk vertical scale: 0 column mass, 1 geometric

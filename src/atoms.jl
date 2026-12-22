@@ -189,11 +189,15 @@ level energy units and defaults, the frequency window (`frlmin`, `frlmax`) and t
 that switch lines off, the hydrogen-line profile modes (`ihydpr`), the opacity-table treatment (`ioptab`),
 the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the hydrogen continua.
 
+`hydrogenprofile = :lemke` gives the lines of hydrogen from the levels 1 to 4 the tabulated profiles of Lemke, and
+`:tremblay` gives those from the levels 1 and 2 up to the level 10 the profiles of Tremblay & Bergeron; with `nothing`
+each line keeps the profile of its data file.
+
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, the `Teff` of its annulus.
 """
 function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Integer = 0, sampling::Integer = 0,
-               hydrogenprofile::Integer = 0, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0, νlmin::Real = 1e13,
-               νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Integer = 1, irwintable::Integer = 1, kw...)
+               hydrogenprofile::Union{Nothing,Symbol} = nothing, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
+               νlmin::Real = 1e13, νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Integer = 1, irwintable::Integer = 1, kw...)
     sampling = spec.ltgrey ? 0 : sampling                     # NSTPAR: no opacity sampling for the LTE-grey model
     frlmin = scale(νlmin, FREQUENCY_UNIT_LINE)
     frlmax = scale(νlmax, FREQUENCY_UNIT_CONTINUUM)
@@ -220,7 +224,10 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
     end
 
     ielh = findfirst(i -> i.atom == 1 && i.charge == 0, explicit)
-    ihydpr = hydrogenprofile
+    profiles = KEYWORD_NAMES.hydrogenprofile
+    hydrogenprofile in profiles ||
+        throw(ArgumentError("hydrogenprofile is :lemke, :tremblay or nothing, not :$hydrogenprofile"))
+    ihydpr = findfirst(==(hydrogenprofile), profiles) - 1     # IHYDPR of TLUSTY
     ihydp0 = 0
     transitions = Transition{Float64}[]
     seen = Set{Tuple{Int,Int}}()                      # ITRA(II, JJ) != 0
@@ -355,15 +362,16 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 p = ld.sampling::Sampling{Int,Float64}
                 prof, exact = ld.profile, ld.exact
                 if k == ielh
-                    if hydrogenprofile == 1
+                    if hydrogenprofile === :lemke
                         nquant(ii) <= 4 && nquant(jj) < 20 && ((prof, exact) = (Lemke(), false))
-                    elseif hydrogenprofile == 2
+                    elseif hydrogenprofile === :tremblay
                         nquant(ii) <= 2 && nquant(jj) <= 10 && ((prof, exact) = (Tremblay(), false))
                     end
                     prof isa Lemke && !exact && (ihydp0 = 1)
                     prof isa Tremblay && !exact && (ihydp0 = 2)
                 end
                 p, prof = resample(p, prof, exact, ld.lower, table, k == ielh)
+                k == ielh && (prof = attach(prof, dir, nquant(ii), nquant(jj)))
                 if off
                     mode = 0
                 else

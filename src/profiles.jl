@@ -22,6 +22,11 @@ const DAMPING_DENOMINATOR = degrade(12.566370614)       # 4π
 # the approximate Stark profiles of hydrogenic lines (STARK0, STARKA, DIVSTR)
 const HOLTSMARK_FIELD = (1.25e-9, 3.906e-11)  # normal field strength over ne^(2/3), for hydrogen and for He II
 const HOLTSMARK_EXPONENT = degrade(2.0f0 / 3.0f0)
+const TABLE_LIGHT = degrade(2.997925e18)        # speed of light (Å/s) of the tabulated profiles
+const TABLE_FIELD = degrade(1.25e-9)            # HOLTSMARK_FIELD of hydrogen as INTLEM has it
+const TABLE_CORE = degrade(1.0e-4)              # the least wavelength offset (Å) of a table
+const TURBULENT_HEATING = degrade(6.06e-9)      # the temperature that a microturbulent velocity² adds
+const DOPPLER_WAVELENGTH = (1.0e8, 1.65e8)      # of the thermal width of hydrogen (Å)
 const STARK_WAVELENGTH = (degrade(911.753578), degrade(227.837832))    # the Lyman limits of H I and He II in Å
 # XKIJ(j - i, i) and FIJ(j - i, i); TLUSTY writes some of the entries in double precision
 const STARK_SHIFT = [3.56e-4 degrade(.0125) degrade(.124) degrade(.683)
@@ -176,6 +181,45 @@ function wings(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
     factor = helium ? 1.0 : 2.0
     [approximate(p, dβ * abs(ν - line.ν₀), βD, a, gas.crossover[], factor) * (gas.σ * line.f * dβ) for ν in ν]
 end
+# A tabulated profile (LINPRO with IP = 3 or 4), linear in the logarithm of the wavelength offset between the values of
+# the table. It needs the temperature of a depth: TLUSTY has none for a line that does not vary with depth (PROFIL)
+function shape(p::Tabulated, ν::AbstractVector, Δν::Real, line, gas)
+    gas.T === nothing && return zeros(length(ν))
+    p.table === nothing &&
+        throw(ArgumentError("the hydrogen line $(line.n)→$(line.m) needs its table in data/$(source(p)) of `dir`"))
+    consult(behaviour(), p.table, ν, line, gas)
+end
+
+function consult(b::Behaviour, s::StarkTable, ν::AbstractVector, line, gas)
+    λ₀ = TABLE_LIGHT / line.ν₀
+    field = exp(HOLTSMARK_EXPONENT * log(gas.ne))
+    T = gas.T + TURBULENT_HEATING * gas.ξ^2
+    lt, le = log10(T), log10(gas.ne)
+    # the asymptotic profile beyond the table, in β of the normal field strength
+    dβ = λ₀ * λ₀ / TABLE_LIGHT / (TABLE_FIELD * field * s.K)
+    βD = dβ * (DOPPLER_WAVELENGTH[1] / λ₀ * sqrt(DOPPLER_WAVELENGTH[2] * T))
+    # the logarithm of the profile at the wavelength i of the table
+    function value(i)
+        y = evaluate(b, s, i, lt, le)
+        y === nothing || return y
+        a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
+        log10(approximate(Stark(), exp(STARK_LN10 * s.Δλ[i]) / s.K, βD, a, gas.crossover[], 2.0) * dβ)
+    end
+    F = HOLTSMARK_FIELD[1] * field
+    strength = OSCILLATOR_SIGMA_SP * line.f
+    map(ν) do ν
+        x = log10(max(abs(λ₀ - TABLE_LIGHT / ν), TABLE_CORE) / F)
+        k = segment(s.Δλ, x)
+        y = (value(k) * (s.Δλ[k+1] - x) + value(k + 1) * (x - s.Δλ[k])) / (s.Δλ[k+1] - s.Δλ[k])
+        exp(y * STARK_LN10) * strength * λ₀^2 / TABLE_LIGHT / F
+    end
+end
+
+# whether the profile of a line is computed at every depth. TLUSTY has no other for a tabulated profile, which is
+# empty where its line does not vary with depth
+varies(::Tlusty208, t::Transition) = t.sampling.varying
+varies(::Corrected, t::Transition) = t.sampling.varying || t.profile isa Tabulated
+
 shape(p::Profile, ν::AbstractVector, Δν::Real, line, gas) =
     throw(ArgumentError("$(nameof(typeof(p))) line profiles are not implemented"))
 
@@ -252,19 +296,20 @@ function shape(::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
     (; abund, model, ξ, crossover) = run
     nd = length(model.dm)
     φ = zeros(length(ν), nd)
-    if t.sampling.varying
+    if varies(behaviour(), t)
         ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
         for id in 1:nd
             T, ne = model.temp[id], model.elec[id]
             nh = ih === nothing ? model.dens[id] / abund.wmm[id] / abund.ytot[id] : model.popul[atoms.ions[ih].nfirst, id]
-            Γ = damp(t.profile, atoms, upper, t.ν, T, ne, nh, nh * abund.abundance[2, id])
-            gas = (; ne, Γ, σ = OSCILLATOR_SIGMA_SP, crossover)
+            nhe = length(abund) > 1 ? nh * abund.abundance[2, id] : zero(nh)
+            Γ = damp(t.profile, atoms, upper, t.ν, T, ne, nh, nhe)
+            gas = (; ne, T, ξ, Γ, σ = OSCILLATOR_SIGMA_SP, crossover)
             φ[:, id] .= shape(t.profile, ν, broaden(t.ν, T, mass, ξ), line, gas)
         end
     else
         T_std = t.sampling.T_std
         Γ = damp(t.profile, atoms, upper, t.ν, T_std, 0.0, 0.0, 0.0)     # before there is a model
-        gas = (; run.ne, Γ, σ = OSCILLATOR_SIGMA, crossover)
+        gas = (; run.ne, T = nothing, ξ, Γ, σ = OSCILLATOR_SIGMA, crossover)
         # the Stark profiles are computed again with the model, at Teff
         φ .= shape(t.profile, ν, broaden(t.ν, t.profile isa Stark ? run.teff : T_std, mass, ξ), line, gas)
     end
@@ -347,8 +392,8 @@ The profiles of the explicit lines of `model` at the points of `freq`, each at i
 frequency, at the points of others within it. TLUSTY computes those of the classical lines once, from the model that the
 iterations start with, and those of the merged superlines again as the temperature changes. `ξ` is the microturbulent
 velocity, as in [`sample`](@ref), and `bergfc` that of the occupation probabilities. The classical profiles are those of
-Doppler, Voigt and the approximate Stark broadening; tabulated Stark profiles and quasi-molecular satellites
-(`quasi > 0`) are not implemented. The merged superlines of hydrogen have opacity distribution functions, which are zero
+Doppler, Voigt, the approximate Stark broadening and, for hydrogen, the tables of Lemke and of Tremblay & Bergeron
+([`StarkTable`](@ref)); quasi-molecular satellites (`quasi > 0`) are not implemented. The merged superlines of hydrogen have opacity distribution functions, which are zero
 under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
 (`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
 temperature has changed. The lines of the iron-peak ions are those of `iron`, as [`blanket`](@ref) makes them.
@@ -454,7 +499,7 @@ shape(::Explicit, superline, atoms::Atoms, k::Integer, ν::AbstractVector, run) 
 # and with the plain Stark profile of the whole oscillator strength (LINSPL)
 function shape(::Sampled, ::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
     t = atoms.transitions[k]
-    t.sampling.varying && return shape(nothing, atoms, k, ν, run)
+    varies(behaviour(), t) && return shape(nothing, atoms, k, ν, run)
     lower, upper = atoms.levels[t.lower], atoms.levels[t.upper]
     ion = atoms.ions[t.ion]
     line = (; ν₀ = t.ν, f = t.f, n = lower.n, m = upper.n, z = ion.iz)
@@ -462,7 +507,7 @@ function shape(::Sampled, ::Nothing, atoms::Atoms, k::Integer, ν::AbstractVecto
     Δν = broaden(t.ν, T, ELEMENTS[ion.atom].weight * constants().HMASS, run.ξ)
     Γ = damp(t.profile, atoms, upper, t.ν, T, 0.0, 0.0, 0.0)
     ne = run.grav > 0 ? SAMPLING_DENSITY * run.grav : 1e14
-    gas = (; ne, Γ, σ = OSCILLATOR_SIGMA_SP, run.crossover)
+    gas = (; ne, T = nothing, run.ξ, Γ, σ = OSCILLATOR_SIGMA_SP, run.crossover)
     φ = t.profile isa Stark ? wings(t.profile, ν, Δν, line, gas) : shape(t.profile, ν, Δν, line, gas)
     t.exact || (φ[[begin, end]] .= 0)
     repeat(φ, 1, length(run.model.dm))
