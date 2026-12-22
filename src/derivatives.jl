@@ -254,7 +254,7 @@ function quench!(s::Tally, ij::Integer, tr::Transition, emission::Real, ν::Real
         s.η[FIXED_ROWS+tr.upper, ij] += emission / s.pop[tr.upper]
         s.χ[FIXED_ROWS+tr.upper, ij] += emission * x / s.pop[tr.upper]
     end
-    nothing
+    return nothing
 end
 
 # the stimulated emission, as `sweep` applies it to the sum `e`: the absorption loses e exp(-hν/kT), the emissivity
