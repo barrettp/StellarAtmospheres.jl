@@ -3093,7 +3093,9 @@ end
     end
 
     @testset "other models" begin
-        @test_throws ArgumentError converge(Rybicki(), read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec, a, abund, start, freq)
+        nlte = read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec    # out of LTE every iteration needs Λ iterations
+        @test_throws ArgumentError converge(Rybicki(), nlte, a, abund, start, freq; nλ = 0)
+        @test_throws ArgumentError converge(Rybicki(), nlte, a, abund, start, freq; zeroiter = 0)
         @test_throws ArgumentError converge(Rybicki(), spec, a, abund, start, freq; kw..., ξ = 2.0)
     end
 end
@@ -3362,6 +3364,48 @@ end
             @test c.converged
             @test atmass(c.model, theirs, :elec) > 0.1
             @test atmass(c.model, again, :temp) < 1e-3 && atmass(c.model, again, :elec) < 1e-2
+        end
+    end
+end
+
+@testset "Non-LTE white dwarf against TLUSTY" begin
+    # the test case t100g80n of the distribution: the Rybicki scheme out of LTE, from the LTE model. TLUSTY's models here
+    # have CHMAX = 1.e-8 and no absorption of CH and OH (IOPCH = IOPOH = 0), for which it takes the densities of
+    # molecules of negligible pressure from deeper points
+    dir = joinpath(REF, "cwd")
+    spec, kw = read(joinpath(dir, "t100g80n.5"), Spec)
+    start = read(joinpath(dir, "t100g80l.7"), Model)
+    largest(m, r, f) = maximum(abs.(getfield(m, f) ./ getfield(r, f) .- 1))
+    populations(m, r) = maximum(abs(a / b - 1) for (a, b) in zip(m.popul, r.popul) if b > 1e-20)
+    function chain(root; kw2...)
+        atoms = assemble(spec; dir = root, kw..., kw2...)
+        freq = sample(spec, atoms; kw..., kw2...)
+        abund = compose(spec; dir = root, kw..., kw2...)
+        converge(Rybicki(), spec, atoms, abund, start, freq; kw..., Δmax = 1e-6, niter = 80, ch = 0, oh = 0, kw2...)
+    end
+    agree(c, r) = largest(c.model, r, :temp) < 1e-4 && largest(c.model, r, :dens) < 5e-4 &&
+                  largest(c.model, r, :elec) < 1e-3 && populations(c.model, r) < 1e-3
+
+    @testset "approximate profiles" begin
+        theirs = read(joinpath(dir, "approx.7"), Model)            # IHYDPR = 0
+        c = chain(REF; hydrogenprofile = nothing)
+        @test c.converged && length(c.history) <= 65
+        @test agree(c, theirs)
+        @test largest(theirs, start, :temp) > 0.1                   # far from LTE
+    end
+
+    # the profiles of Tremblay & Bergeron of all 16 levels need their whole table
+    if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
+        @testset "profiles of Tremblay (TLUSTY_DATA)" begin
+            root = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
+            c = chain(root)
+            @test c.converged && length(c.history) <= 65
+            @test agree(c, read(joinpath(dir, "nlte.7"), Model))
+            # Corrected() computes the line profiles of each model: TLUSTY started again from its own result
+            c = behaviour(() -> chain(root), DEFAULT_BEHAVIOUR)
+            again = read(joinpath(dir, "nlteagain.7"), Model)
+            @test c.converged
+            @test largest(c.model, again, :temp) < 2e-3 && largest(c.model, again, :elec) < 2e-2
         end
     end
 end

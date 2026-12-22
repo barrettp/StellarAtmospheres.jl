@@ -24,14 +24,16 @@ track(spec::Spec, ::Type{T}) where {T} = spec.lte ? Thermal() : Statistical{T}()
 
 # the model after `loops` Λ iterations (RESOLV): the rates of its radiation, then the populations in equilibrium with
 # them; in the first iterations the levels that are empty everywhere are then emptied. `kept` says that populations
-# below `popzero` are still set to zero, `zeroing` that the negligible levels are still being chosen.
+# below `popzero` are still set to zero, `zeroing` that the negligible levels are still being chosen. With
+# `ngformal > 0` the populations of that Λ iteration are extrapolated from its own and the three before (ACCELP).
 relax!(::Thermal, method, spec, atoms, abund, model, freq; kw...) = model
 
 function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model,
                 freq::Frequencies; loops::Integer, reused::Bool, kept::Bool, zeroing::Bool, popzero::Real,
-                profiles::Union{Nothing,LineProfiles} = nothing, kw...)
+                ngformal::Integer = 0, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     zeroed = zeroing ? nothing : s.zeroed
-    for _ in 1:loops
+    past = typeof(model.popul)[]        # the populations of the Λ iterations before the extrapolated one
+    for loop in 1:loops
         # the profiles of the model, if they are not held: the rates and the populations take the same
         shapes = supply(profiles, spec, atoms, model, freq; abund, kw...)
         s.rates = irradiate(method, spec, atoms, model, freq; previous = s.rates, zeroed, abund, profiles = shapes, kw...)
@@ -39,6 +41,11 @@ function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abu
         popul = populate(atoms, abund, model, s.rates; kw..., profiles = shapes, reference, zeroed,
                          popzero = kept ? popzero : 0.0)
         kept && !zeroing && (s.zeroed .|= popul .== 0)
+        if 0 < ngformal - loop <= NG_EARLIEST - 1
+            push!(past, copy(popul))
+        elseif loop == ngformal && length(past) == NG_EARLIEST - 1
+            popul = extrapolate(popul, past[3], past[2], past[1])
+        end
         s.entering, model = model, Model(model, popul)
     end
     reused || (s.reference = s.entering.popul)

@@ -105,9 +105,9 @@ temperature and 5e-3 in the densities: it keeps the merged superlines of hydroge
 (1.5e-3 in temperature by themselves), and computes the profiles of each model where TLUSTY holds those of the first. On
 4 threads and once compiled, the run takes about 2 s with `Tlusty208()` and 7 s with `Corrected()` (TLUSTY 6 s).
 
-Out of LTE the scheme is not implemented. TLUSTY's (`ifryb` 1, 2 and 3) diverges on the H-He models of the continua
-and of the lines, even from the models that its complete linearization converged; it does converge on the white dwarf of
-its distribution.
+Out of LTE, TLUSTY's scheme (`ifryb` 1, 2 and 3) diverges on the H-He models of the continua and of the lines, even
+from the models that its complete linearization converged, so these have not been compared. It converges on the white
+dwarf of its distribution (below).
 
 With convection (`hmix0 = 1`, H-He at 9000 K, where the convective flux is 0.3% of the total) the rows of TLUSTY's first
 iteration agree to 1e-3 or better in the convective layers (diagonal and neighbouring elements, residual and flux), the
@@ -134,7 +134,17 @@ electron density at the surface differs by 1e-3 (see [Bugs and limitations](bugs
 temperature and mass density and 2e-4 in the electron density. With `Corrected()` it differs by 1.5% in temperature
 and 18% in the electron density, because TLUSTY keeps the line profiles of the grey model: started four times again
 from its own result, TLUSTY comes to within 0.08% in temperature and 0.7% in the electron density of the corrected
-model. The non-LTE model of this test case has not been compared.
+model.
+
+Its non-LTE model (`t100g80n`) takes the Rybicki scheme from the converged LTE model, with 8 Λ iterations in each
+iteration. NLTE changes the temperature at the surface by 21%. To a change of 1e-6, TLUSTY takes 62 iterations and
+this code, with `Tlusty208()`, 54. Without the absorption of CH and OH the models, converged to 1e-8, agree to 8e-6 in
+temperature, 9e-5 in the electron density and 2e-4 in the densities and populations; with them they differ at the
+surface by 3e-4 in temperature and 2e-3 in the electron density. With `Corrected()` the model differs from TLUSTY's
+by 0.8% in temperature and 7% in the electron density, because TLUSTY keeps the line profiles of the model that it
+starts from: started five times again from its own result, TLUSTY comes to within 0.08% in temperature and 0.7% in the
+electron density of the corrected model. On 4 threads and once compiled, the run with `Tlusty208()` takes about 40 s
+and allocates 12 GiB, nearly all of it in the opacities and formal solutions of the Λ iterations (TLUSTY 160 s).
 
 With molecules (30 elements, `ifmol = 1`), from the grey model with `Tlusty208()`: at 3500 K TLUSTY takes 21 iterations and
 this code 21, at 5000 K 25 and 24; the models agree to 2e-5 in temperature, 3e-5 in the mass density and 2e-4 in the
