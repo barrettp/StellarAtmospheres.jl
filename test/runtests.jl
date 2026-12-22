@@ -755,8 +755,69 @@ end
         m, abund, atoms = model()
         f = sample(spec, atoms; kw...)
         @test_throws ArgumentError converge(Feautrier(), spec, atoms, abund, m, f)
-        @test_throws ArgumentError converge(Rybicki(), spec, atoms, abund, m, f)
         @test_throws ArgumentError linearize(Feautrier(), spec, atoms, abund, m, f)
+    end
+end
+
+# rybicki.7 (3500 K) and mild.7 (5000 K) are TLUSTY's converged models with IFMOL = 1, IFRYB = 1
+@testset "Molecules in the Rybicki scheme" begin
+    dir = joinpath(REF, "molecules")
+    function iterate_to(input; extra = (;), options...)
+        spec, kw = read(joinpath(dir, input), Spec)
+        k = (; kw..., rybicki = 1, extra...)
+        abund = compose(spec; dir = REF, k...)
+        atoms = assemble(spec; dir = REF, k...)
+        freq = sample(spec, atoms; k...)
+        start = solve(spec, atoms, abund, freq; k...)
+        converge(Rybicki(), spec, atoms, abund, start, freq; k..., options...), (; spec, atoms, abund, freq, kw = k)
+    end
+    largest(m, r, f, ids = eachindex(r.dm)) = maximum(abs.(getfield(m, f)[ids] ./ getfield(r, f)[ids] .- 1))
+    # the flux that the model carries at the midpoints of its depths, over that of the star
+    function flux(m, p)
+        table = StellarAtmospheres.tabulate(p.atoms, p.freq)
+        rad, χ = StellarAtmospheres.trace(Feautrier(), p.spec, p.atoms, table, m; p.kw..., p.abund)
+        F = constants().SIG4P * p.spec.object.teff^4
+        [sum(p.freq.w[j] * (rad.fK[j, d+1] * rad.J[j, d+1] - rad.fK[j, d] * rad.J[j, d]) /
+             ((χ[j, d] / m.dens[d] + χ[j, d+1] / m.dens[d+1]) / 2 * (m.dm[d+1] - m.dm[d])) for j in eachindex(p.freq.w)) / F
+         for d in 1:length(m.dm)-1]
+    end
+
+    @testset "against TLUSTY: $name" for (input, name, steps) in (("rybicki.5", "rybicki", 22), ("mild.5", "mild", 26))
+        c, p = iterate_to(input)
+        r = read(joinpath(dir, "$name.7"), Model)
+        @test c.converged && length(c.history) <= steps
+        @test largest(c.model, r, :temp) < 3e-5 && largest(c.model, r, :dens) < 5e-5
+        @test largest(c.model, r, :elec) < 5e-4 && largest(c.model, r, :totn) < 5e-4
+        floor = 1e-6 .* maximum(r.popul; dims = 1)
+        @test all(isapprox.(c.model.popul, r.popul; rtol = 3e-3, atol = 0) .| (abs.(c.model.popul .- r.popul) .< floor))
+        # the composition that is given stays as it is
+        @test p.abund.wmm == compose(p.spec; dir = REF, p.kw...).wmm
+    end
+
+    # TLUSTY's iterations with convection and molecules diverge: its relative changes of the first three
+    @testset "convection" begin
+        c, _ = iterate_to("rybicki.5"; extra = (; hmix = 1.0), niter = 3)
+        @test !c.converged
+        @test all(isapprox.([h.change for h in c.history], [6.07e-2, 0.712, 3.8]; rtol = 2e-2))
+    end
+
+    @testset "corrected behaviour" begin
+        behaviour(DEFAULT_BEHAVIOUR) do
+            c, p = iterate_to("rybicki.5")
+            @test c.converged
+            # the model carries the flux of the star; TLUSTY's, with the molecules of a gas 1% hotter in the radiative
+            # equilibrium, carries 1.7% more in the upper layers
+            @test all(f -> abs(f - 1) < 3e-3, flux(c.model, p))
+            r = read(joinpath(dir, "rybicki.7"), Model)
+            upper = 1:30
+            @test largest(c.model, r, :temp, upper) < 3e-3
+            # the mean mass is that of the gas with its molecules
+            @test largest(c.model, r, :dens, upper) > 0.1
+            # above 5000 K the extrapolation of temperatures crosses the limit of the molecules
+            c5, p5 = iterate_to("mild.5")
+            @test c5.converged
+            @test all(f -> abs(f - 1) < 3e-3, flux(c5.model, p5))
+        end
     end
 end
 

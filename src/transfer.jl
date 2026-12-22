@@ -369,9 +369,15 @@ function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections
                scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3, ali::Integer = 5, Trad::Real = 0.0,
                bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1,
                rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
-               profiles::Union{Nothing,LineProfiles} = nothing, kw...)
+               profiles::Union{Nothing,LineProfiles} = nothing, abund::Union{Nothing,Abundances} = nothing,
+               rybicki::Integer = 0, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    if abund !== nothing && abund.molecules > 0     # the molecules of the model take part in the opacity
+        composition = react!(Composition(abund; conserve = conserves(behaviour(), rybicki)), atoms, model)
+        sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...,
+                   neutrals = composition.neutrals)
+    end
 
     iron = spec.lte || profiles === nothing ? nothing : profiles.iron
     χ, η, σ = opacify(atoms, table, model; profiles, iron, sources...)
@@ -381,7 +387,8 @@ end
 
 # the extinction, thermal emissivity and scattering coefficient of a model, matrices (frequency, depth)
 function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real = 1.0,
-                 profiles::Union{Nothing,LineProfiles} = nothing, iron = nothing, sources...)
+                 profiles::Union{Nothing,LineProfiles} = nothing, iron = nothing,
+                 neutrals::Union{Nothing,AbstractVector{Neutrals}} = nothing, sources...)
     nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     thomson = constants().THOMSON
@@ -390,7 +397,8 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real 
         c = buffers[worker]
         ne = model.elec[id]
         layer = condense(atoms, table, model, id; bergfc, profiles, iron)
-        sweep!(c, nothing, atoms, table, layer, 1:nν; bergfc, sources...)
+        sweep!(c, nothing, atoms, table, layer, 1:nν; bergfc,
+               neutrals = neutrals === nothing ? Neutrals() : neutrals[id], sources...)
         # OPACF0 has only Thomson scattering in the extinction; the transfer equation needs all scattering (OPACF1)
         χ[:, id] .= c.abso .+ (c.scat .- ne * thomson)
         η[:, id] .= c.emis

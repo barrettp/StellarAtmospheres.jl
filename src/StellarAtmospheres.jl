@@ -36,12 +36,13 @@ include("../data/molecular.jl")
 include("hydrogenanion.jl")
 include("photoion.jl")
 include("cool.jl")
+include("model.jl")
+include("composition.jl")
 include("opacity.jl")
 include("frequencies.jl")
 include("sampling.jl")
 include("convection.jl")
 include("ltegrey.jl")
-include("model.jl")
 include("profiles.jl")
 include("superlines.jl")
 include("transfer.jl")
@@ -70,6 +71,7 @@ export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProje
 export Abundances, compose, partition, balance, neutralize
 export Molecule, MoleculeTable, Mixture, associate, Induced, Neutrals, MolecularAnion, Methylidyne, Hydroxyl,
        MolecularHydrogen
+export Composition, react!
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
 export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections, LineProfiles
