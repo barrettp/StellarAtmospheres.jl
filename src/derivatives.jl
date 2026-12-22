@@ -244,6 +244,19 @@ function tally!(s::Tally, ij::Integer, ion::IonLevels, off::Real, decay::Real)
     nothing
 end
 
+# A line that is quenched, at the frequency ν with the Boltzmann factor x: its absorption is its stimulated emission
+# whatever the upper level and the temperature, so that the difference of the two has no derivatives.
+function quench!(s::Tally, ij::Integer, tr::Transition, emission::Real, ν::Real, x::Real)
+    hk = constants().HK
+    s.η[TEMPERATURE_ROW, ij] -= emission * tr.ν * hk / s.temp^2
+    s.χ[TEMPERATURE_ROW, ij] += emission * x * (ν - tr.ν) * hk / s.temp^2
+    if s.pop[tr.upper] != 0
+        s.η[FIXED_ROWS+tr.upper, ij] += emission / s.pop[tr.upper]
+        s.χ[FIXED_ROWS+tr.upper, ij] += emission * x / s.pop[tr.upper]
+    end
+    return nothing
+end
+
 # the stimulated emission, as `sweep` applies it to the sum `e`: the absorption loses e exp(-hν/kT), the emissivity
 # is e exp(-hν/kT) times `B` = 2hν³/c²
 function stimulate!(s::Tally, ij::Integer, e::Real, ν::Real, xkf::Real, B::Real)

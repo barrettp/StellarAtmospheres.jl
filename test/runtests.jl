@@ -292,6 +292,32 @@ end
     @test hash(m()) == hash(m()) && length(Set([m(), m()])) == 1
 end
 
+# The B star of the TLUSTY distribution (1127 levels, 123396 frequencies), against the model that it ships. It needs the
+# distribution around the data directory and some 7 GiB of memory:
+#   TLUSTY_DATA=~/Development/tlusty208/data TLUSTY_FULL=1 julia --project=. -e 'using Pkg; Pkg.test()'
+if haskey(ENV, "TLUSTY_FULL") && haskey(ENV, "TLUSTY_DATA")
+    @testset "B star of the TLUSTY distribution (TLUSTY_FULL)" begin
+        root = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
+        case = joinpath(root, "tests", "tlusty", "bstar")
+        spec, kw = read(joinpath(case, "BGA20000g400v2a.5"), Spec)
+        a = assemble(spec; dir = root, kw...)
+        abund = compose(spec; dir = root, kw...)
+        freq = sample(spec, a; kw...)
+        @test length(freq.ν) == 123396
+        start = read(joinpath(case, "BGA20000g400v2.7"), Model)
+        c = converge(Feautrier(), spec, a, abund, start, freq; kw..., dir = root)     # niter = 0 in its keyword file
+        theirs = read(joinpath(case, "results", "BGA20000g400v2a.7"), Model)
+        @test all(all(isapprox.(getfield(c.model, f), getfield(theirs, f); rtol = 1e-6)) for f in (:temp, :elec, :dens))
+        # the populations of the levels that hold more than a hundredth of their element; builds of TLUSTY differ by 5e-3
+        for z in unique(ion.atom for ion in a.ions), id in axes(theirs.popul, 2)
+            levels = [n for ion in a.ions if ion.atom == z for n in ion.nfirst:ion.nlast]
+            total = sum(n -> theirs.popul[n, id], levels)
+            @test all(n -> theirs.popul[n, id] <= total / 100 || isapprox(c.model.popul[n, id], theirs.popul[n, id]; rtol = 1e-2),
+                      levels)
+        end
+    end
+end
+
 # Every ion data file of the TLUSTY distribution parses, if the data directory is available:
 #   TLUSTY_DATA=~/Development/tlusty208/data julia --project=. -e 'using Pkg; Pkg.test()'
 if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
@@ -2087,6 +2113,14 @@ end
         @test corrected.converged
         @test all(isapprox.(corrected.model.temp, c.model.temp; rtol = 1e-2))
     end
+    @testset "without iterations" begin
+        # niter = 0: TLUSTY's formal solution alone, after all the Λ iterations of its only iteration
+        once = converge(Feautrier(), spec, a, abund, lte, freq; kw..., niter = 0)
+        first = read(joinpath(REF, "hhe", "hhe35nc0.7"), Model)
+        @test isempty(once.history) && !once.converged
+        @test all(all(isapprox.(getfield(once.model, f), getfield(first, f); rtol = 1e-5)) for f in (:temp, :elec, :dens))
+        @test all(isapprox.(once.model.popul, first.popul; rtol = 1e-4))
+    end
     @testset "settings of the iterations" begin
         one = converge(Feautrier(), spec, a, abund, lte, freq; kw..., niter = 1)
         @test !one.converged && length(one.history) == 1
@@ -2632,6 +2666,67 @@ end
         @test S.exceed(Corrected(), 0.3, 0.02) ≈ S.exceed(Tlusty208(), 0.3, 0.02) rtol = 1e-12
         @test S.exceed(Corrected(), 1e8, 0.02) ≈ 4e-20 rtol = 1e-12
         @test S.exceed(Tlusty208(), 1e8, 0.02) == 0
+    end
+end
+
+# linearize takes ξ for the hydrostatic equilibrium and must give it to the line profiles that it makes, too
+@testset "Microturbulent profiles of the linearization" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw..., ξ = 10.0)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nc.7"), Model)
+    profiles = StellarAtmospheres.tabulate(spec, a, abund, model, freq; kw..., ξ = 10.0)
+    made = linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 10.0)
+    given = linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 10.0, profiles)
+    @test made.rhs == given.rhs && made.matrix.B == given.matrix.B
+    still = StellarAtmospheres.tabulate(spec, a, abund, model, freq; kw...)          # without microturbulence
+    @test linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 10.0, profiles = still).rhs != made.rhs
+end
+
+# A line whose populations are inverted: by default it neither absorbs nor amplifies, but still emits
+@testset "Inverted lines" begin
+    S = StellarAtmospheres
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nc.7"), Model)
+    profiles = S.tabulate(spec, a, abund, model, freq; kw...)
+    table = S.tabulate(a, freq)
+    id = 30
+    # the strongest line at a point where it acts alone, with ten times more atoms per state above than below
+    alone = [ij for ij in eachindex(freq.ν) if profiles.start[ij+1] - profiles.start[ij] == 1]
+    ij = alone[argmax([profiles.σ[profiles.start[ij], id] for ij in alone])]
+    tr = a.transitions[profiles.transitions[profiles.line[profiles.start[ij]]]]
+    pop = model.popul[:, id]
+    pop[tr.upper] = 10 * pop[tr.lower] * a.levels[tr.upper].g / a.levels[tr.lower].g
+    T, ne = model.temp[id], model.elec[id]
+    wop, wn = S.weigh(a, ne, T)
+    sbf, _, g = S.balance(a, ne, T, wn)
+    opacity(p, lines) = (c = S.condense(a, table, T, ne, p, wop, wn, g, sbf; lines);
+                         x = S.Continuum(length(freq.ν)); S.sweep!(x, nothing, a, table, c, 1:length(freq.ν)); x)
+    slope(p) = (c = S.condense(a, table, T, ne, p, wop, wn, g, sbf; lines = view(profiles, id));
+                χ = zeros(S.FIXED_ROWS + length(a.levels), 1); η = zero(χ);
+                S.sweep!(S.Continuum(1), S.Tally(T, ne, p, χ, η), a, table, c, ij:ij); (χ, η))
+    behaviour(DEFAULT_BEHAVIOUR) do                             # the tests otherwise run as TLUSTY
+        bare, mine = opacity(pop, nothing), opacity(pop, view(profiles, id))
+        theirs = behaviour(() -> opacity(pop, view(profiles, id)), Tlusty208())
+        @test theirs.abso[ij] < bare.abso[ij]                       # TLUSTY counts the negative absorption
+        @test mine.abso[ij] ≈ bare.abso[ij] rtol = 1e-9             # here the line adds none
+        @test mine.emis[ij] == theirs.emis[ij] > bare.emis[ij]
+        # the derivatives are those of this opacity, by the populations of both levels. The line is some thousand times
+        # the continuum, which leaves its round-off where its absorption and stimulated emission cancel
+        χ, η = slope(pop)
+        for n in (tr.lower, tr.upper)
+            h = 0.1 * pop[n]                                          # the dependence is linear
+            more, less = copy(pop), copy(pop)
+            more[n] += h
+            less[n] -= h
+            up, down = opacity(more, view(profiles, id)), opacity(less, view(profiles, id))
+            @test χ[S.FIXED_ROWS+n, 1] ≈ (up.abso[ij] - down.abso[ij]) / 2h rtol = 1e-4 atol = 1e-12 * abs(theirs.abso[ij]) / pop[n]
+            @test η[S.FIXED_ROWS+n, 1] ≈ (up.emis[ij] - down.emis[ij]) / 2h rtol = 1e-4
+        end
     end
 end
 

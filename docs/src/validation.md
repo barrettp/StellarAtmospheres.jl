@@ -116,6 +116,22 @@ iterations and differs from TLUSTY by 6e-3 in temperature. The cross-sections ma
 LTE: the selection of the lines follows the populations of the iron ions, and the iterations stall at changes of 0.5.
 The LTE chain of the B star with the `Corrected` behaviour takes 16 iterations and differs from TLUSTY by 3e-3 in temperature.
 
+The full B star of the TLUSTY distribution (`tests/tlusty/bstar`: H, He, C, N, O, Ne, Mg, Al, Si, S and Fe II to V, 1127
+levels, 123396 frequencies, the lines out of detailed balance with opacity sampling, `ξ = 2` km/s), from the model that
+comes with it, takes 24 iterations as TLUSTY, with the same change at each, and agrees to 1.4e-6 in temperature and
+densities and 1.6e-7 in the median population. 14 of the levels differ by more than 1e-4, by 0.2% at most, and the worst of
+them hold less than 5e-8 of their ion. Without iterations (`niter = 0`, as the distribution runs it) the temperature and
+densities are those of the result that it ships, and the populations of the levels that hold more than a hundredth of their
+element agree to 4e-3, where a gfortran build of TLUSTY differs from that result by 5e-3. The tests run it at `niter = 0` if
+`TLUSTY_FULL` and `TLUSTY_DATA` are set.
+
+With `Corrected()` the B star converges in 20 iterations and differs from TLUSTY by at most 2.3e-3 in temperature and
+densities, 2e-4 in the median, and by up to 12% in the high levels of H I. In its outer layers H I has more atoms per state
+in the level 6 than in the level 5, among others, so that their lines have a negative opacity, which `Corrected()` does not
+count (see [Bugs and limitations](bugs.md)). With that opacity counted the iterations jump from time to time, and the model
+just before one of the jumps differs from the converged one by 1e-3 in temperature and 6e-3 in the populations that hold
+more than a hundredth of their element, which bounds what the rule changes.
+
 With Fe III to V at 20000 K (the superlevels with pre-calculated cross-sections, 175 levels), the LTE stage takes 19
 iterations as TLUSTY, with the same largest changes to three digits, and its model agrees to 5e-7 in temperature, densities
 and populations. The cross-sections agree with TLUSTY's to 2e-7, its single precision, and the Rosseland opacity to 3e-9.

@@ -16,6 +16,17 @@ LTE, then non-LTE continuum, then lines, for hydrogen, helium, carbon, magnesium
 
 Both take 19, 23 and 30 iterations.
 
+## A full B star
+
+The B star of the TLUSTY distribution, 1127 levels, 123396 frequencies and 50 depths, 24 iterations:
+
+| | time | peak memory |
+| :--- | ---: | ---: |
+| TLUSTY 208 | 75 min | 0.6 GiB |
+| this package, 8 threads | 29 min | 8.4 GiB |
+
+The line profiles are 3.1 GiB of the memory.
+
 ## One iteration
 
 The carbon model at 20000 K, with 13908 frequencies, 173 levels and 70 depths, after compilation. The process takes
