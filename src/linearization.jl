@@ -656,7 +656,7 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
                    radzero::Real = 1e-20, ξ::Real = 0.0, turbpressure::Integer = 1, bergfc::Real = 1.0,
                    hcollisions::Integer = 0, popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
                    zsymmetry::Integer = 9, hydrocorr::Integer = 0, reused::Bool = false, kw...)
-    o, e = prepare(method, spec, atoms, abund, model, freq; bergfc, zsymmetry, reused, kw...)
+    o, e = prepare(method, spec, atoms, abund, model, freq; ξ, bergfc, zsymmetry, reused, kw...)    # ξ: for the profiles too
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
     wmm = abund.wmm[1:nd]

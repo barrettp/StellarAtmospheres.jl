@@ -514,6 +514,7 @@ end
 # `sweep!` adds up the contributions at each frequency and reports each one to a tally, which [`differentiate`](@ref)
 # uses for the derivatives; without one, `nothing`, the reports do nothing.
 tally!(::Nothing, ij, source, args...) = nothing
+quench!(::Nothing, ij, args...) = nothing
 stimulate!(::Nothing, ij, args...) = nothing
 
 # The opacity and emissivity of the layer at the frequencies `points` of the table, into the first elements of `c`.
@@ -558,7 +559,7 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
             fa, fb, fc = map(x -> x[1] + (x[2] + x[3] / fr) / fr, HEMINUS_FF)
             ab0 += (store(b, fa) * T + store(b, fb) + store(b, fc) / T) * ne * ahe
         end
-        a, e = emit(tally, atoms, lines, populations, ij, i, abso[i] + ab0, emis[i] + ab0)
+        a, e = emit(tally, atoms, lines, populations, ij, i, abso[i] + ab0, emis[i] + ab0, fr, xkf, b)
         if irsct != 0 && ah != 0
             scat[i] = ah * table.rayleigh[ij, 1] + scat[i]
         end

@@ -265,10 +265,10 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         (converged || !isfinite(change) || (i > 1 && change > DIVERGENCE)) && break
     end
     # out of LTE the populations of the final model are those of its own radiation, and the heights of a disk follow
-    # from the final model
+    # from the final model. Without iterations (niter = 0) the only one of TLUSTY takes all its Λ iterations
     if all(h -> isfinite(h.change), history)
         next = length(history) + 1
-        model = relax(model, plan(next), 1)
+        model = relax(model, plan(next), isempty(history) ? nλ : 1)
         model = settle(spec.object, model, () -> linear(model, plan(next), true, next))
     end
 

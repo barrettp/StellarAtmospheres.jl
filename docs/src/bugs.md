@@ -52,6 +52,12 @@ the program; see [Design](design.md).
 | for a disk, the radiative force of lines is measured against a gravity that is not set before the first linearization and afterwards is that between the two deepest points (`RADPRE`), which leaves out more lines | the gravity at each depth |
 | the points of lines left out of the radiative force (`RADPRE`), the mean intensities that Ng's extrapolation takes (`RESOLV`) and the shares of the levels in an extrapolated level group (`INILAM`) come from the populations that the last Λ iteration started from (`converge`) | from the populations it ended with |
 | in an atom with lumped levels, a level group that is left out of the rate equations but still holds atoms is not pinned to them (`RATMAT`): its linearized equation is nearly singular, and the first iteration of a carbon model at 20000 K changes such a group by a factor of 257000 before the change is limited | pinned to its population |
+| a line with inverted populations has a negative opacity until the 100th iteration (`itlas`, after which `LASER` drops the line). Where the total opacity of a depth then comes close to zero, the source function there is meaningless and the iterations jump (`OPACFD`, `OPACF1`) | it neither absorbs nor amplifies, and keeps its spontaneous emission |
+
+## Convergence with `Corrected()`
+
+The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe III) diverge from the grey model, which
+`Tlusty208()` does not. From a saved LTE model they converge.
 
 ## Not yet ported
 

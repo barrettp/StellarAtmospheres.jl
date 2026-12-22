@@ -418,19 +418,31 @@ end
 
 emitters(atoms::Atoms, ::Nothing, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector) = nothing
 
-# add the lines that act at the point ij to the absorption a and the emission e, and report each one to the tally, which
-# knows the point as i
-emit(tally, atoms::Atoms, ::Nothing, ::Nothing, ij::Integer, i::Integer, a, e) = a, e
+# The absorption that a line counts, given that of its lower level and the stimulated emission of its upper one, which
+# is larger where the populations are inverted. TLUSTY then has a negative opacity, and where the total passes through
+# zero the source function η/χ and with it the radiation field are meaningless: the iterations jump. Its own remedy
+# (LASER, which drops the line) starts after 100 iterations by default. Here such a line neither absorbs nor amplifies;
+# it keeps its spontaneous emission, and the opacity is continuous in the populations.
+quench(::Corrected, absorption::Real, stimulated::Real) = max(absorption, stimulated)
+quench(::Tlusty208, absorption::Real, stimulated::Real) = absorption
 
-function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, i::Integer, a, e)
+# add the lines that act at the point ij, of frequency ν and Boltzmann factor x, to the absorption a and the emission e,
+# and report each one to the tally, which knows the point as i
+emit(tally, atoms::Atoms, ::Nothing, ::Nothing, ij::Integer, i::Integer, a, e, ν::Real, x::Real, b::Behaviour) = a, e
+
+function emit(tally, atoms::Atoms, lines::LineView, populations, ij::Integer, i::Integer, a, e, ν::Real, x::Real,
+              b::Behaviour)
     p, id = lines.profiles, lines.depth
     abtra, emtra = populations
     for entry in p.start[ij]:p.start[ij+1]-1
         j = p.line[entry]
         absorption, emission = p.σ[entry, id] * abtra[j], p.σ[entry, id] * emtra[j]
-        a += absorption
+        counted = quench(b, absorption, emission * x)
+        a += counted
         e += emission
-        tally!(tally, i, lines, atoms.transitions[p.transitions[j]], absorption, emission)
+        t = atoms.transitions[p.transitions[j]]
+        counted == absorption ? tally!(tally, i, lines, t, absorption, emission) :
+                                quench!(tally, i, t, emission, ν, x)
     end
     a, e
 end
