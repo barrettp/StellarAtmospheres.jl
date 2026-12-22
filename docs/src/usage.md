@@ -312,7 +312,7 @@ TLUSTY.
 
 ### The Rybicki scheme
 
-`converge(Rybicki(), spec, atoms, abund, model, freq; kw...)` iterates an LTE stellar atmosphere with the
+`converge(Rybicki(), spec, atoms, abund, model, freq; kw...)` iterates a stellar atmosphere with the
 temperatures as the only variables (`ifryb = 1`): at each frequency the radiation field is eliminated from the
 equations, which leaves one dense system of the temperature corrections of all depths, and the densities follow from the
 hydrostatic equilibrium, with the radiative force of the radiation field and with the force's fourth-power scaling for
@@ -321,11 +321,27 @@ finite differences (`differentiate`); `eliminate` gives the matrices of the firs
 temperatures are extrapolated (Ng) in the seventh iteration and every fourth one after. It takes the model to start from,
 for example that of the LTE-grey model, and the result has the type of `converge(Feautrier(), …)`.
 
-The lines of the grid are in LTE. They are selected from the model that the iterations start with, as for
-`converge(Feautrier(), …)`, and need no lower stage in detailed balance. Where the radiative force is large compared with
+Out of LTE (`spec.lte = false`) each iteration first brings the populations into statistical equilibrium with the
+radiation of the model, in `nλ` Λ iterations, of which the seventh is extrapolated (`iacpp`, `ngformal`). The
+temperature corrections are then solved for with the populations held, and their derivatives take the populations
+that follow the displaced temperature: without molecules with the departures from LTE of the model, with molecules
+in statistical equilibrium with its radiative rates. The iterations start from a model with populations, for
+example the converged LTE one:
+
+```julia
+spec, kw = read("t100g80n.5", Spec)                  # the non-LTE white dwarf of TLUSTY's distribution
+abund = compose(spec; dir, kw...)
+atoms = assemble(spec; dir, kw...)
+freq = sample(spec, atoms; kw...)
+start = read("t100g80l.7", Model)                     # its LTE model
+result = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
+```
+
+The lines are selected from the model that the iterations start with, as for `converge(Feautrier(), …)`, and need no
+lower stage in detailed balance. Where the radiative force is large compared with
 gravity, the strongest points of lines are left out of it (`xgrad`, `RADPRE`). As in TLUSTY, the hydrostatic equilibrium
-is solved twice in an iteration from the second one on, first with the points that the last iteration left in. Out of LTE
-the scheme is not implemented, nor are microturbulence and the iron lines of opacity sampling.
+is solved twice in an iteration from the second one on, first with the points that the last iteration left in.
+Microturbulence and the iron lines of opacity sampling are not implemented.
 
 With `hmix > 0` the convective flux of the mixing-length theory is part of the radiative equilibrium (`convect!`, the second
 part of `RYBENE`) from the depth `topdepth` on, with its derivatives with respect to the temperatures of a layer and of the

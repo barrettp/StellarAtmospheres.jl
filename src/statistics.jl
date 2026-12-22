@@ -16,13 +16,14 @@ first iteration, levels of ions that the ratios of the rates show to be negligib
 
 The keywords are `bergfc`, `hcollisions`, `popzero`, `popzero2` (the limit for leaving out an ion), `refmode` (only
 1, the ground level of the most populated ion), `ltedepth` (levels forced to LTE from that depth on, not implemented),
-`reference` (the populations that choose the reference levels) and `zeroed` (levels to leave out, (level, depth), in
-place of those that the rates show to be negligible). Other keywords are ignored.
+`reference` (the populations that choose the reference levels), `zeroed` (levels to leave out, (level, depth), in
+place of those that the rates show to be negligible) and `colliders` (the model whose temperatures and electron
+densities the collisional rates are those of). Other keywords are ignored.
 """
 function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rates; bergfc::Real = 1.0,
                   hcollisions::Integer = 0, popzero::Real = 1e-20, popzero2::Real = 1e-20, refmode::Integer = 1,
                   ltedepth::Integer = 1000, reference::AbstractMatrix = model.popul,
-                  zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
+                  zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, colliders::Model = model,
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     nk, nd = length(atoms.transitions), length(model.dm)
     size(radiative.up) == size(radiative.down) == (nk, nd) ||
@@ -40,7 +41,9 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
         T, ne = model.temp[id], model.elec[id]
         wop, wnhint = weigh(atoms, ne, T; bergfc, iron, depth = id)
         sbf, usum, _ = balance(atoms, ne, T, wnhint)
-        collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint, iron)
+        colliding = colliders.elec[id], colliders.temp[id]
+        collisional = collide(atoms, colliding...; bergfc, hcollisions, iron,
+                              wnhint = last(weigh(atoms, colliding...; bergfc)))
         rates = Rates(view(radiative.up, :, id), view(radiative.down, :, id))
         for chain in chains
             span = first(chain).nfirst:last(chain).nnext

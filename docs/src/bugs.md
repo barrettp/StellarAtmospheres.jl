@@ -70,11 +70,13 @@ the program; see [Design](design.md).
 | the LTE-grey model of a star takes its Rosseland mean over the continuum points only (`MEANOP`), with the weights of the whole grid, so that the integral has gaps where lines have points: 20% in the column mass of a white dwarf of 20000 K | the mean over all points |
 | with molecules, the grey model of the Rybicki scheme and its iterations keep the mean mass of the atoms: without particle conservation (`INPC = 0`) `MOLEQ` puts the old value back, though the electron density and the abundances stay those of the molecules. At 3500 K the densities of the upper layers are low by up to 45% | the mean mass of the gas with its molecules |
 | the Rybicki scheme takes the molecules for its derivatives at the displaced temperature and leaves them there (`OPACTR`), so that the radiative equilibrium and the radiation field are those of molecules 1% hotter: at 3500 K the model carries 1.7% too much flux in the upper layers | the molecules of the temperature of the depth |
+| out of LTE with molecules, the Rybicki scheme takes the temperature derivative of the emissivity from the Planck function, as in LTE (`OPACTR`) | from the displaced populations |
 
 Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
 earlier call; `associate` gives zero. In the convection stage of the grey model of the white dwarf of TLUSTY's distribution
 the surface thus absorbs with the CH and OH of deeper layers, 7% more at 1050 Å, and the electron density there is lower
-by 0.1%. TLUSTY's LTE levels are tied to the protons in one rate matrix, and where protons
+by 0.1%; out of LTE, where CH and OH are a larger part of the heating, its temperature differs by 3e-4 and its electron
+density by 2e-3 at the surface. TLUSTY's LTE levels are tied to the protons in one rate matrix, and where protons
 are fewer than about 1e-10 of the hydrogen their number, and with it the excited levels, is lost to rounding (up to 9% at
 3500 K, in levels that hold next to nothing); `populate` follows the Saha equation.
 
@@ -111,7 +113,7 @@ diverges, here as in TLUSTY.
 | Collisional rates | the special formulas of negative collision codes, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator |
-| Rybicki scheme | models out of LTE, microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
+| Rybicki scheme | the extended scheme (`ifryb` 2 and 3), microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
-| Iterations | the acceleration of the lambda iterations (`iacpp`, which the default of two lambda iterations does not reach) |
+| Iterations | the acceleration of the lambda iterations in complete linearization (`iacpp`, which the default of two lambda iterations does not reach), and repeated acceleration (`iacdp`) |
 | Other programs | spectrum synthesis (Synspec) |
