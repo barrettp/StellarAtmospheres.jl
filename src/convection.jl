@@ -61,8 +61,15 @@ end
 Electron density, mass density, and the energy and entropy per cm³ of the LTE gas at depth `id` for the
 total particle density `N` and temperature `T`: [`neutralize`](@ref) with the output of `ELDENS` for the
 internal energy and the entropy. `anerel` is the starting guess of `ne / N`, and the converged value is returned.
+With `molecules` the gas is that of [`associate`](@ref) with the guess `pressures`, by default where `neutralize`
+takes it.
 """
-function evaluate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+function evaluate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0; molecules::Bool = molecular(c, T),
+                  pressures = nothing)
+    if molecules
+        gas = react(c, id, T, N, anerel; pressures)
+        return (; ne = gas.elec, anerel = gas.elec / N, rho = gas.dens, energy = gas.energy, entropy = gas.entropy)
+    end
     ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrate(c, id, T, N, anerel)
     energy, entropy = energize(c, T, ah, anh, anp, ne, rr)
     if T < 9000 && ahmol > 0 && uh2 > 0                         # hydrogen molecules
@@ -89,7 +96,8 @@ adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy.
 [`Tlusty208`](@ref) the lower pressure point of the difference quotient is displaced by `dift`, not by `difp`.
 """
 function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
-                   difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0)
+                   difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0, pressures = nothing)
+    molecules = molecular(c, T)         # at all the points of the difference quotients, as at T
     P = pg
     tt = (T * (1 + dift), T * (1 - dift), T, T, T)
     pp = (P, P, P * (1 + difp), P * (1 - displace(behaviour(), dift, difp)), P)
@@ -99,7 +107,7 @@ function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real
     for i in 1:5
         te = tt[i]
         ant = pp[i] / (te * constants().BOLTZMANN)
-        th = evaluate(c, id, te, ant, anerel)
+        th = evaluate(c, id, te, ant, anerel; molecules, pressures)
         anerel = th.anerel
         rhon[i] = th.rho
         r4 = (te / T) * (te / T)

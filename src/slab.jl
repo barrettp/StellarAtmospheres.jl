@@ -396,6 +396,7 @@ function solve(spec::Spec{T,<:Disk}, atoms::Atoms, abund::Abundances, freq::Freq
                ξ::Real = 0.0, turbpressure::Integer = 1, table::Integer = 0, Trad::Real = 0.0, nμ::Integer = 3,
                popzero::Real = 1e-20, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
                heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, kw...) where {T}
+    abund.molecules == 0 || throw(ArgumentError("molecules are implemented in the LTE-grey model of a star only"))
     table == 0 || throw(ArgumentError("opacity tables (ioptab ≠ 0) are not implemented"))
     Trad == 0 && Wdil == 0 || throw(ArgumentError("external irradiation of a disk is not implemented"))
     depthmode == 0 || throw(ArgumentError("only the depth scale of depthmode = 0 is implemented for disks"))

@@ -58,9 +58,18 @@ the program; see [Design](design.md).
 | the entropy of the molecular equilibrium multiplies d ln u / d ln T of each species by k T² (`MOLEQ`) | d ln u / d ln T |
 | the electron takes the mass of uranium in the partition function from which molecules without Irwin data take theirs (`MOLEQ`), which changes their entropy | the mass of the electron |
 | the molecular equilibrium takes the abundances of its first call, and the helium of the first depth, for every depth | those of the depth |
+| the CH opacity is always zero: `SBFCH` assigns the cross section to a variable of another name | the cross section, without which the column mass of a model of 3500 K is off by several percent |
+| the H₂⁻ free-free absorption below 3505 Å reads past the end of its table (`h2minus`), up to a thousand times the absorption at the edge | zero outside the table |
+| above 2500 K the H₂-H collision-induced absorption returns without setting its result (`cia_h2h`), so that the H₂-He absorption is added again | zero |
+| above the highest temperature and wavenumber of a collision-induced absorption table the value is read from past its end (the `cia_` routines) | negligible |
+| the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones too, in the sources of their atoms (`OPADD`, without molecules) | the neutral atoms |
+| the LTE-grey model with molecules takes the mean mass and the abundances at a point of its depth grid from the point of the same number of its integration grid (`LTEGR`): 4% in the electron density at 3500 K | the equilibrium at the temperature and density of the point |
+| with convection the LTE-grey model leaves the total particle density unset, and the model file has zeros (`LTEGR`) | set |
 
 Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
-earlier call; `associate` gives zero.
+earlier call; `associate` gives zero. TLUSTY's LTE levels are tied to the protons in one rate matrix, and where protons
+are fewer than about 1e-10 of the hydrogen their number, and with it the excited levels, is lost to rounding (up to 9% at
+3500 K, in levels that hold next to nothing); `populate` follows the Saha equation.
 
 ## Convergence with `Corrected()`
 
@@ -72,11 +81,12 @@ The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe
 | Part | Missing |
 | :--- | :--- |
 | Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
-| Equation of state | the use of the molecular equilibrium (`associate`) in the models with `ifmol > 0`, the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
-| Cross-sections | CH, OH and collision-induced opacities, the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
+| Equation of state | the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
+| Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), the grids of opacity-table models (`ioptab > 0`), lines with Compton scattering |
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
-| LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, molecules (`ifmol`), the given mass scale (`idgrey = 3`), external irradiation, cool atmospheres |
+| LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, the given mass scale (`idgrey = 3`), external irradiation |
+| Molecules | in the iterations (complete linearization, lambda iterations and the Rybicki scheme) and in disks; with `ifryb > 0` TLUSTY's grey model keeps the mean mass of the atoms, which is not implemented; the hydrogen and helium of elements without explicit levels in the opacity of the iterations (the LTE-grey model with molecules has them) |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
 | Accretion disks | the corrections of the heights with `hydrocorr ≠ 0`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
 | Collisional rates | the special formulas of negative collision codes, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |

@@ -178,6 +178,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   popzch::Real = 1e-15, zeroiter::Integer = 1, nλ::Integer = 2, Δmaxtemp::Real = 0.01,
                   nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0,
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...) where {T}
+    admit(abund, model.temp)
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))

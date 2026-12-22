@@ -178,12 +178,13 @@ end
 LTE populations of the explicit levels at depth `id`, for electron density `ne`, temperature `T` and density
 `heavy` of the particles other than electrons. Within an atom the populations follow from the Saha-Boltzmann
 factors, and are normalized so that all levels, including the upper sums, add up to the abundance of the atom.
+`occupation` is that of [`weigh`](@ref), which TLUSTY can have at an earlier electron density.
 Populations below `popzer` of the atom's total are set to zero, together with the levels of an ion below a
 zero one, as `STEQEQ` does at the start of a model (`ITER = 0`).
 """
 function populate(atoms::Atoms, abund::Abundances, id::Integer, ne::Real, T::Real, heavy::Real;
-                     bergfc::Real = 1.0, popzer::Real = 1e-20)
-    wop, wnhint = weigh(atoms, ne, T; bergfc)
+                     bergfc::Real = 1.0, popzer::Real = 1e-20, occupation = weigh(atoms, ne, T; bergfc))
+    wop, wnhint = occupation
     sbf, usum, _ = balance(atoms, ne, T, wnhint)
     pop = zeros(length(atoms.levels))
     for atom in unique(i.atom for i in atoms.ions)
@@ -199,7 +200,7 @@ function populate(atoms::Atoms, abund::Abundances, id::Integer, ne::Real, T::Rea
         popm = heavy / abund.ytot[id] * abund.abundance[atom, id]
         pop[first:top] .= popm .* rel[first:top] ./ total
         small = pop[first:top] ./ popm .< popzer
-        pop[first:top][small] .= 0.0
+        view(pop, first:top)[small] .= 0.0
         # a zero level also empties the ion below it
         ref = first - 1 + argmax(pop[first:top])
         for i in ref:-1:first

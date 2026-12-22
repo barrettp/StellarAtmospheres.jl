@@ -69,7 +69,7 @@ neutralize(abund, 1, 30000.0, 1e15)          # electron density from the LTE Sah
 populate(atoms, abund, 1, 1e12, 30000.0, 1e15)   # LTE level populations (WNSTOR, SABOLF, STEQEQ)
 ```
 
-The equation of state (`compose`, `partition`, `balance`, `neutralize`) covers atmospheres without molecules: above
+Without molecules (`molecules = 0`) the equation of state (`compose`, `partition`, `balance`, `neutralize`) has above
 9000 K only the ionization of the atoms, below it also H⁻, H₂ and H₂⁺ in the balance of hydrogen (needs the Irwin tables
 of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen through zinc and the Irwin ones below
 16000 K; Fe IV to IX and Ni IV to IX have their own tables (`partition(Iron(), …)`, `partition(Nickel(), …)`).
@@ -84,8 +84,21 @@ gas.elec, gas.dens, gas.molecules                # in the order of `abund.molecu
 
 `associate` solves the equilibrium of the 92 elements, their ions and the molecules of TLUSTY's table (`MOLEQ`), and
 gives the electron and mass densities, the densities of the neutral, once and twice ionized atoms and of the molecules,
-and the internal energy and entropy. It is not yet part of the equation of state of the models: `neutralize` throws where
-`molecules > 0` and the temperature is below `Tmolecules`.
+and the internal energy and entropy. With `molecules > 0` (`ifmol`), `neutralize` and the LTE-grey model of a star use
+it at temperatures below `Tmolecules` (9000 K):
+
+```julia
+spec, kw = read("cool.5", Spec)                       # 3500 K, log g = 4.5; its keyword file has IFMOL=1
+abund = compose(spec; dir, kw...)
+atoms = assemble(spec; dir, kw...)
+model = solve(spec, atoms, abund, sample(spec, atoms; kw...); kw...)
+```
+
+The mean mass per particle and the abundances of the explicit atoms then change with depth, the model carries the total
+particle density, and the opacity has the sources of cool atmospheres: Rayleigh scattering by H₂ (`rayleighH2`), H₂⁻
+free-free (`h2minus`), CH and OH (`ch`, `oh`) and the absorption induced by collisions (`ciah2h2`, `ciah2he`, `ciah2h`,
+`ciahhe`, whose tables are the `data/CIA_*.dat` of `dir`). The iterations that converge a model do not yet take
+molecules, and throw.
 
 As in TLUSTY, the particles of the gas add up to the given density only approximately (to 1% at 2500 K), because the
 pressure of hydrogen is estimated from hydrogen and helium alone. With `Tlusty208()` the iterations stop early and the

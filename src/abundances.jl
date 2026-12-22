@@ -28,7 +28,8 @@ struct Abundances{T<:Real}
     mode::Vector{Int}
     stage::Vector{Int}
     weight::Vector{T}
-    abundance::Matrix{T}           # (element, depth), relative to the reference atom
+    abundance::Matrix{T}           # (element, depth), relative to the reference atom; of the explicit atoms, ABUND
+    nominal::Matrix{T}             # the same as given, ABNDD, which the Saha equations take; they differ with molecules
     ytot::Vector{T}
     wmy::Vector{T}
     wmm::Vector{T}
@@ -39,7 +40,24 @@ struct Abundances{T<:Real}
     irwintable::Union{Nothing,IrwinTable}   # Irwin partition functions, if their data file was found
     solar::Vector{T}                        # solar abundances of all elements (IABSET), relative to hydrogen
     moleculetable::Union{Nothing,MoleculeTable}   # the molecules of the equilibrium, if `molecules > 0`
+    induced::Union{Nothing,Collisions}             # the collision-induced absorption, if `molecules > 0` and its files exist
 end
+
+# the equilibrium with molecules changes the mean mass and the abundances of the explicit atoms, depth by depth
+Base.copy(c::Abundances{T}) where {T} =
+    Abundances{T}(c.mode, c.stage, c.weight, copy(c.abundance), c.nominal, c.ytot, c.wmy, copy(c.wmm), c.reference,
+                  c.irwin, c.molecules, c.tmolim, c.irwintable, c.solar, c.moleculetable, c.induced)
+
+# whether the molecules take part at the temperature T
+molecular(c::Abundances, T::Real) = c.molecules > 0 && T < c.tmolim
+
+# the iterations have no molecules yet: only the grey model of a star
+function admit(c::Abundances, T::AbstractVector)
+    any(t -> molecular(c, t), T) &&
+        throw(ArgumentError("molecules are implemented in the LTE-grey model of a star only"))
+    nothing
+end
+
 
 Base.length(c::Abundances) = length(c.mode)
 Base.count(c::Abundances) = length(c.ytot)
@@ -120,7 +138,7 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
         wmy .+= abund[i, :] .* weight[i]
     end
     wmm = wmy .* constants().HMASS ./ ytot
-    Abundances{T}(mode, stage, weight, abund, ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
+    Abundances{T}(mode, stage, weight, abund, copy(abund), ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
                  irwin, molecules, T(Tmolecules), irwin > 0 || molecules > 0 ? select(dir, irwintable) : nothing, T.(solar),
-                 molecules > 0 ? select(MoleculeTable, dir) : nothing)
+                 molecules > 0 ? select(MoleculeTable, dir) : nothing, molecules > 0 ? select(Induced, dir) : nothing)
 end

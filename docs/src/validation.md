@@ -11,6 +11,8 @@ differences. The hhe case is a hydrogen-helium atmosphere with an effective temp
 | Level populations in LTE | 1e-12 on the hhe case |
 | Molecular equilibrium | 4e-12 in the 9604 calls of `MOLEQ` of the LTE white dwarf of TLUSTY's distribution (6000 to 9000 K) and in 450 of a model of 3500 K with 30 elements (2800 to 8600 K), in their order; with `Corrected()`, charge is conserved to 1e-6 and the abundances of the first 30 elements to 1e-5 |
 | Continuum opacity | 2e-12 on the hhe case |
+| Molecular opacities | 1e-10 for H₂ Rayleigh, H₂⁻, OH and the four collision-induced sources at 140 depths and frequencies of a model of 3500 K; CH against a driver of `SBFCH` with its slip put right |
+| LTE-grey model with molecules | the seven digits of TLUSTY's model file (5e-6 in the electron density) at 3500 K with and without convection, with `Tlusty208()`; the excited levels where protons are more than 1e-10 of the hydrogen. 4e-7 at 6000 K without molecules and without levels of helium |
 | H⁻ opacity | 2e-13 in the model of an 11500 K atmosphere |
 | H₂⁺ opacity, with the cool equation of state | 1e-12 in models of a 7000 K atmosphere, radiative and convective |
 | Photoionization cross-sections | 3e-14 with `SIGK` on 300000 calls |
