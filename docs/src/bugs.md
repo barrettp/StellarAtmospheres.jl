@@ -70,6 +70,7 @@ the program; see [Design](design.md).
 | the LTE-grey model of a star takes its Rosseland mean over the continuum points only (`MEANOP`), with the weights of the whole grid, so that the integral has gaps where lines have points: 20% in the column mass of a white dwarf of 20000 K | the mean over all points |
 | with molecules, the grey model of the Rybicki scheme and its iterations keep the mean mass of the atoms: without particle conservation (`INPC = 0`) `MOLEQ` puts the old value back, though the electron density and the abundances stay those of the molecules. At 3500 K the densities of the upper layers are low by up to 45% | the mean mass of the gas with its molecules |
 | the Rybicki scheme takes the molecules for its derivatives at the displaced temperature and leaves them there (`OPACTR`), so that the radiative equilibrium and the radiation field are those of molecules 1% hotter: at 3500 K the model carries 1.7% too much flux in the upper layers | the molecules of the temperature of the depth |
+| out of LTE with molecules, the Rybicki scheme takes the temperature derivative of the emissivity from the Planck function, as in LTE (`OPACTR`) | from the displaced populations |
 
 Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
 earlier call; `associate` gives zero. In the convection stage of the grey model of the white dwarf of TLUSTY's distribution
