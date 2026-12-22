@@ -183,7 +183,7 @@ end
 
 # the number of nuclei of element `i` per hydrogen nucleus at depth `k`: elements that the input does not name, or leaves
 # out, have a trace of their solar abundance
-concentration(c::Abundances, i::Integer, k::Integer) = i <= length(c) ? c.abundance[i, k] : c.solar[i] * TRACE_ABUNDANCE
+concentration(c::Abundances, i::Integer, k::Integer) = i <= length(c) ? c.nominal[i, k] : c.solar[i] * TRACE_ABUNDANCE
 
 # the sums over the species: particles per nucleus, entropy over k, and mass in hydrogen masses; `n` is the number
 # density of a species of mass `m` in hydrogen masses, `u` its partition function and `dulog` d ln u / d ln T
@@ -291,4 +291,31 @@ function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
     entropy += (lnkT - log(elec) + 1.5 * log(ELECTRON_MASS) + ENTROPY_CONSTANT) * elec
     particles += elec / nuclei
     Mixture(elec, mass * K.HMASS, mass / particles / nuclei, atoms, ions, doubles, molecules, energy, entropy * K.BOLTZMANN)
+end
+
+# Set the mean mass per heavy particle and the abundances of the explicit atoms at depth `id` from the equilibrium `m`
+# of the total particle density N (MOLEQ). The explicit levels hold the atoms and ions, not what is bound in molecules.
+function update!(c::Abundances, id::Integer, m::Mixture, N::Real)
+    heavy = N - m.elec
+    c.wmm[id] = m.dens / heavy
+    twice = counts(behaviour())
+    for i in 1:length(c)
+        c.mode[i] == 2 || continue
+        atoms = m.atoms[i] + m.ions[i]
+        twice && (atoms += m.doubles[i])
+        c.abundance[i, id] = atoms * c.wmm[id] / m.dens * c.ytot[id]
+    end
+    c
+end
+
+# The atomic values again at a depth that has no molecules. TLUSTY keeps the abundances of an earlier equilibrium.
+function restore!(c::Abundances, id::Integer)
+    c.molecules > 0 || return c
+    c.wmm[id] = c.wmy[id] * constants().HMASS / c.ytot[id]
+    revert!(behaviour(), c, id)
+end
+revert!(::Tlusty208, c::Abundances, id::Integer) = c
+function revert!(::Corrected, c::Abundances, id::Integer)
+    c.abundance[:, id] .= view(c.nominal, :, id)
+    c
 end

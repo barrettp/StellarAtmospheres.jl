@@ -46,7 +46,8 @@ weight, abundances, ionization energies and Verner fits, and for some elements t
 through zinc, which are in `src/partition/` (one file per element, with the routines that are for that element only above
 the generated part). Literals in Fortran `DATA` statements keep the precision of the literal (a literal without a `D`
 exponent is single precision), and the generator reproduces that, because the results agree with TLUSTY to machine
-precision only if the tables do.
+precision only if the tables do. `scripts/genmolecules.jl` generates `data/molecular.jl`, the tables of the H₂⁻, CH and
+OH opacities, in the same way.
 
 `src/keywords.jl` is generated with `julia --project=. scripts/genkeywords.jl [path/to/tlusty208.f]` from the keyword
 table of the Fortran source (names, order, defaults) and from `scripts/keywords.tsv` (Julia name and meaning of each
@@ -56,4 +57,5 @@ that are not yet ported are in the table but no function uses them yet.
 ## Tests
 
 The tests use only the small files in `test/reference/`: input files of the TLUSTY test cases, model files produced by a
-gfortran build of TLUSTY 208, and values printed by instrumented builds of it.
+gfortran build of TLUSTY 208, values printed by instrumented builds of it, and small data files of its distribution
+(atomic data, molecule and collision-induced absorption tables).

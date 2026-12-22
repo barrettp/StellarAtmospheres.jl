@@ -76,13 +76,13 @@ function ionize(c::Abundances, id::Integer, T::Real, ne::Real; explicit::Bool = 
                 rq += (j - 1) * r
             end
         end
-        x1 = c.abundance[i, id] / rs
+        x1 = c.nominal[i, id] / rs
         rstage[jmax] = 1.0
         rstage .*= x1
         for j in 1:min(ion, 2)
             rr[i, j] = rstage[j]
         end
-        charge = rq / rs * c.abundance[i, id]
+        charge = rq / rs * c.nominal[i, id]
         i == c.reference ? (qref = charge) : (q += charge)
     end
     (q, qref, pfhyd, rr)
@@ -98,12 +98,24 @@ Returns the electron density, the converged `ne / N` to pass to the next call, t
 the neutral hydrogen density and the proton density.
 
 Below 9000 K the negative hydrogen ion, the hydrogen molecule and its ion take part in the balance of hydrogen
-(this needs the Irwin partition functions of H and H₂). The molecular equilibrium of the other molecules
-(`ifmol > 0`) is not implemented yet.
+(this needs the Irwin partition functions of H and H₂).
+
+With `molecules > 0` and below `Tmolecules` the equilibrium is that of [`associate`](@ref), to which the guess of the
+pressures `pressures` is passed; the total hydrogen density is then that of hydrogen with the mass of the gas.
 """
-function neutralize(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
-    equilibrate(c, id, T, N, anerel)[1:5]
+function neutralize(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0; pressures = nothing)
+    molecular(c, T) || return equilibrate(c, id, T, N, anerel)[1:5]
+    gas = react(c, id, T, N, anerel; pressures)
+    (gas.elec, gas.elec / N, gas.dens / (c.wmy[id] * constants().HMASS), gas.atoms[1], gas.ions[1])
 end
+
+# the equilibrium with molecules from the starting guess `anerel` of ne / N
+react(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real; pressures = nothing) =
+    associate(c, id, T, N, N * (anerel <= 0 ? presume(T) : anerel); pressures)
+
+# the first guess of ne / N at the temperature T (ELDENS)
+presume(T::Real) = T < 4000 ? 1e-6 : T < 5000 ? 1e-5 : T < 5500 ? 1e-4 : T < 6000 ? 1e-3 : T < 7000 ? 1e-2 :
+                   T < 8000 ? 0.1 : T < 9000 ? 0.4 : 0.5
 
 "A mass density (g cm⁻³), to solve for the electron density at fixed density instead of fixed particle number."
 struct Density{T<:Real}
@@ -119,14 +131,14 @@ const DENSITY_ITERATIONS = 30
 The particle density `N`, electron density and `ne / N` of a gas of mass density `ρ` at temperature `T` (`RHONEN`):
 the mean mass per particle is iterated together with the electron density.
 """
-function neutralize(c::Abundances, id::Integer, T::Real, d::Density, anerel::Real)
+function neutralize(c::Abundances, id::Integer, T::Real, d::Density, anerel::Real; pressures = nothing)
     hmass = constants().HMASS
     μ = c.wmm[id] * (1 - anerel) / hmass          # mass per particle in units of that of hydrogen
     N = ne = 0.0
     for it in 1:DENSITY_ITERATIONS
         N = d.ρ / μ / hmass
         guess, previous = anerel * N, μ
-        ne, anerel, ah = neutralize(c, id, T, N, anerel)
+        ne, anerel, ah = neutralize(c, id, T, N, anerel; pressures)
         μ = c.wmy[id] * ah / N
         abs((ne - guess) / guess) < DENSITY_TOLERANCE && abs((μ - previous) / previous) < DENSITY_TOLERANCE && break
     end
@@ -136,11 +148,7 @@ end
 # `neutralize` with the stage fractions `rr` of the last Saha iteration as sixth value, and the number density,
 # partition function and logarithmic derivative of H₂ as seventh
 function equilibrate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
-    c.molecules > 0 && T < c.tmolim && throw(ArgumentError("molecular equilibrium is not implemented yet"))
-    if anerel <= 0
-        anerel = T < 4000 ? 1e-6 : T < 5000 ? 1e-5 : T < 5500 ? 1e-4 : T < 6000 ? 1e-3 : T < 7000 ? 1e-2 :
-                 T < 8000 ? 0.1 : T < 9000 ? 0.4 : 0.5
-    end
+    anerel <= 0 && (anerel = presume(T))
     K = constants()
     thet = K.THETA / T
     ln10 = K.LN10

@@ -8,7 +8,8 @@ spectrum-synthesis program Synspec.
 | Part | State |
 | :--- | :--- |
 | Input of a run, explicit atomic model, model files | complete |
-| LTE-grey starting model of a star without molecules, with convection | works |
+| LTE-grey starting model of a star, with molecules and convection | works |
+| Converging a model with molecules | not implemented |
 | Solution of the transfer equation, with the opacity of continua and lines | works |
 | Complete linearization to a converged model, LTE and non-LTE with continua and lines, without convection | works |
 | Non-LTE lines: opacity, line selection, radiative rates, statistical equilibrium, and the linearized equations and their solution | works |

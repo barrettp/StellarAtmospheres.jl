@@ -55,3 +55,53 @@ function select(::Type{MoleculeTable}, dir::AbstractString)
     isfile(path) || return nothing
     get!(() -> read(path, MoleculeTable), MOLECULE_CACHE, path)
 end
+
+# ---------------------------------------------------------------------------------------------------
+# collision-induced absorption
+
+const CIA_HEADER = 3                            # lines above the table in a data file
+
+"""
+    Induced
+
+A table of collision-induced absorption: the logarithm of the absorption per pair of particles, `logα[i, j]` (cm⁻¹
+per amagat²), at the wavenumbers `wavenumber[i]` (cm⁻¹) and temperatures `T[j]`. Read one with
+`read(path, Induced; T)`, and the four of TLUSTY with `select(Induced, dir)`.
+"""
+struct Induced
+    wavenumber::Vector{Float64}
+    T::Vector{Float64}
+    logα::Matrix{Float64}
+end
+
+Base.show(io::IO, t::Induced) =
+    print(io, "Induced(", length(t.wavenumber), " wavenumbers, ", length(t.T), " temperatures)")
+
+function Base.read(path::AbstractString, ::Type{Induced}; T::AbstractVector{<:Real})
+    rows = [parse.(Float64, split(l)) for l in Iterators.drop(eachline(path), CIA_HEADER) if !isempty(strip(l))]
+    all(r -> length(r) == length(T) + 1, rows) || throw(ArgumentError("$path does not hold $(length(T)) temperatures"))
+    Induced(first.(rows), collect(Float64, T), [log(r[j+1]) for r in rows, j in eachindex(T)])
+end
+
+# the data files of TLUSTY and their temperatures
+const INDUCED_FILES = (h2h2 = ("CIA_H2H2.dat", 1000.0:1000.0:7000.0),
+                       h2he = ("CIA_H2He.dat", 1000.0:1000.0:7000.0),
+                       h2h = ("CIA_H2H.dat", 1000.0:500.0:2500.0),
+                       hhe = ("CIA_HHe.dat", [1000.0, 1500.0, 2250.0, 3000.0:1000.0:10000.0...]))
+
+const Collisions = NamedTuple{(:h2h2, :h2he, :h2h, :hhe),NTuple{4,Induced}}
+const INDUCED_CACHE = Dict{String,Collisions}()
+
+"""
+    select(Induced, dir) -> (; h2h2, h2he, h2h, hhe)
+
+The tables of collision-induced absorption of the pairs H₂-H₂, H₂-He, H₂-H and H-He, read once from the files
+`CIA_*.dat` of `dir/data`, or `nothing` if one of them is missing.
+"""
+function select(::Type{Induced}, dir::AbstractString)
+    paths = map(f -> joinpath(dir, "data", first(f)), INDUCED_FILES)
+    all(isfile, paths) || return nothing
+    get!(INDUCED_CACHE, abspath(dir)) do
+        map((path, f) -> read(path, Induced; T = last(f)), paths, INDUCED_FILES)
+    end
+end

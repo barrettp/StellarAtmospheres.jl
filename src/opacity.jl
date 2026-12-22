@@ -383,7 +383,8 @@ end
 The bound-free cross-sections that do not depend on depth, at the frequencies `ν` (the array `BFCS` of TLUSTY):
 `σ[ij, j]` in cm² is that of the continuum `atoms.transitions[transitions[j]]` at `ν[ij]`, zero below its
 pseudo-continuum edge. The column of a merged level is zero, since its cross-section depends on the depth.
-`rayleigh[ij, 1]` and `rayleigh[ij, 2]` are the Rayleigh scattering cross-sections of H I and He I.
+`rayleigh[ij, 1]`, `rayleigh[ij, 2]` and `rayleigh[ij, 3]` are the Rayleigh scattering cross-sections of H I, He I and
+H₂.
 For each continuum, `edge` is its edge frequency, `charge` that of its ion, `pseudo` whether it has a
 pseudo-continuum and `merged` the number of its merged level, 0 if it is not one.
 [`tabulate`](@ref) computes them.
@@ -448,8 +449,11 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
         xsection isa UserDefined && throw(ArgumentError("user-supplied cross-sections are not supported"))
         evaluate!(view(σ, :, j), xsection, atoms, tr, ν, pseudo[j] ? 1 : 0, b)
     end
-    CrossSections{T}(collect(T, ν), transitions, σ, T[scatter(i, ν) for ν in ν, i in 1:2], edge, charge, pseudo,
-                     merged)
+    rayleigh = zeros(T, length(ν), 3)
+    for (ij, fr) in enumerate(ν)
+        rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), scatter(2, fr), scatter(MolecularHydrogen(), fr)
+    end
+    CrossSections{T}(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged)
 end
 
 """
@@ -499,7 +503,12 @@ of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` a
 H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) and `iophmi` (H⁻ bound-free and
 free-free, `absorb(Anion(), …)`, below 20000 K only), `ioph2p` (H₂⁺, `absorb(MolecularIon(), …)`, below 9000 K). `ffedge = true` is
 `ifmoff > 0`. `lines = view(profiles, id)` adds the opacity of the lines of [`LineProfiles`](@ref) at the depth `id`, for a
-`table` of the same frequency grid. Not included: molecules, Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
+`table` of the same frequency grid.
+
+With the `neutrals` of an equilibrium with molecules, `rayleighH2` (`irsch2`, scattering by H₂), `h2minus`, `ch`, `oh`
+and the collision-induced `ciah2h2`, `ciah2he`, `ciah2h` and `ciahhe`, which need the tables `induced`, switch on the
+sources of cool atmospheres. `neutrals` also gives the densities of the hydrogen and helium atoms where they have no
+explicit levels. Not included: Compton scattering, dielectronic recombination, the Opacity Project and opacity-table options.
 """
 absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
        wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; kw...) =
@@ -521,7 +530,10 @@ stimulate!(::Nothing, ij, args...) = nothing
 # The tally counts the frequencies from the first of `points`.
 function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::Layer,
                 points::AbstractUnitRange{<:Integer}; ffedge::Bool = false, bergfc::Real = 1.0, irsct::Integer = 1,
-                irsche::Integer = 0, iophmi::Integer = 0, iophem::Integer = 0, ioph2p::Integer = 0)
+                irsche::Integer = 0, iophmi::Integer = 0, iophem::Integer = 0, ioph2p::Integer = 0, rayleighH2::Integer = 0,
+                h2minus::Integer = 0, ch::Integer = 0, oh::Integer = 0, ciah2h2::Integer = 0, ciah2he::Integer = 0,
+                ciah2h::Integer = 0, ciahhe::Integer = 0, neutrals::Neutrals = Neutrals(),
+                induced::Union{Nothing,Collisions} = nothing)
     K = constants()
     hk, thomson = K.HK, K.THOMSON
     (; T, ne, pop, lines, populations) = layer
@@ -545,9 +557,9 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
         brake!(abso, emis, tally, ion, atoms.levels[ion.nlast].n, table, layer, points, gf; ffedge)
     end
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
-    ah = ih === nothing ? 0.0 : pop[atoms.ions[ih].nfirst]      # H I ground state, for Rayleigh scattering
+    ah = ih === nothing ? neutrals.hydrogen : pop[atoms.ions[ih].nfirst]      # H I ground state
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
-    ahe = ihe === nothing ? 0.0 : pop[atoms.ions[ihe].nfirst]   # He I ground state
+    ahe = ihe === nothing ? neutrals.helium : pop[atoms.ions[ihe].nfirst]     # He I ground state
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
     for (i, ij) in enumerate(points)
         fr = table.ν[ij]
@@ -560,12 +572,21 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
             fa, fb, fc = map(x -> x[1] + (x[2] + x[3] / fr) / fr, HEMINUS_FF)
             ab0 += (store(b, fa) * T + store(b, fb) + store(b, fc) / T) * ne * ahe
         end
-        a, e = emit(tally, atoms, lines, populations, ij, i, abso[i] + ab0, emis[i] + ab0, fr, xkf, b)
+        ab1 = 0.0                                  # additional absorption without the stimulated emission (AB1)
+        if neutrals.molecular
+            more, ab1 = cool(b, fr, T, ne, ah, ahe, neutrals, induced, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe)
+            ab0 += more
+            ab1 /= 1 - xkf
+        end
+        a, e = emit(tally, atoms, lines, populations, ij, i, abso[i] + ab0 + ab1, emis[i] + ab0 + ab1, fr, xkf, b)
         if irsct != 0 && ah != 0
             scat[i] = ah * table.rayleigh[ij, 1] + scat[i]
         end
         if irsche != 0 && ahe != 0
             scat[i] += ahe * table.rayleigh[ij, 2]
+        end
+        if rayleighH2 != 0 && neutrals.molecular
+            scat[i] += neutrals.h2 * table.rayleigh[ij, 3]
         end
         abso[i] = a - e * xkf
         emis[i] = e * (xkf * bn * (fr * FREQUENCY_UNIT)^3)

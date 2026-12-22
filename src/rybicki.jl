@@ -378,6 +378,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
                   rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
                   τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Integer = 1,
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...)
+    admit(abund, model.temp)
     spec.lte || throw(ArgumentError("the Rybicki scheme is implemented for LTE models only"))
     spec.object isa Star || throw(ArgumentError("the Rybicki scheme is implemented for stars only"))
     iszero(ξ) || throw(ArgumentError("microturbulence is not implemented in the Rybicki scheme"))

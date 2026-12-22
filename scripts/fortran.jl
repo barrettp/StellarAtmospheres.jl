@@ -52,7 +52,7 @@ end
 
 "The values of `DATA name /.../` in the statements `sub`."
 function data(sub, name)
-    i = findfirst(s -> occursin(Regex("^\\s*DATA\\s+$name\\s*/", "i"), s), sub)
+    i = findfirst(s -> occursin(Regex("^\\s*DATA\\s*$name\\s*/", "i"), s), sub)
     i === nothing && error("DATA $name not found")
     values(sub[i])
 end

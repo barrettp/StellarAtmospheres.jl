@@ -652,6 +652,114 @@ end
     end
 end
 
+@testset "Molecules in the models" begin
+    dir = joinpath(REF, "molecules")
+    spec, kw = read(joinpath(dir, "cool.5"), Spec)
+    function model(; extra...)
+        k = (; kw..., extra...)
+        abund = compose(spec; dir = REF, k...)
+        atoms = assemble(spec; dir = REF, k...)
+        solve(spec, atoms, abund, sample(spec, atoms; k...); k...), abund, atoms
+    end
+    within(x, y, tol) = all(isapprox.(x, y; rtol = tol, atol = 0))
+    rows(name) = [split(line) for line in eachline(joinpath(dir, name)) if !startswith(line, "#")]
+    runs = (("cool", (;)), ("convective", (; hmix = 1.0)))
+
+    @testset "opacity against TLUSTY" begin
+        tables = compose(spec; dir = REF, kw...).induced
+        agree = map(rows("opacity.txt")) do row
+            ν, T, ne, ah, ahe, h2, oh, ch, ray, h2m, sch, soh, h2h2, h2he, h2h, hhe = parse.(Float64, row)
+            same(x, y) = isapprox(x, y; rtol = 1e-10, atol = 0)
+            neutrals = Neutrals(0.0, 0.0, h2, oh, ch, true)
+            ab0, ab1 = StellarAtmospheres.cool(behaviour(), ν, T, ne, ah, ahe, neutrals, tables, 1, 1, 1, 1, 1, 1, 1)
+            all((same(h2 * StellarAtmospheres.store(behaviour(), StellarAtmospheres.scatter(MolecularHydrogen(), ν)), ray),
+                 same(absorb(MolecularAnion(), ν, T, ne, h2), h2m),
+                 same(absorb(Methylidyne(), ν, T) * ch, sch),
+                 same(absorb(Hydroxyl(), ν, T) * oh, soh),
+                 same(absorb(tables.h2h2, ν, T, h2, h2), h2h2),
+                 same(absorb(tables.h2he, ν, T, h2, ahe), h2he),
+                 T > 2500 || same(absorb(tables.h2h, ν, T, h2, ah), h2h),     # above, TLUSTY repeats H₂-He
+                 same(absorb(tables.hhe, ν, T, ah, ahe), hhe),
+                 same(ab0, sch + soh), same(ab1, h2m + h2h2 + h2he + h2h + hhe)))
+        end
+        @test length(agree) == 140 && all(agree)
+    end
+
+    # SBFCH from a driver of the Fortran with its slip put right, which TLUSTY's models do not have
+    @testset "CH and OH" begin
+        behaviour(DEFAULT_BEHAVIOUR) do
+            found = map(rows("bands.txt")) do row
+                ν, T, σ = parse.(Float64, row[2:4])
+                ours = row[1] == "CH" ? absorb(Methylidyne(), ν, T) : absorb(Hydroxyl(), ν, T)
+                (isapprox(ours, σ; rtol = 1e-12, atol = 0), row[1] == "CH" && σ > 0)
+            end
+            @test all(first, found) && count(last, found) > 20
+        end
+    end
+
+    @testset "H₂⁻ and the tables" begin
+        behaviour(DEFAULT_BEHAVIOUR) do
+            light = 2.997925e18
+            @test absorb(MolecularAnion(), light / 3000, 3000.0, 1e10, 1e15) == 0      # below the table
+            @test absorb(MolecularAnion(), light / 2e5, 3000.0, 1e10, 1e15) == 0       # above it
+            @test absorb(MolecularAnion(), light / 1e4, 3000.0, 1e10, 1e15) > 0
+            tables = compose(spec; dir = REF, kw...).induced
+            @test absorb(tables.h2h2, 1e16, 8000.0, 1e15, 1e15) ≈ exp(-50) * 1e30 / 2.6867774e19^2
+            @test absorb(tables.h2h2, 1e14, 500.0, 1e15, 1e15) == 0
+        end
+        @test_throws ArgumentError StellarAtmospheres.cool(behaviour(), 1e14, 3000.0, 1e10, 1e15, 1e14,
+                                                           Neutrals(0, 0, 1e12, 0, 0, true), nothing, 1, 1, 1, 1, 1, 1, 1)
+    end
+
+    @testset "LTE-grey model against TLUSTY: $name" for (name, extra) in runs
+        m, abund, _ = model(; extra...)
+        r = read(joinpath(dir, "$name.7"), Model)
+        given = compose(spec; dir = REF, kw...)
+        @test (abund.wmm, abund.abundance) == (given.wmm, given.abundance)       # the model works on its own copy
+        @test within(m.dm, r.dm, 1e-6) && within(m.temp, r.temp, 1e-6)
+        @test within(m.elec, r.elec, 5e-6) && within(m.dens, r.dens, 1e-6)
+        # with convection TLUSTY does not set the total particle density
+        @test name == "cool" ? within(m.totn, r.totn, 1e-6) : all(iszero, r.totn) && all(>(0), m.totn)
+        @test (m.popul .== 0) == (r.popul .== 0)
+        @test within(m.popul[1, :], r.popul[1, :], 1e-6)
+        # TLUSTY loses protons that are fewer than 1e-10 of the hydrogen to rounding, and with them the excited levels
+        ionized = m.popul[end, :] .> 1e-10 .* m.popul[1, :]
+        chosen = (r.popul .> 0) .& ionized'
+        @test count(chosen) > 50 && within(m.popul[chosen], r.popul[chosen], 5e-6)
+    end
+
+    # 6000 K without molecules and without levels of helium, whose atoms still absorb and scatter
+    @testset "helium without levels" begin
+        warm, kw6 = read(joinpath(dir, "warm.5"), Spec)
+        abund = compose(warm; dir = REF, kw6...)
+        atoms = assemble(warm; dir = REF, kw6...)
+        m = solve(warm, atoms, abund, sample(warm, atoms; kw6...); kw6...)
+        r = read(joinpath(dir, "warm.7"), Model)
+        @test all(within(getfield(m, k), getfield(r, k), 1e-6) for k in (:dm, :temp, :elec, :dens))
+    end
+
+    @testset "corrected behaviour: $name" for (name, extra) in runs
+        behaviour(DEFAULT_BEHAVIOUR) do
+            m, abund, _ = model(; extra...)
+            cold = findall(<(abund.tmolim), m.temp)
+            gas = [associate(abund, id, m.temp[id], m.totn[id], m.elec[id]) for id in cold]
+            # every depth is in the equilibrium of its own temperature and density
+            @test length(cold) > 60
+            @test within(m.elec[cold], [g.elec for g in gas], 1e-9) && within(m.dens[cold], [g.dens for g in gas], 2e-5)
+            # and the levels of hydrogen hold what is not in molecules
+            @test within(vec(sum(m.popul; dims = 1))[cold], [g.atoms[1] + g.ions[1] for g in gas], 1e-4)
+        end
+    end
+
+    @testset "errors" begin
+        m, abund, atoms = model()
+        f = sample(spec, atoms; kw...)
+        @test_throws ArgumentError converge(Feautrier(), spec, atoms, abund, m, f)
+        @test_throws ArgumentError converge(Rybicki(), spec, atoms, abund, m, f)
+        @test_throws ArgumentError linearize(Feautrier(), spec, atoms, abund, m, f)
+    end
+end
+
 @testset "Level populations" begin
     spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
     a = assemble(spec; dir = REF)
@@ -1115,7 +1223,8 @@ end
         # the convective correction to the radiative-equilibrium temperature (column 8) is small and heats layers 46 to 70 only
         shift = cm.temp ./ col(8) .- 1
         @test maximum(shift) > 5e-5 && all(>(-1e-9), shift) && all(abs.(shift[1:44]) .< 1e-9)
-        @test all(>(0), cm.popul) && issorted(cm.temp)
+        # the upper levels of He II are negligible in the surface layers, at the same depths as in TLUSTY
+        @test all(>=(0), cm.popul) && count(==(0), cm.popul) == 726 && issorted(cm.temp)
     end
     @testset "H⁻ opacity below 20000 K" begin
         # TLUSTY 208 with the default IOPHMI = 1: the surface layers are at 9300 K
