@@ -30,6 +30,11 @@ end
 unit(::Corrected, T::AbstractVector, id::Integer) = T[id]
 unit(::Tlusty208, T::AbstractVector, id::Integer) = T[end]
 
+# the behaviour that this divisor follows. It sets only the matrix of an iteration, not the model that it converges to.
+# With molecules the steps of the exact derivatives overshoot from the grey model and the iterations diverge, and
+# TLUSTY's divisor, which makes the derivatives of the upper depths smaller, lets them converge
+scaling(b::Behaviour, molecules::Integer) = molecules > 0 ? Tlusty208() : b
+
 # the gas pressure of the model displaced in temperature by the fraction δ: the radiative force follows the fourth power
 # of the temperature (`grd` is the acceleration at the first depth and the flux difference elsewhere)
 function displace(model::Model, grd::AbstractVector, gravity::Real, δ::Real)
@@ -59,7 +64,10 @@ least(::Corrected, pg::Real, floor::Real) = max(pg, floor)
 The opacities of a model and their derivatives with respect to the temperature, from the model with temperatures larger
 by the fraction `δ` at the gas pressure that the radiative force `grd` gives it (`OPACTR`).
 """
-function differentiate(atoms::Atoms, abund::Abundances, table::CrossSections, model::Model, grd::AbstractVector,
+differentiate(atoms::Atoms, abund::Abundances, table::CrossSections, model::Model, args...; kw...) =
+    differentiate(atoms, Composition(abund), table, model, args...; kw...)
+
+function differentiate(atoms::Atoms, composition::Composition, table::CrossSections, model::Model, grd::AbstractVector,
                        gravity::Real; δ::Real = RYBICKI_STEP, bergfc::Real = 1.0, popzero::Real = 1e-20,
                        sources...)
     K = constants()
@@ -67,19 +75,41 @@ function differentiate(atoms::Atoms, abund::Abundances, table::CrossSections, mo
     T = model.temp .* (1 + δ)
     pg = displace(model, grd, gravity, δ)
     elec, dens = similar(T), similar(T)
+    displaced = copy(composition)
     for id in 1:nd
         N = pg[id] / (K.BOLTZMANN * T[id])
-        ne, = neutralize(abund, id, T[id], N, model.elec[id] / N)
-        elec[id], dens[id] = ne, abund.wmm[id] * (N - ne)
+        s = react!(displaced, atoms, id, T[id], N, model.elec[id] / N)
+        elec[id], dens[id] = s.ne, s.ρ
     end
-    popul = reduce(hcat, [populate(atoms, abund, id, elec[id], T[id], dens[id] / abund.wmm[id]; bergfc, popzer = popzero)
-                          for id in 1:nd])
+    popul = reduce(hcat, [populate(atoms, displaced.abund, id, elec[id], T[id], dens[id] / displaced.abund.wmm[id];
+                                   bergfc, popzer = popzero) for id in 1:nd])
     shifted = Model(model.dm, T, elec, dens; totn = model.totn, popul)
-    χ, η, σ = opacify(atoms, table, model; bergfc, sources...)
-    χ′, η′, σ′ = opacify(atoms, table, shifted; bergfc, sources...)
+    base, neutrals = expose(behaviour(), atoms, composition, displaced, model; bergfc, popzero)
+    χ, η, σ = opacify(atoms, table, base; bergfc, neutrals, sources...)
+    χ′, η′, σ′ = opacify(atoms, table, shifted; bergfc, neutrals = scatterers(displaced), sources...)
     ρ, ρ′ = reshape(model.dens, 1, nd), reshape(dens, 1, nd)
-    τ = [δ * unit(behaviour(), model.temp, id) for id in 1:nd]'
+    divisor = scaling(behaviour(), composition.abund.molecules)
+    τ = [δ * unit(divisor, model.temp, id) for id in 1:nd]'
     Slope(χ ./ ρ, η ./ ρ, σ ./ ρ, (χ′ ./ ρ′ .- χ ./ ρ) ./ τ, (η′ ./ ρ′ .- η ./ ρ) ./ τ, (σ′ ./ ρ′ .- σ ./ ρ) ./ τ)
+end
+
+# The model and the neutrals whose opacities are differentiated, and with which the radiation field is solved. OPACTR
+# brings the molecules to the displaced temperature and does not bring them back: TLUSTY's radiative equilibrium takes the
+# molecules, and the abundances of the explicit atoms, of a gas 1% hotter.
+expose(::Corrected, atoms::Atoms, c::Composition, displaced::Composition, model::Model; kw...) = model, scatterers(c)
+function expose(::Tlusty208, atoms::Atoms, c::Composition, displaced::Composition, model::Model; bergfc::Real,
+                popzero::Real)
+    c.abund.molecules > 0 || return model, scatterers(c)
+    popul, neutrals = copy(model.popul), copy(c.neutrals)
+    abund = displaced.abund
+    for id in eachindex(model.dm)
+        T = model.temp[id]
+        molecular(abund, T) || continue
+        popul[:, id] = populate(atoms, abund, id, model.elec[id], T, model.dens[id] / abund.wmm[id]; bergfc,
+                                popzer = popzero)
+        neutrals[id] = displaced.neutrals[id]
+    end
+    Model(model.dm, model.temp, model.elec, model.dens; model.totn, model.zd, popul), neutrals
 end
 
 # The matrices of one frequency (RYBMAT): the transfer equation R J = V_R - U ΔT with tridiagonal R (ra, rb, rc) and U
@@ -285,19 +315,26 @@ end
 The model of the same temperatures in hydrostatic equilibrium with the radiative acceleration `grd` (the gas pressure
 from the surface down), with the electron and mass densities and the LTE populations that follow (`RYBHEQ`).
 """
-function support(atoms::Atoms, abund::Abundances, model::Model, grd::AbstractVector, gravity::Real;
+support(atoms::Atoms, abund::Abundances, model::Model, args...; kw...) =
+    support(atoms, Composition(abund), model, args...; kw...)
+
+function support(atoms::Atoms, composition::Composition, model::Model, grd::AbstractVector, gravity::Real;
                  bergfc::Real = 1.0, popzero::Real = 1e-20)
+    pg = hydrostatic(model.dm, grd, gravity, ones(length(model.dm)))
+    occupy(atoms, composition.abund, balance(atoms, composition, model, model.temp, pg); bergfc, popzero)
+end
+
+# the model of the temperatures T and gas pressures pg with the densities that follow from the equation of state
+function balance(atoms::Atoms, composition::Composition, model::Model, T::AbstractVector, pg::AbstractVector)
     K = constants()
     nd = length(model.dm)
-    pg = hydrostatic(model.dm, grd, gravity, ones(nd))
-    elec, dens = zeros(nd), zeros(nd)
+    elec, dens, totn = zeros(nd), zeros(nd), zeros(nd)
     for id in 1:nd
-        N = pg[id] / (K.BOLTZMANN * model.temp[id])
-        ne, = neutralize(abund, id, model.temp[id], N, model.elec[id] / N)
-        elec[id], dens[id] = ne, abund.wmm[id] * (N - ne)
+        N = pg[id] / (K.BOLTZMANN * T[id])
+        s = react!(composition, atoms, id, T[id], N, model.elec[id] / N)
+        elec[id], dens[id], totn[id] = s.ne, s.ρ, N
     end
-    occupy(atoms, abund, Model(model.dm, model.temp, elec, dens; model.totn, model.zd, popul = model.popul); bergfc,
-           popzero)
+    Model(model.dm, T, elec, dens; totn, model.zd, popul = model.popul)
 end
 
 # the model with the LTE populations of its temperatures and densities
@@ -333,9 +370,8 @@ end
 # pressures of the hydrostatic equilibrium of the radiative force `grd`, which follows the fourth power of the temperature
 # up to the change `RADIATION_CLAMP`, and the electron and mass densities that go with them (`RYBCHN`); the populations are
 # those of the old model; and the largest relative change that was asked for
-function advance(abund::Abundances, model::Model, grd::AbstractVector, gravity::Real, change::AbstractVector;
-                 limittemp::Real)
-    K = constants()
+function advance(atoms::Atoms, composition::Composition, model::Model, grd::AbstractVector, gravity::Real,
+                 change::AbstractVector; limittemp::Real)
     nd = length(model.dm)
     above, below = limittemp - 1, 1 / limittemp - 1
     T = similar(model.temp)
@@ -346,13 +382,7 @@ function advance(abund::Abundances, model::Model, grd::AbstractVector, gravity::
         largest = max(largest, abs(relative))
     end
     scale = [1 + RADIATION_SCALE * clamp(T[id] / model.temp[id] - 1, -RADIATION_CLAMP, RADIATION_CLAMP) for id in 1:nd]
-    pg, elec, dens = hydrostatic(model.dm, grd, gravity, scale), zeros(nd), zeros(nd)
-    for id in 1:nd
-        N = pg[id] / (K.BOLTZMANN * T[id])
-        ne, = neutralize(abund, id, T[id], N, model.elec[id] / N)
-        elec[id], dens[id] = ne, abund.wmm[id] * (N - ne)
-    end
-    Model(model.dm, T, elec, dens; model.totn, model.zd, popul = model.popul), largest
+    balance(atoms, composition, model, T, hydrostatic(model.dm, grd, gravity, scale)), largest
 end
 
 """
@@ -370,6 +400,9 @@ radiative force is large compared with gravity, the strongest points of lines ar
 From the second iteration on the hydrostatic equilibrium is solved twice, as in TLUSTY: with the points that the last
 iteration counted, then with those of the model that results. Microturbulence and the iron lines of opacity sampling are
 not implemented.
+
+With `molecules > 0` the equilibrium with molecules gives the densities and abundances of every model, and the opacity
+has the sources of cool atmospheres. TLUSTY keeps the mean mass of the atoms in this scheme ([`Composition`](@ref)).
 """
 function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                   niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = 1.25, ngstart::Integer = 7,
@@ -378,7 +411,6 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
                   rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
                   τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Integer = 1,
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...)
-    admit(abund, model.temp)
     spec.lte || throw(ArgumentError("the Rybicki scheme is implemented for LTE models only"))
     spec.object isa Star || throw(ArgumentError("the Rybicki scheme is implemented for stars only"))
     iszero(ξ) || throw(ArgumentError("microturbulence is not implemented in the Rybicki scheme"))
@@ -388,8 +420,12 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     iron === nothing ||
         throw(ArgumentError("the iron lines of opacity sampling are not implemented in the Rybicki scheme"))
     table = tabulate(atoms, grid; bfinterp)
+    # the composition of the gas, which the equilibrium with molecules changes with the model
+    composition = react!(Composition(abund; conserve = conserves(behaviour(), 1)), atoms, model)
+    abund.molecules > 0 && (sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...))
+    neutrals = scatterers(composition)
     # the profiles of a model: those held, or else its own, if the grid has lines
-    shine(model) = supply(held, spec, atoms, model, grid; abund, bergfc, kw...)
+    shine(model) = supply(held, spec, atoms, model, grid; abund = composition.abund, bergfc, kw...)
     angles, boundary, gravity = Angles(nμ), bound(spec.object; kw...), weigh(spec.object)
     nd = length(model.dm)
     K = constants()
@@ -403,11 +439,12 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     function settle(model, counted = nothing)
         local lines, χ, η, σ, radiation, force
         lines = shine(model)
-        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, profiles = lines, sources...)
+        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, profiles = lines, neutrals,
+                                     sources...)
         counted === nothing &&
             (counted = screen(lines, grid.w, radiation, χ, model, oppose(behaviour(), spec.object, model, gravity); xgrad))
         force = accelerate(grid, χ, radiation, model, counted)
-        support(atoms, abund, model, force, gravity; bergfc, popzero), force, counted, (χ, η, σ)
+        support(atoms, composition, model, force, gravity; bergfc, popzero), force, counted, (χ, η, σ)
     end
     # the Rosseland mean opacity per gram of a model with the opacities χ, η and σ
     rosseland(model, χ, η, σ) =
@@ -422,17 +459,22 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         if extrapolated
             T = bound(behaviour(), extrapolate(model.temp, past[end], past[end-1], past[end-2]), model.temp, limittemp)
             model = Model(model.dm, T, model.elec, model.dens; model.totn, model.zd, popul = model.popul)
+            abund.molecules > 0 && react!(composition, atoms, model)    # the neutrals of the new temperatures
         else
             push!(past, copy(model.temp))
             length(past) > 3 && popfirst!(past)
         end
         # INILAM, from the second iteration on: with the points that the last iteration counted; then RESOLV
-        counted === nothing || (model = first(settle(occupy(atoms, abund, model; bergfc, popzero), counted)))
+        counted === nothing ||
+            (model = first(settle(occupy(atoms, composition.abund, model; bergfc, popzero), counted)))
         entering = model
         model, grd, counted, opacities = settle(model)
         lines = shine(model)
-        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, profiles = lines, sources...)
-        slope = differentiate(atoms, abund, table, model, grd, gravity; δ, bergfc, popzero, profiles = lines, sources...)
+        slope = differentiate(atoms, composition, table, model, grd, gravity; δ, bergfc, popzero, profiles = lines,
+                              sources...)
+        # the radiation field of the opacities that are differentiated
+        χ, η, σ = map(x -> x .* model.dens', (slope.χ, slope.η, slope.σ))
+        radiation = solve(Feautrier(), angles, table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary)
         κ = rosseland(model, χ, η, σ)
         # the Rosseland depths and the forms of the equilibrium of the first iteration are kept; TLUSTY has them from the
         # model before its hydrostatic equilibrium (ALIST2 comes before RYBHEQ)
@@ -449,16 +491,18 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         # RYBSOL
         wm, wr, vau, val = eliminate(grid, model, slope, radiation, reint, redif, angles)
         wr .+= flux .* redif
-        convect!(wm, wr, model, abund, ptotal, pressure(grid, radiation), κ, taurs, reint, redif, gravity, flux; hmix, kw...)
+        convect!(wm, wr, model, composition.abund, ptotal, pressure(grid, radiation), κ, taurs, reint, redif, gravity,
+                 flux; hmix, kw...)
         change = equilibrate(wm .- vau, wr .- val)
-        model, largest = advance(abund, model, grd, gravity, change; limittemp)
+        model, largest = advance(atoms, composition, model, grd, gravity, change; limittemp)
         push!(history, Iteration{Float64}(largest, largest, false, extrapolated))
         converged = largest <= Δmax
         converged && break
     end
     counted === nothing || (model = first(settle(model, counted)))
     model = first(settle(model))
-    Convergence(model, solve(Feautrier(), spec, atoms, model, grid; kw..., profiles = held, abund, bergfc), history,
+    Convergence(model, solve(Feautrier(), spec, atoms, model, grid; kw..., profiles = held, abund, bergfc, rybicki = 1),
+                history,
                 converged)
 end
 

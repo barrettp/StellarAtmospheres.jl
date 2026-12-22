@@ -118,7 +118,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
                  hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
                  h2plus::Integer = 1, rayleighH2::Integer = 1, h2minus::Integer = 1, ch::Integer = 1, oh::Integer = 1,
                  ciah2h2::Integer = 1, ciah2he::Integer = 1, ciah2h::Integer = 1, ciahhe::Integer = 1,
-                 topdepth::Integer = 31, Tsurf::Real = 0.0, mltype::Integer = 1, kw...) where {T}
+                 rybicki::Integer = 0, topdepth::Integer = 31, Tsurf::Real = 0.0, mltype::Integer = 1, kw...) where {T}
     star = spec.object
     hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
     aconml, bconml, cconml = mix(mltype)
@@ -163,10 +163,11 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     crosssections = tabulate(atoms, freq.ν)     # the same at all depths
 
     # with molecules the mean mass and the abundances of the explicit atoms change with depth
-    work = abund.molecules > 0 ? copy(abund) : abund
-    pressures = zeros(EQUILIBRIUM_ELEMENTS)
-    warm = star.teff > 15000                    # no molecular sources, whatever the switches say
-    cold = warm ? (;) : (; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced = work.induced)
+    composition = Composition(abund; conserve = conserves(behaviour(), rybicki))
+    (; conserve, pressures) = composition
+    work = composition.abund
+    warm = star.teff > NO_MOLECULES_TEFF
+    cold = enable(star; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced = work.induced)
 
     # Rosseland opacity per gram of one depth point from the LTE populations (OPACF0 and MEANOP). TLUSTY takes the
     # occupation probabilities at the electron density `before`, of the equation of state
@@ -186,19 +187,10 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     # the particle balance, the mass density and the neutrals that the opacity takes. With molecules TLUSTY then solves
     # the equilibrium again at this density (STEQEQ), and the electron density `nₑ` of that goes into the populations
     function gas(id, Tm, an)
-        if molecular(work, Tm)
-            mixture = react(work, id, Tm, an, anerel; pressures)
-            ne = mixture.elec
-            anerel = ne / an
-            update!(work, id, mixture, an)
-            rho = work.wmm[id] * (an - ne)
-            (; ne, nₑ = refine(work, id, Tm, rho, ne; pressures), rho, neutrals = Neutrals(mixture))
-        else
-            ne, anerel, = neutralize(work, id, Tm, an, anerel)
-            restore!(work, id)
-            rho = work.wmm[id] * (an - ne)
-            (; ne, nₑ = ne, rho, neutrals = spectators(atoms, work, id, Tm, ne, rho / work.wmm[id]))
-        end
+        s = react!(composition, atoms, id, Tm, an, anerel)
+        anerel = s.anerel
+        nₑ = molecular(work, Tm) && conserve ? refine(work, id, Tm, s.ρ, s.ne; pressures) : s.ne
+        (; s.ne, nₑ, rho = s.ρ, neutrals = composition.neutrals[id])
     end
 
     # state of the opacity of one depth point, as ROSSOP computes it
@@ -368,7 +360,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
         totn = dens ./ work.wmm[1:nd] .+ elec
         popul = zeros(length(atoms.levels), nd)
         for id in 1:nd
-            molecular(work, temp[id]) &&
+            molecular(work, temp[id]) && conserve &&
                 (elec[id] = refine(work, id, temp[id], dens[id], elec[id]; pressures))
             popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
                                        bergfc = bergfc, popzer = popzero)
@@ -406,45 +398,25 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     # LTE populations at the final points
     popul = zeros(length(atoms.levels), nd0)
     for id in 1:nd0
-        work.molecules > 0 && settle!(behaviour(), work, id, temp[id], dens[id], elec, totn; pressures)
+        work.molecules > 0 && settle!(behaviour(), composition, id, temp[id], dens[id], elec, totn)
         popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
                                    bergfc = bergfc, popzer = popzero)
     end
     Model(dm, temp, elec, dens; totn, popul)
 end
 
-# the electron density of the equilibrium at the mass density ρ, from the guess ne (the call of MOLEQ in STEQEQ)
-refine(c::Abundances, id::Integer, T::Real, ρ::Real, ne::Real; pressures) =
-    associate(c, id, T, ρ / c.wmm[id] + ne, ne; pressures).elec
-
-# The hydrogen and helium of the elements without explicit levels at a depth without molecules, of the density `heavy`
-# of the particles other than electrons. TLUSTY takes all their nuclei, ionized ones too, for the atoms.
-function spectators(atoms::Atoms, c::Abundances, id::Integer, T::Real, ne::Real, heavy::Real)
-    explicit(z) = any(i -> i.atom == z, atoms.ions)
-    explicit(1) && explicit(2) && return Neutrals()
-    n = heavy / c.ytot[id]
-    hydrogen, helium = unbound(behaviour(), c, id, T, ne)
-    Neutrals(; hydrogen = n * hydrogen, helium = n * helium)
-end
-
-# the neutral hydrogen and helium per reference atom
-unbound(::Tlusty208, c::Abundances, id::Integer, T::Real, ne::Real) =
-    (c.nominal[1, id], length(c) > 1 ? c.nominal[2, id] : 0.0)
-function unbound(::Corrected, c::Abundances, id::Integer, T::Real, ne::Real)
-    rr = last(ionize(c, id, T, ne))
-    (rr[1, 1], length(c) > 1 && c.mode[2] > 0 ? rr[2, 1] : 0.0)
-end
-
 # The gas at a depth of the final grid, whose temperature and density are interpolated, when the model has molecules.
-# TLUSTY keeps the mean mass and the abundances of the depth of the same number of the integration grid and takes a new
-# electron density from the equilibrium.
-function settle!(::Tlusty208, c::Abundances, id::Integer, T::Real, ρ::Real, elec, totn; pressures)
-    molecular(c, T) && (elec[id] = refine(c, id, T, ρ, elec[id]; pressures))
+# TLUSTY keeps the mean mass and the abundances of the depth of the same number of the integration grid and, where the
+# mean mass follows the molecules, takes a new electron density from the equilibrium.
+function settle!(::Tlusty208, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn)
+    molecular(s.abund, T) && s.conserve &&
+        (elec[id] = refine(s.abund, id, T, ρ, elec[id]; pressures = s.pressures))
     nothing
 end
 
 # the equilibrium of the temperature and density of the depth
-function settle!(::Corrected, c::Abundances, id::Integer, T::Real, ρ::Real, elec, totn; pressures)
+function settle!(::Corrected, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn)
+    c, pressures = s.abund, s.pressures
     anerel = elec[id] / totn[id]
     if molecular(c, T)
         N, _, anerel = neutralize(c, id, T, Density(ρ), anerel; pressures)

@@ -46,7 +46,7 @@ the program; see [Design](design.md).
 | the viscosity of a disk takes the law (`zeta0` or `zeta1`) of the depth, evaluated halfway to the depth above (`VISINI`) | the law of that halfway point |
 | where the surface of a disk is at or below the height of its radiative force, `BHED` takes the value of the column function for its derivative | the derivative, -1 |
 | heights of a disk that do not increase upwards are replaced from the first such depth, counted from the central plane, up to the last one before the second, or to the surface if there is no second (`PZEVLD`) | up to the first |
-| the temperature derivatives of the opacities of the Rybicki scheme (`OPACTR`) are divided by the temperature of the deepest depth point, which the displacement loop leaves in `T`, at every depth | by the temperature of the depth |
+| the temperature derivatives of the opacities of the Rybicki scheme (`OPACTR`) are divided by the temperature of the deepest depth point, which the displacement loop leaves in `T`, at every depth | by the temperature of the depth, except with molecules (see below) |
 | in the iterations that keep the matrix of an earlier one, the surface of a disk ignores the height of its radiative force: `RHSGEN` uses a variable that it never sets (`linearize` with `reused`) | the height of the force, as in the other iterations |
 | the net cooling of the other iterations leaves only electron scattering out of the extinction, so that Rayleigh scattering counts as absorption (`ALIFR1`) | all scattering left out, as in the rest of TLUSTY: 2×10⁻⁶ in the `hhe35nl` model |
 | for a disk, the radiative force of lines is measured against a gravity that is not set before the first linearization and afterwards is that between the two deepest points (`RADPRE`), which leaves out more lines | the gravity at each depth |
@@ -65,6 +65,8 @@ the program; see [Design](design.md).
 | the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones too, in the sources of their atoms (`OPADD`, without molecules) | the neutral atoms |
 | the LTE-grey model with molecules takes the mean mass and the abundances at a point of its depth grid from the point of the same number of its integration grid (`LTEGR`): 4% in the electron density at 3500 K | the equilibrium at the temperature and density of the point |
 | with convection the LTE-grey model leaves the total particle density unset, and the model file has zeros (`LTEGR`) | set |
+| with molecules, the grey model of the Rybicki scheme and its iterations keep the mean mass of the atoms: without particle conservation (`INPC = 0`) `MOLEQ` puts the old value back, though the electron density and the abundances stay those of the molecules. At 3500 K the densities of the upper layers are low by up to 45% | the mean mass of the gas with its molecules |
+| the Rybicki scheme takes the molecules for its derivatives at the displaced temperature and leaves them there (`OPACTR`), so that the radiative equilibrium and the radiation field are those of molecules 1% hotter: at 3500 K the model carries 1.7% too much flux in the upper layers | the molecules of the temperature of the depth |
 
 Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
 earlier call; `associate` gives zero. TLUSTY's LTE levels are tied to the protons in one rate matrix, and where protons
@@ -76,6 +78,18 @@ are fewer than about 1e-10 of the hydrogen their number, and with it the excited
 The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe III) diverge from the grey model, which
 `Tlusty208()` does not. From a saved LTE model they converge.
 
+In the Rybicki scheme with molecules the exact temperature derivatives overshoot from the grey model, and the iterations
+diverge. `Corrected()` therefore keeps TLUSTY's divisor for models with molecules. It sets only the matrix of an
+iteration, not the model that the iterations converge to.
+
+## Cool models without convection
+
+A radiative model of a cool star jumps in temperature by a factor of 4 within a few depth points, where hydrogen starts
+to ionize. Its place depends on the model that the iterations start from, with or without molecules and in both
+behaviours. With `Corrected()` the 3500 K models from the grey model and from TLUSTY's converged one differ by 0.6% in
+the upper layers and by a factor of up to 6 in the jump, and each carries the flux of the star to 0.3%. Such layers are unstable to convection, with which and with molecules the Rybicki scheme
+diverges, here as in TLUSTY.
+
 ## Not yet ported
 
 | Part | Missing |
@@ -86,7 +100,7 @@ The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), the grids of opacity-table models (`ioptab > 0`), lines with Compton scattering |
 | Line profiles | tabulated Stark profiles (`Lemke`, `Tremblay`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
 | LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, the given mass scale (`idgrey = 3`), external irradiation |
-| Molecules | in the iterations (complete linearization, lambda iterations and the Rybicki scheme) and in disks; with `ifryb > 0` TLUSTY's grey model keeps the mean mass of the atoms, which is not implemented; the hydrogen and helium of elements without explicit levels in the opacity of the iterations (the LTE-grey model with molecules has them) |
+| Molecules | in complete linearization and the lambda iterations (TLUSTY's complete linearization diverges with them) and in disks; the hydrogen and helium of elements without explicit levels in the opacity of the iterations of models without molecules |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
 | Accretion disks | the corrections of the heights with `hydrocorr ≠ 0`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
 | Collisional rates | the special formulas of negative collision codes, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |

@@ -51,10 +51,10 @@ Base.copy(c::Abundances{T}) where {T} =
 # whether the molecules take part at the temperature T
 molecular(c::Abundances, T::Real) = c.molecules > 0 && T < c.tmolim
 
-# the iterations have no molecules yet: only the grey model of a star
+# molecules are in the grey model and the Rybicki scheme of a star only
 function admit(c::Abundances, T::AbstractVector)
     any(t -> molecular(c, t), T) &&
-        throw(ArgumentError("molecules are implemented in the LTE-grey model of a star only"))
+        throw(ArgumentError("molecules are implemented in the LTE-grey model and the Rybicki scheme of a star only"))
     nothing
 end
 

@@ -97,8 +97,8 @@ model = solve(spec, atoms, abund, sample(spec, atoms; kw...); kw...)
 The mean mass per particle and the abundances of the explicit atoms then change with depth, the model carries the total
 particle density, and the opacity has the sources of cool atmospheres: Rayleigh scattering by H₂ (`rayleighH2`), H₂⁻
 free-free (`h2minus`), CH and OH (`ch`, `oh`) and the absorption induced by collisions (`ciah2h2`, `ciah2he`, `ciah2h`,
-`ciahhe`, whose tables are the `data/CIA_*.dat` of `dir`). The iterations that converge a model do not yet take
-molecules, and throw.
+`ciahhe`, whose tables are the `data/CIA_*.dat` of `dir`). The [Rybicki scheme](#The-Rybicki-scheme) converges such a
+model; the other iterations do not take molecules, and throw.
 
 As in TLUSTY, the particles of the gas add up to the given density only approximately (to 1% at 2500 K), because the
 pressure of hydrogen is estimated from hydrogen and helium alone. With `Tlusty208()` the iterations stop early and the
@@ -337,6 +337,21 @@ the deep layers; they and then the columns are scaled to the same largest elemen
 the iterations of the grey start run away at single depths for some displacements of the derivatives. With `Corrected()`
 an extrapolated temperature stays within the factor `limittemp` of the temperature of the iteration, and a gas pressure
 stays above a thousandth of the weight of the gas above it.
+
+With `molecules > 0` (`ifmol`) the densities, the mean mass and the abundances of every model of the iterations are those
+of its equilibrium with molecules (`Composition`, `react!`), and the opacity has the sources of cool atmospheres:
+
+```julia
+spec, kw = read("rybicki.5", Spec)                    # 3500 K, log g = 4.5; its keyword file has IFMOL=1,IFRYB=1
+abund = compose(spec; dir, kw...)
+atoms = assemble(spec; dir, kw...)
+freq = sample(spec, atoms; kw...)
+start = solve(spec, atoms, abund, freq; kw...)
+result = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
+```
+
+The keyword `rybicki` of the file also tells the grey model that the scheme is this one, for which TLUSTY keeps the mean
+mass of the atoms. With convection (`hmix > 0`) these iterations diverge, as TLUSTY's do.
 
 ## Lines
 

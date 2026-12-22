@@ -209,6 +209,13 @@ Neutrals(; hydrogen::Real = 0.0, helium::Real = 0.0) = Neutrals(hydrogen, helium
 Neutrals(m::Mixture) = Neutrals(m.atoms[1], m.atoms[2], m.molecules[H2_MOLECULE], m.molecules[OH_MOLECULE],
                                 m.molecules[CH_MOLECULE], true)
 
+const NO_MOLECULES_TEFF = 15000                 # hotter stars have none of the molecular sources, whatever the switches
+
+# the switches of the molecular sources of a star, with the tables of the collision-induced absorption
+enable(object::Object; rayleighH2::Integer = 1, h2minus::Integer = 1, ch::Integer = 1, oh::Integer = 1,
+       ciah2h2::Integer = 1, ciah2he::Integer = 1, ciah2h::Integer = 1, ciahhe::Integer = 1, induced = nothing, kw...) =
+    object.teff > NO_MOLECULES_TEFF ? (;) : (; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced)
+
 # Above the temperatures of the H₂-H table TLUSTY returns without setting the absorption, which then is that of the
 # source before, and adds it again
 stale(::Corrected, last::Real) = 0.0
