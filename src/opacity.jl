@@ -528,7 +528,8 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
     hkt1 = hk * (1 / T)
     bn = K.BN
     gf = fit(T)
-    b = behaviour()
+    # named, so that the calls that take it at every point of the loop below are not dispatched at run time
+    b = behaviour()::Union{Corrected,Tlusty208}
     (; abso, emis, scat) = c
     for i in eachindex(points)
         abso[i] = ne * thomson

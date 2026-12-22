@@ -208,46 +208,73 @@ function refill!(e::Elements, wm::AbstractMatrix, wr::AbstractVector, ν::Real, 
 end
 
 # the dense system for the temperature corrections that the elimination of the radiation field leaves, before the
-# derivatives of the approximate lambda operator (RYBENE) are added
+# derivatives of the approximate lambda operator (RYBENE) are added. The points that the selection of the lines has
+# dropped have no weight and are left out.
 function eliminate(freq::Frequencies, model::Model, slope::Slope, radiation::Radiation, reint, redif, angles)
-    nd, nν = length(model.dm), length(freq.ν)
+    nd = length(model.dm)
+    T = model.temp
     wm, wr = zeros(nd, nd), zeros(nd)
     vau, val = zeros(nd, nd), zeros(nd)
     e = Elements{Float64}(nd)
-    for j in 1:nν
+    abso, emis, scat, dabt, dsct, demt = ntuple(_ -> zeros(nd), 6)
+    dl, d, du, du2 = zeros(nd - 1), zeros(nd), zeros(nd - 1), zeros(nd - 2)
+    X, y = zeros(nd, nd), zeros(nd)                     # R⁻¹U and R⁻¹V_R
+    for j in eachindex(freq.ν)
+        iszero(freq.w[j]) && continue
         ν = freq.ν[j]
-        T = model.temp
-        plan = [planck(ν, t) for t in T]
-        dplan = [differentiate(planck, ν, t) for t in T]
-        abso, emis, scat = slope.χ[j, :], slope.η[j, :], slope.σ[j, :]
-        dabt, dsct = slope.dχ[j, :], slope.dσ[j, :]
-        demt = (dabt .- dsct) .* plan .+ (abso .- scat) .* dplan
-        κ = abso[1]
-        τ₀ = κ * model.dm[1] / 2
-        u₀ = sum(angles.w .* exp.(-τ₀ ./ angles.μ))
+        abso .= view(slope.χ, j, :)
+        emis .= view(slope.η, j, :)
+        scat .= view(slope.σ, j, :)
+        dabt .= view(slope.dχ, j, :)
+        dsct .= view(slope.dσ, j, :)
+        demt .= (dabt .- dsct) .* planck.(ν, T) .+ (abso .- scat) .* differentiate.(planck, ν, T)
+        τ₀ = abso[1] * model.dm[1] / 2
+        u₀ = sum(w * exp(-τ₀ / μ) for (w, μ) in zip(angles.w, angles.μ))
         refill!(e, wm, wr, ν, freq.w[j], view(radiation.J, j, :), view(radiation.fK, j, :), radiation.fH[j],
                 radiation.fHlower[j], radiation.q₀[j], u₀, abso, emis, scat, dabt, demt, dsct, model, reint, redif)
-        R = Tridiagonal(e.ra[2:end], e.rb, e.rc[1:end-1])
-        U = Tridiagonal(e.ua[2:end], e.ub, e.uc[1:end-1])
-        V = Tridiagonal(e.va[2:end], e.vb, e.vc[1:end-1])
-        val .+= V * (R \ e.vr)
-        vau .+= V * (R \ Matrix(U))
+        copyto!(dl, 1, e.ra, 2, nd - 1)
+        copyto!(d, e.rb)
+        copyto!(du, 1, e.rc, 1, nd - 1)
+        R = lu!(Tridiagonal(dl, d, du, du2))
+        fill!(X, 0)
+        for i in 1:nd
+            i > 1 && (X[i, i-1] = e.ua[i])
+            X[i, i] = e.ub[i]
+            i < nd && (X[i, i+1] = e.uc[i])
+        end
+        ldiv!(R, X)
+        y .= e.vr
+        ldiv!(R, y)
+        for i in 1:nd
+            a, b, c = e.va[i], e.vb[i], e.vc[i]
+            below, above = max(i - 1, 1), min(i + 1, nd)    # va[1] and vc[nd] are zero
+            val[i] += a * y[below] + b * y[i] + c * y[above]
+            for k in 1:nd
+                vau[i, k] += a * X[below, k] + b * X[i, k] + c * X[above, k]
+            end
+        end
     end
     wm, wr, vau, val
 end
 
 """
-    accelerate(freq, χ, radiation, model) -> Vector
+    accelerate(freq, χ, radiation, model, counted = trues(size(radiation.J))) -> Vector
 
 The radiative acceleration at the first depth point and the difference of the radiation pressures of two neighbouring
-points at the others, as `RYBHEQ` of TLUSTY has them in `GRD`: the first in cm s⁻², the others in erg cm⁻² s⁻¹ Hz.
+points at the others, as `RYBHEQ` of TLUSTY has them in `GRD`: the first in cm s⁻², the others in erg cm⁻² s⁻¹ Hz. Only
+the frequencies that are `counted` at a depth, matrix (frequency, depth), contribute there.
 """
-function accelerate(freq::Frequencies, χ::AbstractMatrix, radiation::Radiation, model::Model)
+function accelerate(freq::Frequencies, χ::AbstractMatrix, radiation::Radiation, model::Model,
+                    counted::AbstractMatrix{Bool} = trues(size(radiation.J)))
+    (; J, fK, fH) = radiation
+    w = freq.w
     nd = length(model.dm)
     grd = zeros(nd)
-    @views grd[1] = constants().PCK * sum(freq.w .* χ[:, 1] .* radiation.fH .* radiation.J[:, 1]) / model.dens[1]
+    grd[1] = constants().PCK * sum(w[j] * χ[j, 1] * fH[j] * J[j, 1] for j in eachindex(w) if counted[j, 1]; init = 0.0) /
+             model.dens[1]
     for id in 2:nd
-        @views grd[id] = sum(freq.w .* (radiation.fK[:, id] .* radiation.J[:, id] .- radiation.fK[:, id-1] .* radiation.J[:, id-1]))
+        grd[id] = sum(w[j] * (fK[j, id] * J[j, id] - fK[j, id-1] * J[j, id-1]) for j in eachindex(w) if counted[j, id];
+                      init = 0.0)
     end
     grd
 end
@@ -269,9 +296,15 @@ function support(atoms::Atoms, abund::Abundances, model::Model, grd::AbstractVec
         ne, = neutralize(abund, id, model.temp[id], N, model.elec[id] / N)
         elec[id], dens[id] = ne, abund.wmm[id] * (N - ne)
     end
-    popul = reduce(hcat, [populate(atoms, abund, id, elec[id], model.temp[id], dens[id] / abund.wmm[id]; bergfc,
-                                   popzer = popzero) for id in 1:nd])
-    Model(model.dm, model.temp, elec, dens; model.totn, model.zd, popul)
+    occupy(atoms, abund, Model(model.dm, model.temp, elec, dens; model.totn, model.zd, popul = model.popul); bergfc,
+           popzero)
+end
+
+# the model with the LTE populations of its temperatures and densities
+function occupy(atoms::Atoms, abund::Abundances, model::Model; bergfc::Real = 1.0, popzero::Real = 1e-20)
+    popul = reduce(hcat, [populate(atoms, abund, id, model.elec[id], model.temp[id], model.dens[id] / abund.wmm[id];
+                                   bergfc, popzer = popzero) for id in eachindex(model.dm)])
+    Model(model.dm, model.temp, model.elec, model.dens; model.totn, model.zd, popul)
 end
 
 # TLUSTY takes the extrapolated temperatures as they come, which can leave the range of its partition functions; the
@@ -286,7 +319,7 @@ const RADIATION_CLAMP = 0.2       # the largest relative change of the temperatu
 
 The scheme of complete linearization with the temperature as the only variable: the radiation field is eliminated at each
 frequency and the densities follow from the hydrostatic equilibrium (`ifryb = 1` of TLUSTY). `converge(Rybicki(), …)`
-takes the arguments of [`converge`](@ref) for an LTE stellar atmosphere without lines.
+takes the arguments of [`converge`](@ref) for an LTE stellar atmosphere, with or without lines.
 """
 struct Rybicki end
 
@@ -323,24 +356,39 @@ function advance(abund::Abundances, model::Model, grd::AbstractVector, gravity::
 end
 
 """
-    converge(Rybicki(), spec, atoms, abund, model, freq; niter, Δmax, limittemp, ngstart, ngstep, …) -> Convergence
+    converge(Rybicki(), spec, atoms, abund, model, freq; niter, Δmax, limittemp, ngstart, ngstep, xgrad, …) -> Convergence
 
 The iterations of the Rybicki scheme from the LTE `model` to a converged one, as the main program of TLUSTY runs them
 with `ifryb = 1`: in each the model is brought into hydrostatic equilibrium with the radiative force of its radiation
 field (`RYBHEQ`), the temperature corrections follow from the elimination of the radiation field at all frequencies
 (`RYBSOL`), and the model of the new temperatures follows from the hydrostatic equilibrium (`RYBCHN`). The iterations
 from the `ngstart`-th, and every `ngstep`-th after, start from the temperatures extrapolated from the last four.
+
+Lines are in LTE. As for [`converge`](@ref) they are selected from the starting model ([`select`](@ref), with `strength1`
+and `strength2`), and `profiles`, a [`LineProfiles`](@ref) of `freq` as it is, replaces the computed profiles. Where the
+radiative force is large compared with gravity, the strongest points of lines are left out of it (`xgrad`, `RADPRE`).
+From the second iteration on the hydrostatic equilibrium is solved twice, as in TLUSTY: with the points that the last
+iteration counted, then with those of the model that results. Microturbulence and the iron lines of opacity sampling are
+not implemented.
 """
 function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                   niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = 1.25, ngstart::Integer = 7,
                   ngstep::Integer = 4, nμ::Integer = 3, bergfc::Real = 1.0, popzero::Real = 1e-20, τdiv::Real = 0.5,
                   ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1,
                   rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
-                  τ₁::Real = 1e-7, kw...)
+                  τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Integer = 1,
+                  profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     spec.lte || throw(ArgumentError("the Rybicki scheme is implemented for LTE models only"))
     spec.object isa Star || throw(ArgumentError("the Rybicki scheme is implemented for stars only"))
+    iszero(ξ) || throw(ArgumentError("microturbulence is not implemented in the Rybicki scheme"))
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
-    table = tabulate(atoms, freq)
+    grid, held, iron = arrange(profiles, Feautrier(), spec, atoms, abund, model, freq; nμ, bergfc, bfinterp, ifmoff,
+                               hminus, heminus, rayleighH, rayleighHe, h2plus, kw...)
+    iron === nothing ||
+        throw(ArgumentError("the iron lines of opacity sampling are not implemented in the Rybicki scheme"))
+    table = tabulate(atoms, grid; bfinterp)
+    # the profiles of a model: those held, or else its own, if the grid has lines
+    shine(model) = supply(held, spec, atoms, model, grid; abund, bergfc, kw...)
     angles, boundary, gravity = Angles(nμ), bound(spec.object; kw...), weigh(spec.object)
     nd = length(model.dm)
     K = constants()
@@ -348,9 +396,25 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     # the total pressure of the grey model, which TLUSTY keeps (PZEVAL): the weight of the gas and the radiation pressure
     # at the surface
     ptotal = gravity .* model.dm .+ K.RADCON * spec.object.teff^4 * (1 / EDDINGTON_FACTOR + τ₁)
+    # RYBHEQ: the model in hydrostatic equilibrium with the radiative force of its radiation field at the points that are
+    # `counted`, or if that is nothing at those that RADPRE leaves in for this model; with the force, the points and the
+    # opacities of the model that it started from
+    function settle(model, counted = nothing)
+        local lines, χ, η, σ, radiation, force
+        lines = shine(model)
+        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, profiles = lines, sources...)
+        counted === nothing &&
+            (counted = screen(lines, grid.w, radiation, χ, model, oppose(behaviour(), spec.object, model, gravity); xgrad))
+        force = accelerate(grid, χ, radiation, model, counted)
+        support(atoms, abund, model, force, gravity; bergfc, popzero), force, counted, (χ, η, σ)
+    end
+    # the Rosseland mean opacity per gram of a model with the opacities χ, η and σ
+    rosseland(model, χ, η, σ) =
+        [first(average(grid.ν, grid.w, Continuum(χ[:, id], η[:, id], σ[:, id]), model.temp[id])) / model.dens[id]
+         for id in 1:nd]
     history = Iteration{Float64}[]
     past = Vector{Float64}[]
-    forms = taurs = nothing
+    forms = taurs = counted = nothing
     converged = false
     for i in 1:niter
         extrapolated = isaccelerated(i; ngstart, ngstep) && length(past) >= 3
@@ -361,36 +425,40 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
             push!(past, copy(model.temp))
             length(past) > 3 && popfirst!(past)
         end
-        # RESOLV: the hydrostatic equilibrium with the radiative force of the model, then its populations
-        χ, _, _, radiation = observe(atoms, table, model, angles, boundary; bergfc, sources...)
-        model = support(atoms, abund, model, accelerate(freq, χ, radiation, model), gravity; bergfc, popzero)
-        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, sources...)
-        grd = accelerate(freq, χ, radiation, model)
-        slope = differentiate(atoms, abund, table, model, grd, gravity; δ, bergfc, popzero, sources...)
-        κ = [first(average(freq.ν, freq.w, Continuum(χ[:, id], η[:, id], σ[:, id]), model.temp[id])) / model.dens[id]
-             for id in 1:nd]
-        if forms === nothing         # the Rosseland depths and the forms of the equilibrium of the first iteration are kept
+        # INILAM, from the second iteration on: with the points that the last iteration counted; then RESOLV
+        counted === nothing || (model = first(settle(occupy(atoms, abund, model; bergfc, popzero), counted)))
+        entering = model
+        model, grd, counted, opacities = settle(model)
+        lines = shine(model)
+        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, profiles = lines, sources...)
+        slope = differentiate(atoms, abund, table, model, grd, gravity; δ, bergfc, popzero, profiles = lines, sources...)
+        κ = rosseland(model, χ, η, σ)
+        # the Rosseland depths and the forms of the equilibrium of the first iteration are kept; TLUSTY has them from the
+        # model before its hydrostatic equilibrium (ALIST2 comes before RYBHEQ)
+        if forms === nothing
+            κ₀ = rosseland(entering, opacities...)
             τ = zeros(nd)
-            τ[1] = κ[1] * model.dm[1] / 2
+            τ[1] = κ₀[1] * entering.dm[1] / 2
             for id in 2:nd
-                τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
+                τ[id] = τ[id-1] + (entering.dm[id] - entering.dm[id-1]) / 2 * (κ₀[id] + κ₀[id-1])
             end
             forms, taurs = divide(τ, τdiv, 0), τ
         end
         reint, redif = forms
         # RYBSOL
-        wm, wr, vau, val = eliminate(freq, model, slope, radiation, reint, redif, angles)
+        wm, wr, vau, val = eliminate(grid, model, slope, radiation, reint, redif, angles)
         wr .+= flux .* redif
-        convect!(wm, wr, model, abund, ptotal, pressure(freq, radiation), κ, taurs, reint, redif, gravity, flux; hmix, kw...)
+        convect!(wm, wr, model, abund, ptotal, pressure(grid, radiation), κ, taurs, reint, redif, gravity, flux; hmix, kw...)
         change = equilibrate(wm .- vau, wr .- val)
         model, largest = advance(abund, model, grd, gravity, change; limittemp)
         push!(history, Iteration{Float64}(largest, largest, false, extrapolated))
         converged = largest <= Δmax
         converged && break
     end
-    χ, _, _, radiation = observe(atoms, table, model, angles, boundary; bergfc, sources...)
-    model = support(atoms, abund, model, accelerate(freq, χ, radiation, model), gravity; bergfc, popzero)
-    Convergence(model, solve(Feautrier(), spec, atoms, model, freq; abund, bergfc), history, converged)
+    counted === nothing || (model = first(settle(model, counted)))
+    model = first(settle(model))
+    Convergence(model, solve(Feautrier(), spec, atoms, model, grid; kw..., profiles = held, abund, bergfc), history,
+                converged)
 end
 
 # the solution of A x = b after scaling the rows and then the columns of A to the same largest element: the rows of the

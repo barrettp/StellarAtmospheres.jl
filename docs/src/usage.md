@@ -281,7 +281,7 @@ TLUSTY.
 
 ### The Rybicki scheme
 
-`converge(Rybicki(), spec, atoms, abund, model, freq; kw...)` iterates an LTE stellar atmosphere without lines with the
+`converge(Rybicki(), spec, atoms, abund, model, freq; kw...)` iterates an LTE stellar atmosphere with the
 temperatures as the only variables (`ifryb = 1`): at each frequency the radiation field is eliminated from the
 equations, which leaves one dense system of the temperature corrections of all depths, and the densities follow from the
 hydrostatic equilibrium, with the radiative force of the radiation field and with the force's fourth-power scaling for
@@ -289,6 +289,13 @@ the displaced temperature. The derivatives of the opacities with respect to the 
 finite differences (`differentiate`); `eliminate` gives the matrices of the first iteration. As in TLUSTY, the
 temperatures are extrapolated (Ng) in the seventh iteration and every fourth one after. It takes the model to start from,
 for example that of the LTE-grey model, and the result has the type of `converge(Feautrier(), …)`.
+
+The lines of the grid are in LTE. They are selected from the model that the iterations start with, as for
+`converge(Feautrier(), …)`, and need no lower stage in detailed balance. Where the radiative force is large compared with
+gravity, the strongest points of lines are left out of it (`xgrad`, `RADPRE`). As in TLUSTY, the hydrostatic equilibrium
+is solved twice in an iteration from the second one on, first with the points that the last iteration left in. Out of LTE
+the scheme is not implemented (TLUSTY's diverges on the H-He models), nor are microturbulence and the iron lines of
+opacity sampling.
 
 With `hmix > 0` the convective flux of the mixing-length theory is part of the radiative equilibrium (`convect!`, the second
 part of `RYBENE`) from the depth `topdepth` on, with its derivatives with respect to the temperatures of a layer and of the

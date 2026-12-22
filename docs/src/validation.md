@@ -86,12 +86,24 @@ and 4e-6 in populations; silicon with its lines takes 29 iterations, with `ξ = 
 and densities and 2e-5 in the populations.
 
 The Rybicki scheme (`converge(Rybicki(), …)`) on the LTE H-He model from the grey model, with `ifryb = 1` in TLUSTY,
-reproduces the rows of the radiative equilibrium of TLUSTY's first iteration at the depths 1, 35 and 69 to 4e-4. The
+reproduces the rows of the radiative equilibrium of TLUSTY's first iteration at the depths 1, 35 and 69 to 1e-4. The
 iterations do not follow TLUSTY's: its first step changes the temperature by a factor of 12.5 at the surface, where the
 grey start has no temperature structure, and its changes then fall in 20 iterations, while this code, which scales the
-rows of the system before solving it, takes 6 iterations to a change of 3e-4 and 11 to 6e-6. The converged models agree
+rows of the system before solving it, takes 4 iterations to a change of 3e-4 and 6 to 1e-6. The converged models agree
 to 3e-4 in temperature and densities, which is the distance of TLUSTY's own model (it stops at a change of 5e-4) from the
-solution that this code reaches at 1e-9 after 27 iterations. The run takes about 2 s (TLUSTY 0.4 s).
+solution that this code reaches at 1e-9 after 10 iterations. The run takes about 0.1 s once compiled (TLUSTY 0.4 s).
+
+With the 137 lines of H and He in LTE, from the LTE model without lines and `chmax = 1e-5`, TLUSTY takes 13 iterations
+and this code, with `Tlusty208()`, 12; the models agree to 3e-6 in temperature, 7e-6 in the densities and 1e-4 in the
+populations. The first change is TLUSTY's and the second is within 2% of it; later ones differ more, as TLUSTY solves
+the system unscaled. With `xgrad = 0.02`, which leaves every point of a line out of the radiative force and changes the
+densities by 17%, they agree to 1e-5 in temperature and densities. With `Corrected()` the model differs by 3.5e-3 in
+temperature and 5e-3 in the densities: it keeps the merged superlines of hydrogen, which have no opacity in TLUSTY
+(1.5e-3 in temperature by themselves), and computes the profiles of each model where TLUSTY holds those of the first. On
+4 threads and once compiled, the run takes about 2 s with `Tlusty208()` and 7 s with `Corrected()` (TLUSTY 6 s).
+
+Out of LTE there is nothing to compare with: TLUSTY's Rybicki scheme (`ifryb` 1, 2 and 3) diverges on the H-He models of
+the continua and of the lines, even from the models that its complete linearization converged.
 
 With convection (`hmix0 = 1`, H-He at 9000 K, where the convective flux is 0.3% of the total) the rows of TLUSTY's first
 iteration agree to 1e-3 or better in the convective layers (diagonal and neighbouring elements, residual and flux), the
