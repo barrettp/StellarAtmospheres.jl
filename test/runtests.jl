@@ -2801,10 +2801,9 @@ end
         angles = Angles(3)
         boundary = StellarAtmospheres.bound(spec.object; kw...)
         χ, η, σ, rad = StellarAtmospheres.observe(a, table, start, angles, boundary; bergfc = 1.0, sources...)
-        model = StellarAtmospheres.support(a, abund, start, StellarAtmospheres.accelerate(freq, χ, rad, start),
-                                           StellarAtmospheres.weigh(spec.object))
+        grd = StellarAtmospheres.accelerate(freq, χ, rad, start)        # GRD of RYBHEQ, which OPACTR uses too
+        model = StellarAtmospheres.support(a, abund, start, grd, StellarAtmospheres.weigh(spec.object))
         χ, η, σ, rad = StellarAtmospheres.observe(a, table, model, angles, boundary; bergfc = 1.0, sources...)
-        grd = StellarAtmospheres.accelerate(freq, χ, rad, model)
         slope = StellarAtmospheres.differentiate(a, abund, table, model, grd, StellarAtmospheres.weigh(spec.object);
                                                  sources...)
         nd = length(model.dm)
@@ -2819,13 +2818,14 @@ end
         @test all(==(1), reint) && findfirst(>(0), redif) == 49
         wm, wr, vau, val = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles)
         @test size(wm) == (nd, nd) && all(isfinite, wm) && all(isfinite, wr)
-        @test wm[1, 1] ≈ -2.362e-11 rtol = 1e-3
-        @test wm[69, 69] ≈ 8.210e7 rtol = 1e-3
+        @test wm[1, 1] ≈ -2.3633979e-11 rtol = 1e-4
+        @test wm[69, 69] ≈ 8.2105555e7 rtol = 1e-4
         # the differential form of the equilibrium at every depth, the surface included
         wm2, wr2, = StellarAtmospheres.eliminate(freq, model, slope, rad, zeros(nd), ones(nd), angles)
         @test all(isfinite, wm2) && all(isfinite, wr2) && wr2[1] != 0
         flux = constants().SIG4P * spec.object.teff^4
-        @test [wr[1], wr[35], wr[69]] .+ flux .* redif[[1, 35, 69]] ≈ [2.165e-8, 20.20, 2.212e11] rtol = 1e-3
+        @test [wr[1], wr[35], wr[69]] .+ flux .* redif[[1, 35, 69]] ≈
+              [2.1648206e-8, 20.203988, 2.2117242e11] rtol = 1e-4
     end
 
     @testset "against TLUSTY" begin
@@ -2852,6 +2852,47 @@ end
 
     @testset "other models" begin
         @test_throws ArgumentError converge(Rybicki(), read(joinpath(REF, "hhe", "hhe35nc.5"), Spec).spec, a, abund, start, freq)
+        @test_throws ArgumentError converge(Rybicki(), spec, a, abund, start, freq; kw..., ξ = 2.0)
+    end
+end
+
+@testset "Rybicki scheme with lines" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35ll.5"), Spec)            # the H-He lines in LTE
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    start = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)              # TLUSTY's LTE model without lines
+    # TLUSTY's models of ifryb = 1 with chmax = 1e-5, and with xgrad = 0.02, which leaves all the points of lines out
+    # of the radiative force
+    theirs = read(joinpath(REF, "hhe", "hhe35ll.7"), Model)
+    screened = read(joinpath(REF, "hhe", "hhe35llx.7"), Model)
+    largest(m, t, f) = maximum(abs.(getfield(m, f) ./ getfield(t, f) .- 1))
+    agree(m, t, rtol) = all(largest(m, t, f) < rtol for f in (:temp, :elec, :dens))
+    solveit(; options...) = converge(Rybicki(), spec, a, abund, start, freq; kw..., Δmax = 1e-5, options...)
+
+    @testset "against TLUSTY" begin
+        c = solveit()
+        @test c.converged && length(c.history) <= 15
+        @test agree(c.model, theirs, 3e-5)
+        floor = 1e-6 .* maximum(theirs.popul; dims = 1)
+        @test all(isapprox.(c.model.popul, theirs.popul; rtol = 1e-3, atol = 0) .|
+                  (abs.(c.model.popul .- theirs.popul) .< floor))
+        # the lines were selected from the starting model, and the radiation is that of the grid of the selection
+        @test size(c.radiation.J) == (length(freq), length(start.dm))
+    end
+
+    @testset "lines left out of the radiative force" begin
+        @test !agree(screened, theirs, 0.1)
+        c = solveit(xgrad = 0.02)
+        @test c.converged && length(c.history) <= 15
+        @test agree(c.model, screened, 3e-5)
+    end
+
+    @testset "corrected behaviour" begin
+        # it keeps the merged superlines of hydrogen and computes the profiles of each model
+        c = behaviour(() -> solveit(), Corrected())
+        @test c.converged && length(c.history) <= 25
+        @test agree(c.model, theirs, 1e-2)
     end
 end
 
