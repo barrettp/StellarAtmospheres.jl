@@ -26,9 +26,11 @@ include("atomic.jl")
 include("iron.jl")
 include("irwin.jl")
 include("atoms.jl")
+include("molecules.jl")
 include("abundances.jl")
 include("partition.jl")
 include("saha.jl")
+include("association.jl")
 include("populations.jl")
 include("hydrogenanion.jl")
 include("photoion.jl")
@@ -64,6 +66,7 @@ export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydro
 export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile
 export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
 export Abundances, compose, partition, balance, neutralize
+export Molecule, MoleculeTable, Mixture, associate
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
 export Iron, Nickel, CNO, absorb, correct, fit, Continuum, average, CrossSections, LineProfiles

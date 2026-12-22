@@ -585,6 +585,73 @@ end
     end
 end
 
+@testset "Molecular equilibrium" begin
+    dir = joinpath(REF, "molecules")
+    # the calls of MOLEQ in a run of TLUSTY, in order: each starts from the pressures of the one before
+    function calls(name)
+        spec, kw = read(joinpath(dir, "$name.5"), Spec)
+        abund = compose(spec; dir = REF, kw...)
+        rows = [parse.(Float64, split(line)) for line in eachline(joinpath(dir, "$name.txt")) if !startswith(line, "#")]
+        abund, rows
+    end
+    close(a, b) = isapprox(a, b; rtol = 1e-10, atol = 0)
+
+    @testset "against TLUSTY: $name" for name in ("cwd", "cool")
+        abund, rows = calls(name)
+        @test length(abund.moleculetable) == 479 && abund.moleculetable.molecules[2].name == "H2"
+        pressures = zeros(92)
+        agree = trues(length(rows))
+        for (k, row) in enumerate(rows)
+            id, T, N, guess = row[1:4]
+            m = associate(abund, Int(id), T, N, guess; pressures)
+            ours = (m.elec, m.dens, m.mass, m.energy, m.entropy, m.atoms[1], m.ions[1], m.molecules[1], m.molecules[2],
+                    m.atoms[6], m.atoms[8], m.atoms[26], m.ions[26])
+            theirs = row[[5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21]]
+            agree[k] = all(close.(ours, theirs))
+            # H₂O, OH, CH and CO; TLUSTY keeps the densities of an earlier call for those of negligible pressure
+            agree[k] &= all(iszero(m.molecules[j]) || close(m.molecules[j], row[c]) for (j, c) in zip(3:6, 14:17))
+        end
+        @test all(agree)
+    end
+
+    abund, rows = calls("cool")
+    table = abund.moleculetable
+    # the departures from charge conservation and from the abundances of the first 30 elements
+    function laws(m)
+        nuclei = [m.atoms[i] + m.ions[i] + m.doubles[i] for i in 1:92]
+        charge = sum(m.ions) + 2 * sum(m.doubles)
+        for (j, molecule) in enumerate(table.molecules), (e, n) in molecule.parts
+            e == 99 ? (charge -= n * m.molecules[j]) : (nuclei[e] += n * m.molecules[j])
+        end
+        want = [1.0; abund.abundance[2:30, 1]]
+        abs(charge / m.elec - 1), maximum(abs.(nuclei[1:30] ./ nuclei[1] ./ want .- 1))
+    end
+
+    @testset "conservation with the corrected behaviour" begin
+        behaviour(DEFAULT_BEHAVIOUR) do
+            for (T, N) in ((2500.0, 1e16), (3500.0, 1e17), (5000.0, 1e15), (8000.0, 1e13), (8900.0, 1e12))
+                m = associate(abund, 1, T, N, 1e-4N)
+                charge, elements = laws(m)
+                @test charge < 1e-6 && elements < 1e-5
+                # the solution does not depend on the starting guess
+                again = associate(abund, 1, T, N, 1e-2N; pressures = fill(1.0, 92))
+                @test again.elec ≈ m.elec rtol = 1e-8
+            end
+        end
+        # TLUSTY drops the positive molecular ions from the balance of charge, and loses the doubly ionized atoms
+        @test laws(associate(abund, 1, 3500.0, 1e17, 1e13))[1] > 5e-5
+        hot = associate(abund, 1, 8000.0, 1e13, 1e9)
+        @test maximum(hot.doubles[i] / (hot.atoms[i] + hot.ions[i] + hot.doubles[i]) for i in 2:30) > 0.5
+    end
+
+    @testset "errors" begin
+        spec, kw = read(joinpath(dir, "cool.5"), Spec)
+        @test_throws ArgumentError associate(compose(spec; dir = REF, kw..., molecules = 0), 1, 5000.0, 1e15, 1e11)
+        @test_throws ArgumentError compose(spec; dir = REF, kw..., moltable = 0)
+        @test_throws DimensionMismatch associate(abund, 1, 5000.0, 1e15, 1e11; pressures = zeros(3))
+    end
+end
+
 @testset "Level populations" begin
     spec = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec
     a = assemble(spec; dir = REF)
