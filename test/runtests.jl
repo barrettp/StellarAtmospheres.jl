@@ -3220,6 +3220,14 @@ end
         end
     end
 
+    @testset "the grey model" begin
+        # its Rosseland mean is over the continuum points only, with gaps where the lines are, as TLUSTY takes it
+        grey = solve(spec, atoms, abund, freq; kw...)
+        @test all(maximum(abs.(getfield(grey, f) ./ getfield(start, f) .- 1)) < 1e-6 for f in (:dm, :temp, :elec, :dens))
+        c = behaviour(() -> solve(spec, atoms, abund, freq; kw...), DEFAULT_BEHAVIOUR)
+        @test maximum(abs.(c.dm ./ start.dm .- 1)) > 0.1
+    end
+
     @testset "white dwarf against TLUSTY" begin
         c = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
         @test c.converged && length(c.history) <= 12
@@ -3296,5 +3304,64 @@ end
         @test c.converged && length(c.history) <= 15
         @test all(isapprox.(c.model.temp, theirs.temp; rtol = 2e-3))
         @test agree(c.model, 1e-2)
+    end
+end
+
+@testset "Cool white dwarf against TLUSTY" begin
+    # the test case t100g80l of the distribution: 10000 K, log g = 8, pure hydrogen, with molecules and convection
+    dir = joinpath(REF, "cwd")
+    spec, kw = read(joinpath(dir, "t100g80l.5"), Spec)
+    largest(m, r, f) = maximum(abs.(getfield(m, f) ./ getfield(r, f) .- 1))
+    # the same at the column masses of r, linear in the logarithms: converged models keep the masses of their grey models
+    function atmass(m, r, f)
+        x, y = log.(m.dm), log.(getfield(m, f))
+        maximum(eachindex(r.dm)) do i
+            v = log(r.dm[i])
+            first(x) <= v <= last(x) || return 0.0
+            k = clamp(searchsortedlast(x, v), 1, length(x) - 1)
+            abs(expm1(y[k] + (y[k+1] - y[k]) * (v - x[k]) / (x[k+1] - x[k]) - log(getfield(r, f)[i])))
+        end
+    end
+
+    @testset "the grey model" begin
+        atoms = assemble(spec; dir = REF, kw...)
+        freq = sample(spec, atoms; kw...)
+        @test (length(freq), freq.continuum) == (2680, 265)         # more than the 16 levels alone would need
+        abund = compose(spec; dir = REF, kw...)
+        # TLUSTY without the absorption of CH and OH (IOPCH = IOPOH = 0, NITER = 0), for which it takes the densities of
+        # molecules of negligible pressure from deeper points
+        theirs = read(joinpath(dir, "grey.7"), Model)
+        grey = solve(spec, atoms, abund, freq; kw..., ch = 0, oh = 0)
+        @test largest(grey, theirs, :dm) < 1e-6 && largest(grey, theirs, :temp) < 1e-6
+        # TLUSTY computes the densities of the deepest points again before it writes the model
+        @test largest(grey, theirs, :elec) < 1e-3 && largest(grey, theirs, :dens) < 1e-3
+    end
+
+    # the lines of all 16 levels need the whole table of Tremblay & Bergeron
+    if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
+        @testset "converged (TLUSTY_DATA)" begin
+            root = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
+            # the iterations from the model that `start` gives, by default from the grey model of this code
+            function chain(start = (atoms, abund, freq) -> solve(spec, atoms, abund, freq; kw...))
+                atoms = assemble(spec; dir = root, kw...)
+                freq = sample(spec, atoms; kw...)
+                abund = compose(spec; dir = root, kw...)
+                converge(Rybicki(), spec, atoms, abund, start(atoms, abund, freq), freq; kw..., Δmax = 1e-6)
+            end
+            theirs = read(joinpath(dir, "t100g80l.7"), Model)       # CHMAX = 1e-6
+            c = chain()
+            @test c.converged && length(c.history) <= 15
+            @test atmass(c.model, theirs, :temp) < 3e-5 && atmass(c.model, theirs, :dens) < 3e-5
+            @test atmass(c.model, theirs, :elec) < 3e-4
+            # Corrected() computes the line profiles of each model, where TLUSTY holds those of the model that it starts
+            # from. Started again from its own result until that no longer changes, TLUSTY comes to the corrected model
+            @test behaviour(chain, DEFAULT_BEHAVIOUR).converged
+            again = read(joinpath(dir, "again.7"), Model)
+            start = read(joinpath(dir, "grey.7"), Model)            # on the masses of TLUSTY's models
+            c = behaviour(() -> chain((args...) -> start), DEFAULT_BEHAVIOUR)
+            @test c.converged
+            @test atmass(c.model, theirs, :elec) > 0.1
+            @test atmass(c.model, again, :temp) < 1e-3 && atmass(c.model, again, :elec) < 1e-2
+        end
     end
 end

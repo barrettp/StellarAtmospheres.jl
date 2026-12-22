@@ -69,6 +69,11 @@ Base.length(f::Frequencies) = length(f.ν)
 Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " points, ", f.ν[f.order[end]], " ≤ ν ≤ ",
     f.ν[f.order[1]], " Hz)")
 
+# The points of the grid that the Rosseland mean of the grey model of a star is taken over. MEANOP stops at the continuum
+# points, whose weights are those of the whole grid, so that its integral has gaps where the points of lines are
+gauge(::Corrected, freq) = eachindex(freq.ν)
+gauge(::Tlusty208, freq) = 1:freq.continuum
+
 """
     arrange(a) -> Vector{Int}
 
@@ -303,13 +308,17 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     frlev = [levels[ens[nlevel-il+1]].E / constants().PLANCK for il in 1:nlevel]
     level = zeros(Int, nlevel)
 
-    nmax = max(nfread, abs(nend) + 1) + 2nlevel + abs(nend) + 8
+    ν₁ = νmax <= 0 ? 8e11 * teff : νmax
+    νfloor = νmin <= 0 ? 1e12 : νmin
+    # the steps from the highest frequency down to the last edge, each by the factor dnx at least, and the edges and tails
+    steps = ceil(Int, log(max(ν₁, cνmax * first(frlev)) / νfloor) / -log(dnx))
+    nmax = max(nfread, abs(nend) + 1) + max(steps, 0) + 2nlevel + 2abs(nend) + 8
     ν = zeros(T, nmax)
     wco = zeros(T, nmax)
     wch = zeros(T, nmax)
     index = zeros(Int, nmax)
 
-    ν[1] = νmax <= 0 ? 8e11 * teff : νmax
+    ν[1] = ν₁
     il0 = 1
     if ν[1] < cνmax * frlev[il0] && cνmax > 1
         ν[1] = cνmax * frlev[il0]

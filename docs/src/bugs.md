@@ -67,11 +67,14 @@ the program; see [Design](design.md).
 | the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones too, in the sources of their atoms (`OPADD`, without molecules) | the neutral atoms |
 | the LTE-grey model with molecules takes the mean mass and the abundances at a point of its depth grid from the point of the same number of its integration grid (`LTEGR`): 4% in the electron density at 3500 K | the equilibrium at the temperature and density of the point |
 | with convection the LTE-grey model leaves the total particle density unset, and the model file has zeros (`LTEGR`) | set |
+| the LTE-grey model of a star takes its Rosseland mean over the continuum points only (`MEANOP`), with the weights of the whole grid, so that the integral has gaps where lines have points: 20% in the column mass of a white dwarf of 20000 K | the mean over all points |
 | with molecules, the grey model of the Rybicki scheme and its iterations keep the mean mass of the atoms: without particle conservation (`INPC = 0`) `MOLEQ` puts the old value back, though the electron density and the abundances stay those of the molecules. At 3500 K the densities of the upper layers are low by up to 45% | the mean mass of the gas with its molecules |
 | the Rybicki scheme takes the molecules for its derivatives at the displaced temperature and leaves them there (`OPACTR`), so that the radiative equilibrium and the radiation field are those of molecules 1% hotter: at 3500 K the model carries 1.7% too much flux in the upper layers | the molecules of the temperature of the depth |
 
 Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
-earlier call; `associate` gives zero. TLUSTY's LTE levels are tied to the protons in one rate matrix, and where protons
+earlier call; `associate` gives zero. In the convection stage of the grey model of the white dwarf of TLUSTY's distribution
+the surface thus absorbs with the CH and OH of deeper layers, 7% more at 1050 Å, and the electron density there is lower
+by 0.1%. TLUSTY's LTE levels are tied to the protons in one rate matrix, and where protons
 are fewer than about 1e-10 of the hydrogen their number, and with it the excited levels, is lost to rounding (up to 9% at
 3500 K, in levels that hold next to nothing); `populate` follows the Saha equation.
 
@@ -101,7 +104,7 @@ diverges, here as in TLUSTY.
 | Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), the grids of opacity-table models (`ioptab > 0`), lines with Compton scattering |
 | Line profiles | the Xenomorph tables (`ihxenb`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
-| LTE-grey model | the opacity of lines in its Rosseland mean, which TLUSTY includes for lines that are not in detailed balance, the given mass scale (`idgrey = 3`), external irradiation |
+| LTE-grey model | the opacity of lines in its Rosseland mean (TLUSTY computes their profiles for it and, by a slip, adds no opacity), the given mass scale (`idgrey = 3`), external irradiation |
 | Molecules | in complete linearization and the lambda iterations (TLUSTY's complete linearization diverges with them) and in disks; the hydrogen and helium of elements without explicit levels in the opacity of the iterations of models without molecules |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
 | Accretion disks | the corrections of the heights with `hydrocorr ≠ 0`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
