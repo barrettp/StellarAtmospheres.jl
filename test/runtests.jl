@@ -3558,3 +3558,59 @@ end
     @test_throws ArgumentError solve(spec, atoms, abund, sample(helium, a; hkw...); kw...)     # table = -1
     @test_throws ArgumentError solve(spec, a, abund, sections; kw...)
 end
+
+@testset "Rybicki scheme with an opacity table against TLUSTY" begin
+    case = joinpath(REF, "optab")
+    spec, kw = read(joinpath(case, "g55l.5"), Spec)
+    table = read(joinpath(case, "table.dat"), OpacityTable)
+    sections = tabulate(table, StellarAtmospheres.sample(table; nfreqtable = 500).ν)
+    function chain(; options...)
+        k = (; kw..., options..., nfreqtable = 500)
+        abund = compose(spec; dir = REF, k...)
+        atoms = assemble(spec; dir = REF, k...)
+        start = solve(spec, atoms, abund, sections; k...)
+        converge(Rybicki(), spec, atoms, abund, start, sections; k...), (; atoms, abund, start, kw = k)
+    end
+    # TLUSTY's model and its largest relative change in each iteration: with molecules and convection, and with neither
+    for (name, options, changes) in (("rybicki.7", (;), [0.0529, 0.0299, 0.00988, 0.00277, 0.000629]),
+                                     ("radiative.7", (; molecules = 0, hmix = -1.0),
+                                      [0.108, 0.226, 0.3, 0.282, 0.232, 0.301, 0.151, 0.0296, 0.0494, 0.131, 0.535,
+                                       0.265, 0.0108, 0.000851]))
+        theirs = read(joinpath(case, name), Model)
+        c, = chain(; options...)
+        @test c.converged && length(c.history) == length(changes)
+        @test all(isapprox(h.temperature, x; rtol = 1e-2) for (h, x) in zip(c.history, changes))
+        @test c.model.temp ≈ theirs.temp rtol = 3e-5
+        @test c.model.dm ≈ theirs.dm rtol = 1e-5
+        @test c.model.dens ≈ theirs.dens rtol = 3e-5
+        @test maximum(abs.(c.model.elec ./ theirs.elec .- 1)) < 5e-4
+        @test size(c.radiation.J) == (500, 70)
+
+        # with the slips corrected the iterations converge too, to a model close by
+        fixed, = behaviour(() -> chain(; options...), Corrected())
+        @test fixed.converged && isapprox(fixed.model.temp, c.model.temp; rtol = 1e-3)
+    end
+
+    _, x = chain()
+    @test_throws ArgumentError converge(Rybicki(), spec, x.atoms, x.abund, x.start, sections; x.kw..., table = 1)
+    helium, hkw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = assemble(helium; dir = REF, hkw...)
+    @test_throws ArgumentError converge(Rybicki(), spec, a, x.abund, x.start, sections; x.kw...)    # explicit levels
+    frequencies = StellarAtmospheres.sample(helium, a; hkw...)
+    @test_throws ArgumentError converge(Rybicki(), spec, x.atoms, x.abund, x.start, frequencies; x.kw...)
+
+    # the surface row of the matrix holds the derivative of the transfer equation with respect to the temperature below
+    nd = 3
+    model = Model([1e-3, 2e-3, 4e-3], [5000.0, 5100.0, 5300.0], fill(1e10, nd), fill(1e-9, nd))
+    J, fK = [2.0, 1.8, 1.5], fill(0.4, nd)
+    function surface(χ)
+        e = StellarAtmospheres.Elements{Float64}(nd)
+        StellarAtmospheres.refill!(e, zeros(nd, nd), zeros(nd), 5e14, 1.0, J, fK, 0.5, 0.5, 0.3, 0.1, χ,
+                                   [0.5, 0.6, 0.7], zeros(nd), [0.0, 1.0, 0.0], zeros(nd), zeros(nd), model,
+                                   zeros(nd), zeros(nd))
+        e.vr[1], e.uc[1]
+    end
+    χ, h = [400.0, 500.0, 700.0], 1e-4
+    slope = (first(surface(χ .+ [0, h, 0])) - first(surface(χ .- [0, h, 0]))) / 2h
+    @test last(surface(χ)) ≈ -slope rtol = 1e-6
+end

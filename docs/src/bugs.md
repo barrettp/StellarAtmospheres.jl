@@ -50,7 +50,7 @@ the program; see [Design](design.md).
 | the viscosity of a disk takes the law (`zeta0` or `zeta1`) of the depth, evaluated halfway to the depth above (`VISINI`) | the law of that halfway point |
 | where the surface of a disk is at or below the height of its radiative force, `BHED` takes the value of the column function for its derivative | the derivative, -1 |
 | heights of a disk that do not increase upwards are replaced from the first such depth, counted from the central plane, up to the last one before the second, or to the surface if there is no second (`PZEVLD`) | up to the first |
-| the temperature derivatives of the opacities of the Rybicki scheme (`OPACTR`) are divided by the temperature of the deepest depth point, which the displacement loop leaves in `T`, at every depth | by the temperature of the depth, except with molecules (see below) |
+| the temperature derivatives of the opacities of the Rybicki scheme (`OPACTR`) are divided by the temperature of the deepest depth point, which the displacement loop leaves in `T`, at every depth | by the temperature of the depth, except with molecules or an opacity table (see below) |
 | in the iterations that keep the matrix of an earlier one, the surface of a disk ignores the height of its radiative force: `RHSGEN` uses a variable that it never sets (`linearize` with `reused`) | the height of the force, as in the other iterations |
 | the net cooling of the other iterations leaves only electron scattering out of the extinction, so that Rayleigh scattering counts as absorption (`ALIFR1`) | all scattering left out, as in the rest of TLUSTY: 2×10⁻⁶ in the `hhe35nl` model |
 | for a disk, the radiative force of lines is measured against a gravity that is not set before the first linearization and afterwards is that between the two deepest points (`RADPRE`), which leaves out more lines | the gravity at each depth |
@@ -87,9 +87,9 @@ are fewer than about 1e-10 of the hydrogen their number, and with it the excited
 The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe III) diverge from the grey model, which
 `Tlusty208()` does not. From a saved LTE model they converge.
 
-In the Rybicki scheme with molecules the exact temperature derivatives overshoot from the grey model, and the iterations
-diverge. `Corrected()` therefore keeps TLUSTY's divisor for models with molecules. It sets only the matrix of an
-iteration, not the model that the iterations converge to.
+In the Rybicki scheme with molecules, and with an opacity table, the exact temperature derivatives overshoot from the grey
+model, and the iterations diverge. `Corrected()` therefore keeps TLUSTY's divisor for such models. It sets only the
+matrix of an iteration, not the model that the iterations converge to.
 
 ## Cool models without convection
 
@@ -106,7 +106,7 @@ diverges, here as in TLUSTY.
 | Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
 | Equation of state | the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
 | Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
-| Opacity tables | their use beyond the LTE-grey model (no iterations yet), their use as the background of explicit levels (`ioptab > 0`), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |
+| Opacity tables | their use outside the Rybicki scheme (no complete linearization or lambda iterations), their use as the background of explicit levels (`ioptab > 0`), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), the grids of opacity-table models (`ioptab > 0`), lines with Compton scattering |
 | Line profiles | the Xenomorph tables (`ihxenb`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
 | LTE-grey model | the opacity of lines in its Rosseland mean (TLUSTY computes their profiles for it and, by a slip, adds no opacity), the given mass scale (`idgrey = 3`), external irradiation |

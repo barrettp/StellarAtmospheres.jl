@@ -88,9 +88,10 @@ unit(::Corrected, T::AbstractVector, id::Integer) = T[id]
 unit(::Tlusty208, T::AbstractVector, id::Integer) = T[end]
 
 # the behaviour that this divisor follows. It sets only the matrix of an iteration, not the model that it converges to.
-# With molecules the steps of the exact derivatives overshoot from the grey model and the iterations diverge, and
-# TLUSTY's divisor, which makes the derivatives of the upper depths smaller, lets them converge
-scaling(b::Behaviour, molecules::Integer) = molecules > 0 ? Tlusty208() : b
+# With molecules, and with an opacity table, the steps of the exact derivatives overshoot from the grey model and the
+# iterations diverge, and TLUSTY's divisor, which makes the derivatives of the upper depths smaller, lets them converge
+scaling(::CrossSections, b::Behaviour, molecules::Integer) = molecules > 0 ? Tlusty208() : b
+scaling(::TableSections, b::Behaviour, molecules::Integer) = Tlusty208()
 
 # the gas pressure of the model displaced in temperature by the fraction δ: the radiative force follows the fourth power
 # of the temperature (`grd` is the acceleration at the first depth and the flux difference elsewhere)
@@ -126,7 +127,8 @@ model (`Statistical`).
 differentiate(atoms::Atoms, abund::Abundances, table::CrossSections, model::Model, args...; kw...) =
     differentiate(atoms, Composition(abund), table, model, args...; kw...)
 
-function differentiate(atoms::Atoms, composition::Composition, table::CrossSections, model::Model, grd::AbstractVector,
+function differentiate(atoms::Atoms, composition::Composition, table::Union{CrossSections,TableSections},
+                       model::Model, grd::AbstractVector,
                        gravity::Real; δ::Real = RYBICKI_STEP, bergfc::Real = 1.0, popzero::Real = 1e-20,
                        populations::Populations = Thermal(), sources...)
     K = constants()
@@ -143,11 +145,11 @@ function differentiate(atoms::Atoms, composition::Composition, table::CrossSecti
     shifted = Model(model.dm, T, elec, dens; totn = model.totn, popul = model.popul)
     popul = disturb(populations, atoms, displaced.abund, model, composition.abund, shifted; bergfc, popzero)
     shifted = Model(shifted, popul)
-    base, neutrals = expose(behaviour(), atoms, composition, displaced, model; bergfc, popzero, populations)
+    base, neutrals = expose(behaviour(), table, atoms, composition, displaced, model; bergfc, popzero, populations)
     χ, η, σ = opacify(atoms, table, base; bergfc, neutrals, sources...)
-    χ′, η′, σ′ = opacify(atoms, table, shifted; bergfc, neutrals = scatterers(displaced), sources...)
+    χ′, η′, σ′ = opacify(atoms, table, shifted; bergfc, neutrals = scatterers(table, displaced), sources...)
     ρ, ρ′ = reshape(model.dens, 1, nd), reshape(dens, 1, nd)
-    divisor = scaling(behaviour(), composition.abund.molecules)
+    divisor = scaling(table, behaviour(), composition.abund.molecules)
     τ = [δ * unit(divisor, model.temp, id) for id in 1:nd]'
     a, e, s = χ ./ ρ, η ./ ρ, σ ./ ρ
     dχ, dσ = (χ′ ./ ρ′ .- a) ./ τ, (σ′ ./ ρ′ .- s) ./ τ
@@ -163,10 +165,11 @@ end
 # The model and the neutrals whose opacities are differentiated, and with which the radiation field is solved. OPACTR
 # brings the molecules to the displaced temperature and does not bring them back: TLUSTY's radiative equilibrium takes the
 # molecules, and the abundances of the explicit atoms, of a gas 1% hotter.
-expose(::Corrected, atoms::Atoms, c::Composition, displaced::Composition, model::Model; kw...) = model, scatterers(c)
-function expose(::Tlusty208, atoms::Atoms, c::Composition, displaced::Composition, model::Model; bergfc::Real,
+expose(::Corrected, table, atoms::Atoms, c::Composition, displaced::Composition, model::Model; kw...) =
+    model, scatterers(table, c)
+function expose(::Tlusty208, table, atoms::Atoms, c::Composition, displaced::Composition, model::Model; bergfc::Real,
                 popzero::Real, populations::Populations)
-    c.abund.molecules > 0 || return model, scatterers(c)
+    c.abund.molecules > 0 || return model, scatterers(table, c)
     popul, neutrals = copy(model.popul), copy(c.neutrals)
     abund = displaced.abund
     for id in eachindex(model.dm)
@@ -226,7 +229,7 @@ function refill!(e::Elements, wm::AbstractMatrix, wr::AbstractVector, ν::Real, 
     e.vr[1] = gam - bet + J[1] - s0 * unq
     e.ub[1] = b1 * dabt[1] + (demt[1] + dsct[1] * J[1]) / abso[1] * unq - emis[1] / abso[1]^2 * dabt[1] * 2 * dtm * q₀ +
               dtm * s0 * (u₀ * dm[1] * dabt[1] - 2 * q₀ * dtm * ddm * dabt[1])
-    e.uc[1] = c1 * dabt[2] + 2 * dtm * q₀ * s0 * dtm * ddm * dabt[2]
+    e.uc[1] = c1 * dabt[2] - 2 * dtm * q₀ * s0 * dtm * ddm * dabt[2]
 
     # between
     for id in 2:nd-1
@@ -309,7 +312,7 @@ end
 # the dense system for the temperature corrections that the elimination of the radiation field leaves, before the
 # derivatives of the approximate lambda operator (RYBENE) are added. The points that the selection of the lines has
 # dropped have no weight and are left out.
-function eliminate(freq::Frequencies, model::Model, slope::Slope, radiation::Radiation, reint, redif, angles)
+function eliminate(freq::Union{Frequencies,TableSections}, model::Model, slope::Slope, radiation::Radiation, reint, redif, angles)
     nd = length(model.dm)
     wm, wr = zeros(nd, nd), zeros(nd)
     vau, val = zeros(nd, nd), zeros(nd)
@@ -362,7 +365,7 @@ The radiative acceleration at the first depth point and the difference of the ra
 points at the others, as `RYBHEQ` of TLUSTY has them in `GRD`: the first in cm s⁻², the others in erg cm⁻² s⁻¹ Hz. Only
 the frequencies that are `counted` at a depth, matrix (frequency, depth), contribute there.
 """
-function accelerate(freq::Frequencies, χ::AbstractMatrix, radiation::Radiation, model::Model,
+function accelerate(freq::Union{Frequencies,TableSections}, χ::AbstractMatrix, radiation::Radiation, model::Model,
                     counted::AbstractMatrix{Bool} = trues(size(radiation.J)))
     (; J, fK, fH) = radiation
     w = freq.w
@@ -430,10 +433,61 @@ takes the arguments of [`converge`](@ref) for a stellar atmosphere, in or out of
 """
 struct Rybicki end
 
+# the neutrals that the opacity of the iterations takes: that of a table always does, for its scattering
+scatterers(::CrossSections, composition::Composition) = scatterers(composition)
+scatterers(::TableSections, composition::Composition) = composition.neutrals
+
+# the sources of the opacity: a table has its own but for the scattering, which `rayleigh` (IFRAYL) switches
+equip(::Frequencies, sources; rayleigh::Integer) = sources
+equip(::TableSections, sources; rayleigh::Integer) = (; sources..., rayleigh)
+
+# a table is at its frequencies already
+tabulate(atoms::Atoms, sections::TableSections; kw...) = sections
+
+# the extinction, emissivity and scattering coefficient of a model with an opacity table, matrices (frequency, depth), of
+# the sources of the continua the scattering by He I (`irsche`) and H₂
+function opacify(atoms::Atoms, sections::TableSections, model::Model; neutrals::AbstractVector{Neutrals},
+                 irsche::Integer = 1, rayleighH2::Integer = 0, rayleigh::Integer = 1, kw...)
+    nν, nd = length(sections.ν), length(model.dm)
+    χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
+    buffers = [Continuum(nν) for _ in 1:recruit(nd)]
+    spread(nd, length(buffers)) do id, worker
+        c = buffers[worker]
+        absorb!(c, sections, model.temp[id], model.dens[id], model.elec[id], neutrals[id]; rayleigh,
+                rayleighHe = irsche, rayleighH2)
+        χ[:, id] .= c.abso
+        η[:, id] .= c.emis
+        σ[:, id] .= c.scat
+    end
+    χ, η, σ
+end
+
 # the extinction, emissivity, scattering and radiation field of a model
 function observe(atoms::Atoms, table, model::Model, angles::Angles, boundary; bergfc::Real, sources...)
     χ, η, σ = opacify(atoms, table, model; bergfc, sources...)
     χ, η, σ, solve(Feautrier(), angles, table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary)
+end
+
+# the radiation field of the model that the iterations end with
+conclude(freq::Frequencies, spec::Spec, atoms::Atoms, model::Model, angles, boundary, neutrals, sources; kw...) =
+    solve(Feautrier(), spec, atoms, model, freq; kw...)
+conclude(sections::TableSections, spec::Spec, atoms::Atoms, model::Model, angles, boundary, neutrals, sources; kw...) =
+    last(observe(atoms, sections, model, angles, boundary; neutrals, sources...))
+
+# the Rosseland optical depths of an iteration, from which the forms of the radiative equilibrium are chosen and the
+# convective flux takes the optical thickness. TLUSTY keeps those of the first iteration, of the model before its
+# hydrostatic equilibrium; with an opacity table it computes them in every iteration, of the model of the equilibrium
+survey(::Frequencies, taurs, entering, current) = taurs === nothing ? deepen(entering()...) : taurs
+survey(::TableSections, taurs, entering, current) = deepen(current...)
+
+# the optical depths at the column masses dm of the opacities κ per gram
+function deepen(dm::AbstractVector, κ::AbstractVector)
+    τ = zeros(length(dm))
+    τ[1] = κ[1] * dm[1] / 2
+    for id in 2:length(dm)
+        τ[id] = τ[id-1] + (dm[id] - dm[id-1]) / 2 * (κ[id] + κ[id-1])
+    end
+    τ
 end
 
 # the model of the temperatures that the corrections `change` give (at most by the factor `limittemp`), with the gas
@@ -457,6 +511,7 @@ end
 
 """
     converge(Rybicki(), spec, atoms, abund, model, freq; niter, Δmax, limittemp, ngstart, ngstep, xgrad, …) -> Convergence
+    converge(Rybicki(), spec, atoms, abund, model, sections::TableSections; …) -> Convergence
 
 The iterations of the Rybicki scheme from the `model` to a converged one, as the main program of TLUSTY runs them
 with `ifryb = 1`: in each the model is brought into hydrostatic equilibrium with the radiative force of its radiation
@@ -476,33 +531,40 @@ From the second iteration on the hydrostatic equilibrium is solved twice, as in 
 iteration counted, then with those of the model that results. Microturbulence and the iron lines of opacity sampling are
 not implemented.
 
+With [`TableSections`](@ref) in place of `freq` the opacity is that of a table (`ioptab < 0`), for a model in LTE without
+explicit levels, such as that of [`solve`](@ref) with them. The Rosseland depths are then those of every iteration.
+
 With `molecules > 0` the equilibrium with molecules gives the densities and abundances of every model, and the opacity
 has the sources of cool atmospheres. TLUSTY keeps the mean mass of the atoms in this scheme ([`Composition`](@ref)).
 """
-function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
+function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model,
+                  freq::Union{Frequencies,TableSections};
                   niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = 1.25, ngstart::Integer = 7,
                   ngstep::Integer = 4, nμ::Integer = 3, bergfc::Real = 1.0, popzero::Real = 1e-20, τdiv::Real = 0.5,
                   ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1,
                   rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
                   τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Integer = 1,
                   profiles::Union{Nothing,LineProfiles} = nothing, nλ::Integer = 2, zeroiter::Integer = 1,
-                  ngformal::Integer = 7, kw...)
+                  ngformal::Integer = 7, table::Integer = 0, rayleigh::Integer = 1, kw...)
+    vet(freq, atoms, table)
+    freq isa TableSections && !(spec.lte && profiles === nothing) &&
+        throw(ArgumentError("an opacity table takes a model in LTE, without line profiles"))
     spec.lte || nλ >= 1 || throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ"))
     spec.lte || zeroiter >= 1 ||
         throw(ArgumentError("the negligible levels are chosen in the first iterations: zeroiter = $zeroiter"))
     spec.object isa Star || throw(ArgumentError("the Rybicki scheme is implemented for stars only"))
     iszero(ξ) || throw(ArgumentError("microturbulence is not implemented in the Rybicki scheme"))
-    sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    sources = equip(freq, choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus); rayleigh)
     # the keywords of the formal solutions
     formal = (; nμ, bergfc, bfinterp, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     grid, held, iron = arrange(profiles, Feautrier(), spec, atoms, abund, model, freq; formal..., kw...)
     iron === nothing ||
         throw(ArgumentError("the iron lines of opacity sampling are not implemented in the Rybicki scheme"))
-    table = tabulate(atoms, grid; bfinterp)
+    sections = tabulate(atoms, grid; bfinterp)
     # the composition of the gas, which the equilibrium with molecules changes with the model
     composition = react!(Composition(abund; conserve = conserves(behaviour(), 1)), atoms, model)
     abund.molecules > 0 && (sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...))
-    neutrals = scatterers(composition)
+    neutrals = scatterers(sections, composition)
     # the profiles of a model: those held, or else its own, if the grid has lines
     shine(model) = supply(held, spec, atoms, model, grid; abund = composition.abund, bergfc, kw...)
     angles, boundary, gravity = Angles(nμ), bound(spec.object; kw...), weigh(spec.object)
@@ -518,7 +580,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     function settle(model, counted = nothing)
         local lines, χ, η, σ, radiation, force
         lines = shine(model)
-        χ, η, σ, radiation = observe(atoms, table, model, angles, boundary; bergfc, profiles = lines, neutrals,
+        χ, η, σ, radiation = observe(atoms, sections, model, angles, boundary; bergfc, profiles = lines, neutrals,
                                      sources...)
         counted === nothing &&
             (counted = screen(lines, grid.w, radiation, χ, model, oppose(behaviour(), spec.object, model, gravity); xgrad))
@@ -571,23 +633,15 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         entering = model
         model, grd, counted, opacities = settle(model)
         lines = shine(model)
-        slope = differentiate(atoms, composition, table, model, grd, gravity; δ, bergfc, popzero, profiles = lines,
+        slope = differentiate(atoms, composition, sections, model, grd, gravity; δ, bergfc, popzero, profiles = lines,
                               populations = s, sources...)
         # the radiation field of the opacities that are differentiated
         χ, η, σ = map(x -> x .* model.dens', (slope.χ, slope.η, slope.σ))
-        radiation = solve(Feautrier(), angles, table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary)
+        radiation = solve(Feautrier(), angles, sections.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary)
         κ = rosseland(model, χ, η, σ)
-        # the Rosseland depths and the forms of the equilibrium of the first iteration are kept; TLUSTY has them from the
-        # model before its hydrostatic equilibrium (ALIST2 comes before RYBHEQ)
-        if forms === nothing
-            κ₀ = rosseland(entering, opacities...)
-            τ = zeros(nd)
-            τ[1] = κ₀[1] * entering.dm[1] / 2
-            for id in 2:nd
-                τ[id] = τ[id-1] + (entering.dm[id] - entering.dm[id-1]) / 2 * (κ₀[id] + κ₀[id-1])
-            end
-            forms, taurs = divide(τ, τdiv, 0), τ
-        end
+        # the forms of the equilibrium of the first iteration are kept (ITNDRE)
+        taurs = survey(grid, taurs, () -> (entering.dm, rosseland(entering, opacities...)), (model.dm, κ))
+        forms === nothing && (forms = divide(taurs, τdiv, 0))
         reint, redif = forms
         # RYBSOL
         wm, wr, vau, val = eliminate(grid, model, slope, radiation, reint, redif, angles)
@@ -604,8 +658,9 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     # the last RESOLV takes one Λ iteration; without iterations (niter = 0) the only one takes all
     model = relax(model, length(history) + 1, isempty(history) ? nλ : 1)
     model = first(settle(model))
-    Convergence(model, solve(Feautrier(), spec, atoms, model, grid; kw..., profiles = held, abund, bergfc, rybicki = 1),
-                history,
+    radiation = conclude(grid, spec, atoms, model, angles, boundary, neutrals, sources; kw..., profiles = held, abund,
+                         bergfc, rybicki = 1)
+    Convergence(model, radiation, history,
                 converged)
 end
 
@@ -619,7 +674,7 @@ function equilibrate(A::AbstractMatrix, b::AbstractVector)
 end
 
 # the radiation pressure at every depth, in dynes (`PRADT` of TLUSTY, which keeps it without the factor 4π/c)
-function pressure(freq::Frequencies, radiation::Radiation)
+function pressure(freq::Union{Frequencies,TableSections}, radiation::Radiation)
     pra = zeros(size(radiation.J, 2))
     for id in eachindex(pra), j in eachindex(freq.w)
         pra[id] += freq.w[j] * radiation.fK[j, id] * radiation.J[j, id]

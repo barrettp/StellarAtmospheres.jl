@@ -127,8 +127,8 @@ level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `Mer
 ## Opacity tables
 
 TLUSTY's models of cool stars take their opacities from a table in temperature, density and frequency. A table can be
-read, brought to the frequencies of a model and evaluated, gives the opacity and scattering of a gas, and makes the
-LTE-grey model that starts a run. The later iterations do not take it yet.
+read, brought to the frequencies of a model and evaluated, gives the opacity and scattering of a gas, and takes the place
+of the atoms' opacity in the LTE-grey model and in the iterations of the Rybicki scheme.
 
 ```julia
 table = read("optab11_7f.dat", OpacityTable)                    # the text form of TLUSTY's tables
@@ -158,10 +158,13 @@ rosseland, planck = average(grid.ν, grid.w, c, T)    # mean opacities, per cm
 The LTE-grey model takes the table's sections where it otherwise takes the frequencies:
 
 ```julia
-model = solve(spec, atoms, abund, sections; kw...)
+start = solve(spec, atoms, abund, sections; kw...)
+result = converge(Rybicki(), spec, atoms, abund, start, sections; kw...)
 ```
 
-Its Rosseland mean is over all the frequencies of `sections`. The model has no explicit levels, and no populations.
+The Rosseland mean of the grey model is over all the frequencies of `sections`. The models have no explicit levels, and
+no populations. The iterations need the temperature as the only variable, which the [Rybicki scheme](#The-Rybicki-scheme)
+has; its Rosseland depths are those of each iteration's model, as in TLUSTY.
 
 ## Frequency grid
 
@@ -385,7 +388,8 @@ Microturbulence and the iron lines of opacity sampling are not implemented.
 With `hmix > 0` the convective flux of the mixing-length theory is part of the radiative equilibrium (`convect!`, the second
 part of `RYBENE`) from the depth `topdepth` on, with its derivatives with respect to the temperatures of a layer and of the
 layers next to it. The pressures are those of TLUSTY's grey model with the radiation pressure of the first iteration
-(`PTOTAL`, which it keeps), the radiation pressure of the iteration and the Rosseland depth of the first one.
+(`PTOTAL`, which it keeps), the radiation pressure of the iteration and the Rosseland depth of the first one (with an
+opacity table, of each one).
 
 The rows of the system for the temperature corrections differ by some twenty orders of magnitude between the surface and
 the deep layers; they and then the columns are scaled to the same largest element before the solution, without which

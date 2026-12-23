@@ -46,7 +46,11 @@ and the opacities at temperatures and densities in and beyond the table agree to
 does the same in the tests. With the table, the electron density, the absorption, the scattering and the Rosseland and
 Planck means of seven layers from 3200 to 30000 K, with molecules in the cooler five, agree to 1e-12. The LTE-grey model
 of a star of 5500 K with a table agrees to 1e-13 without convection and to 3e-11 with it, with the excerpt of the table
-and with all of it.
+and with all of it. The iterations of the Rybicki scheme that follow reach TLUSTY's model in as many iterations: to 5e-6
+in temperature and column mass with molecules, with and without convection (5 and 14 iterations), where the largest
+change of each iteration is TLUSTY's, and to 2e-5 without molecules and convection, next to the jump of the temperature.
+After a first iteration alone the top depths can differ by 4e-4 in temperature: TLUSTY solves the system of the
+corrections without scaling its rows, which loses figures.
 
 ## Models and radiation
 

@@ -177,12 +177,13 @@ mute(::Tlusty208, density) = zero(density)
 """
     TableSections
 
-An opacity table at the frequencies of a model, with their weights `w` of the trapezoidal rule and the Rayleigh
-scattering cross-sections there: `rayleigh[ij, 1]`, `rayleigh[ij, 2]` and `rayleigh[ij, 3]` are those of H I, He I and
+An opacity table at the frequencies of a model, with those frequencies `ν`, their weights `w` of the trapezoidal rule and
+the Rayleigh scattering cross-sections there: `rayleigh[ij, 1]`, `rayleigh[ij, 2]` and `rayleigh[ij, 3]` are those of H I, He I and
 H₂ (cm²). [`tabulate`](@ref) computes it.
 """
 struct TableSections{R<:Real}
     table::OpacityTable{R}
+    ν::Vector{Float64}
     w::Vector{Float64}
     rayleigh::Matrix{Float64}
 end
@@ -203,7 +204,7 @@ function tabulate(table::OpacityTable, ν::AbstractVector{<:Real} = table.ν)
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] =
             scatter(1, f, c), scatter(2, f, c), scatter(MolecularHydrogen(), f, c)
     end
-    TableSections(at, trapezoid(at.ν), rayleigh)
+    TableSections(at, at.ν, trapezoid(at.ν), rayleigh)
 end
 
 """
