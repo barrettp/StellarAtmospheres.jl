@@ -357,6 +357,8 @@ end
 # the line profiles that a solution needs: those given, or else those of the model if the grid has lines
 supply(profiles::LineProfiles, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; kw...) = profiles
 
+supply(::Nothing, spec::Spec, atoms::Atoms, model::Model, ::TableSections; kw...) = nothing
+
 function supply(::Nothing, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies;
                 abund::Union{Nothing,Abundances} = nothing, kw...)
     any(!isempty, freq.span) || return nothing

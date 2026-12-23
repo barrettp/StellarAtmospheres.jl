@@ -115,6 +115,9 @@ freeze(::Tlusty208, profiles) = profiles
 # iteration (LINSEL), unless `profiles` gives them for the grid as it is
 arrange(profiles::LineProfiles, method, spec, atoms, abund, model, freq; kw...) = freq, profiles, profiles.iron
 
+# an opacity table has its lines, and its frequencies are those of the iterations
+arrange(::Nothing, method, spec, atoms, abund, model, sections::TableSections; kw...) = sections, nothing, nothing
+
 function arrange(::Nothing, method, spec, atoms, abund, model, freq; kw...)
     iron = blanket(spec, atoms, model, freq; kw...)             # sets the points of the lines of iron in the grid
     any(!isempty, freq.span) || return freq, nothing, nothing
