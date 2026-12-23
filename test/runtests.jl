@@ -144,6 +144,7 @@ end
         @test format(0.0, 13, 6) == " 0.000000E+00"
         @test format(1.5e100, 15, 6) == "   1.500000+100"
         @test scan(Float64, "1.500000+100") == 1.5e100 && scan(Float64, "2.0E-03") == 2e-3
+        @test scan(Float64, "-1") == -1 && scan(Float64, "+20") == 20 && scan(Float64, "-3.5-10") == -3.5e-10
         for (file, disk) in (("hhe35nl.7", false), ("d1nl.7", true), ("t100g80l.7", false))
             path = joinpath(REF, "models", file)
             m = read(path, Model; disk)
@@ -3524,4 +3525,36 @@ end
     @test absorb!(slip, sections, T, ρ, ne, neutrals) === slip
     @test_throws ArgumentError absorb(sections, T, ρ, ne, neutrals; rayleigh = -1)
     @test_throws DimensionMismatch absorb!(StellarAtmospheres.Continuum(3), sections, T, ρ, ne, neutrals)
+end
+
+@testset "LTE-grey model with an opacity table against TLUSTY" begin
+    case = joinpath(REF, "optab")
+    spec, kw = read(joinpath(case, "g55l.5"), Spec)       # convective, with molecules and the Rybicki scheme
+    abund = compose(spec; dir = REF, kw...)
+    atoms = assemble(spec; dir = REF, kw...)
+    table = read(joinpath(case, "table.dat"), OpacityTable)
+    sections = tabulate(table, StellarAtmospheres.sample(table; nfreqtable = kw.nfreqtable).ν)
+    for (name, hmix) in (("greyconv.txt", kw.hmix), ("greyrad.txt", -1.0))
+        ref = [parse.(Float64, split(line)) for line in eachline(joinpath(case, name))]
+        m = solve(spec, atoms, abund, sections; kw..., hmix)
+        @test count(m) == length(ref) == 70 && count(m, Levels()) == 0
+        difference(x, k) = maximum(abs(x[i] / ref[i][k] - 1) for i in eachindex(x))
+        @test difference(m.dm, 1) < 1e-10 && difference(m.temp, 2) < 1e-10
+        @test difference(m.elec, 3) < 1e-9 && difference(m.dens, 4) < 1e-10
+        # TLUSTY leaves the total particle density of a convective model unset
+        hmix > 0 ? (@test all(m.totn .> 0)) : (@test difference(m.totn, 5) < 1e-10)
+    end
+
+    # with the slips corrected He I and H₂ scatter, and the equilibrium is that of each depth
+    m = solve(spec, atoms, abund, sections; kw..., hmix = -1.0)
+    fixed = behaviour(() -> solve(spec, atoms, abund, tabulate(table, sections.table.ν); kw..., hmix = -1.0),
+                      Corrected())
+    @test fixed.temp == m.temp && isapprox(fixed.dm, m.dm; rtol = 1e-2) && fixed.dm != m.dm
+
+    @test_throws ArgumentError solve(spec, atoms, abund, sections; kw..., table = 1)
+    # frequencies for a table, and levels with a table
+    helium, hkw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+    a = assemble(helium; dir = REF, hkw...)
+    @test_throws ArgumentError solve(spec, atoms, abund, sample(helium, a; hkw...); kw...)     # table = -1
+    @test_throws ArgumentError solve(spec, a, abund, sections; kw...)
 end

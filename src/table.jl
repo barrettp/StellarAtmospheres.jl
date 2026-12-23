@@ -99,10 +99,11 @@ function sample(table::OpacityTable; nfreqtable::Integer = 0)
         low, high = log(table.ν[end]), log(table.ν[1])
         [exp(low + (high - low) * (k - 1) / (nfreqtable - 1)) for k in nfreqtable:-1:1]
     end
-    n = length(ν)
-    w = [0.5 * (ν[max(ij - 1, 1)] - ν[min(ij + 1, n)]) for ij in 1:n]
-    (; ν, w)
+    (; ν, w = trapezoid(ν))
 end
+
+# the weights of the trapezoidal rule over the decreasing frequencies `ν`
+trapezoid(ν::AbstractVector{<:Real}) = [0.5 * (ν[max(ij - 1, 1)] - ν[min(ij + 1, length(ν))]) for ij in eachindex(ν)]
 
 """
     interpolate(table::OpacityTable, ν) -> OpacityTable
@@ -176,11 +177,13 @@ mute(::Tlusty208, density) = zero(density)
 """
     TableSections
 
-An opacity table at the frequencies of a model, with the Rayleigh scattering cross-sections there: `rayleigh[ij, 1]`,
-`rayleigh[ij, 2]` and `rayleigh[ij, 3]` are those of H I, He I and H₂ (cm²). [`tabulate`](@ref) computes it.
+An opacity table at the frequencies of a model, with their weights `w` of the trapezoidal rule and the Rayleigh
+scattering cross-sections there: `rayleigh[ij, 1]`, `rayleigh[ij, 2]` and `rayleigh[ij, 3]` are those of H I, He I and
+H₂ (cm²). [`tabulate`](@ref) computes it.
 """
 struct TableSections{R<:Real}
     table::OpacityTable{R}
+    w::Vector{Float64}
     rayleigh::Matrix{Float64}
 end
 
@@ -200,7 +203,7 @@ function tabulate(table::OpacityTable, ν::AbstractVector{<:Real} = table.ν)
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] =
             scatter(1, f, c), scatter(2, f, c), scatter(MolecularHydrogen(), f, c)
     end
-    TableSections(at, rayleigh)
+    TableSections(at, trapezoid(at.ν), rayleigh)
 end
 
 """

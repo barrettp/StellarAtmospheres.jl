@@ -81,7 +81,7 @@ Parse a Fortran real: `D` exponents and exponents without a letter (`9.825-20`) 
 """
 function attempt(::Type{T}, s::AbstractString) where {T<:Real}
     t = replace(s, r"[dD]" => "e")
-    m = match(r"^([+-]?[0-9]*\.?[0-9]*)([+-][0-9]+)$", t)
+    m = match(r"^([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+))([+-][0-9]+)$", t)     # the exponent follows a digit
     m !== nothing && (t = m.captures[1] * "e" * m.captures[2])
     tryparse(T, t)
 end

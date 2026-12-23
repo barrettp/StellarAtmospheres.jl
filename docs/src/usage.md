@@ -126,9 +126,9 @@ level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `Mer
 
 ## Opacity tables
 
-TLUSTY's models of cool stars take their opacities from a table in temperature, density and frequency. No model of the
-package uses a table yet: it can be read, brought to the frequencies of a model and evaluated, and gives the opacity and
-scattering of a gas.
+TLUSTY's models of cool stars take their opacities from a table in temperature, density and frequency. A table can be
+read, brought to the frequencies of a model and evaluated, gives the opacity and scattering of a gas, and makes the
+LTE-grey model that starts a run. The later iterations do not take it yet.
 
 ```julia
 table = read("optab11_7f.dat", OpacityTable)                    # the text form of TLUSTY's tables
@@ -154,6 +154,14 @@ gas = react!(composition, atoms, id, T, N)
 c = absorb(sections, T, gas.ρ, gas.ne, composition.neutrals[id])
 rosseland, planck = average(grid.ν, grid.w, c, T)    # mean opacities, per cm
 ```
+
+The LTE-grey model takes the table's sections where it otherwise takes the frequencies:
+
+```julia
+model = solve(spec, atoms, abund, sections; kw...)
+```
+
+Its Rosseland mean is over all the frequencies of `sections`. The model has no explicit levels, and no populations.
 
 ## Frequency grid
 

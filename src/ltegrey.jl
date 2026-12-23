@@ -81,8 +81,54 @@ function interpolate(x::AbstractVector, y::AbstractVector, xx::AbstractVector, n
     end
 end
 
+# The Rosseland opacity per gram of a depth of the grey model: that of the continua of the LTE populations at the
+# frequencies of `freq` (OPACF0 and MEANOP). TLUSTY takes their occupation probabilities at the electron density of the
+# equation of state
+function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Real, popzero::Real, ffedge::Bool, cold,
+                  irsct::Integer, irsche::Integer, iophmi::Integer, iophem::Integer, ioph2p::Integer, kw...)
+    crosssections = tabulate(atoms, freq.ν)     # the same at all depths
+    # the points of the mean. TLUSTY computes the profiles of the lines that have points there, but not their
+    # populations, so that its grey model has no line opacity (OPACF0)
+    points = gauge(behaviour(), freq)
+    function (id, T, s)
+        wop, wn = weigh(atoms, s.ne, T; bergfc)
+        sbf, _, g = balance(atoms, s.nₑ, T, wn)
+        pop = populate(atoms, work, id, s.nₑ, T, s.rho / work.wmm[id]; bergfc, popzer = popzero, occupation = (wop, wn))
+        c = absorb(atoms, crosssections, T, s.nₑ, pop, wop, wn, g, sbf; ffedge, bergfc, irsct, irsche, iophmi, iophem,
+                   ioph2p, s.neutrals, cold...)
+        ross, _ = average(view(freq.ν, points), view(freq.w, points), c, T)
+        ross / s.rho
+    end
+end
+
+# that of an opacity table, over all its frequencies (MEANOPT)
+function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayleigh::Integer, rayleighHe::Integer,
+                  cold, kw...)
+    c = Continuum(length(sections.table.ν))
+    rayleighH2 = get(cold, :rayleighH2, 0)      # hot stars have no molecular sources
+    function (id, T, s)
+        absorb!(c, sections, T, s.rho, s.ne, s.neutrals; rayleigh, rayleighHe, rayleighH2)
+        ross, _ = average(sections.table.ν, sections.w, c, T)
+        ross / s.rho
+    end
+end
+
+# whether the opacities that are given go with `table` (IOPTAB)
+vet(::Frequencies, atoms::Atoms, table::Integer) = table == 0 ||
+    throw(ArgumentError("a model with an opacity table (ioptab ≠ 0) takes its TableSections, not frequencies"))
+function vet(::TableSections, atoms::Atoms, table::Integer)
+    table <= 0 ||
+        throw(ArgumentError("an opacity table as the background of explicit levels (ioptab > 0) is not implemented"))
+    isempty(atoms.levels) || throw(ArgumentError("a model with a full opacity table has no explicit levels"))
+end
+
+# whether the equilibrium is solved again for the populations (STEQEQ), which a full opacity table has none of
+resolves(::Frequencies) = true
+resolves(::TableSections) = false
+
 """
     solve(spec, atoms, abund, freq) -> Model
+    solve(spec, atoms, abund, sections::TableSections) -> Model
 
 The LTE-grey model atmosphere that starts a TLUSTY run (`LTEGR`): temperature from the grey law with the Hopf
 function, and the hydrostatic equation integrated on a logarithmic Rosseland-depth scale by a predictor-corrector
@@ -98,18 +144,22 @@ With `hmix0 > 0` the temperature of the convectively unstable layers is correcte
 The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `nd`, `greynd`, `τ₁`, `τₙ`, `depthmode`,
 `hmix`, `turbpressure`, `ξ`, `table`, `Trad`, `albedo`, `ionization0`, `radiationpressure`, `κR₀`, `nconv`, `logderivatives`,
 `entropy`, `δTderiv`, `δP`, `fixmass`, `popzero`, `bergfc`, `ifmoff`, `hminus`, `heminus`, `rayleighH`, `rayleighHe`, `h2plus`,
-`topdepth`, `Tsurf` and `mltype`. Other keywords are ignored, so `solve(spec, atoms, abund, freq; keywords...)` can be
-called with all the keywords of a keyword file. An explicit H⁻ ion in `spec` switches `hminus` off.
+`topdepth`, `Tsurf`, `mltype`, `rybicki` and, with an opacity table, `rayleigh`. Other keywords are ignored, so
+`solve(spec, atoms, abund, freq; keywords...)` can be called with all the keywords of a keyword file. An explicit H⁻ ion
+in `spec` switches `hminus` off.
 
 With `molecules > 0` (`ifmol`) the gas below `Tmolecules` is in the equilibrium of [`associate`](@ref): the mean mass
 per particle and the abundances of the explicit atoms then change with depth, and `rayleighH2`, `h2minus`, `ch`, `oh`,
 `ciah2h2`, `ciah2he`, `ciah2h` and `ciahhe` switch on the sources of cool atmospheres (not above `Teff = 15000`). The
 model then carries the total particle density. The abundances of `abund` are not changed.
 
+With [`TableSections`](@ref) in place of the frequencies the opacity is that of a table (`ioptab < 0`), with the
+scattering of its gas; `atoms` then has no explicit levels, and the model no populations.
+
 Not implemented: the depth scale `idgrey = 3`, external irradiation, models cooler than
-the limits of [`neutralize`](@ref) and [`absorb`](@ref), and opacity tables.
+the limits of [`neutralize`](@ref) and [`absorb`](@ref), and opacity tables with explicit levels (`ioptab > 0`).
 """
-function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Frequencies;
+function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Union{Frequencies,TableSections};
                  nd::Integer = 70, greynd::Integer = 0, τ₁::Real = 1e-7, τₙ::Real = 316.0, depthmode::Integer = 0,
                  hmix::Real = -1.0, turbpressure::Integer = 1, ξ::Real = 0.0, table::Integer = 0, Trad::Real = 0.0,
                  albedo::Real = 0.0, ionization0::Real = 1.0, radiationpressure::Integer = 1, κR₀::Real = 0.4,
@@ -118,12 +168,13 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
                  hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
                  h2plus::Integer = 1, rayleighH2::Integer = 1, h2minus::Integer = 1, ch::Integer = 1, oh::Integer = 1,
                  ciah2h2::Integer = 1, ciah2he::Integer = 1, ciah2h::Integer = 1, ciahhe::Integer = 1,
-                 rybicki::Integer = 0, topdepth::Integer = 31, Tsurf::Real = 0.0, mltype::Integer = 1, kw...) where {T}
+                 rybicki::Integer = 0, topdepth::Integer = 31, Tsurf::Real = 0.0, mltype::Integer = 1, rayleigh::Integer = 1,
+                 kw...) where {T}
     star = spec.object
     hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
     aconml, bconml, cconml = mix(mltype)
     vturb = stir(ξ, turbpressure)              # of the turbulent pressure, which only the convective layers count
-    table == 0 || throw(ArgumentError("opacity tables (ioptab ≠ 0) are not implemented"))
+    vet(freq, atoms, table)
     Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
     idepth = depthmode
     idepth == 3 && throw(ArgumentError("a given mass-depth scale (idgrey = 3) is not implemented"))
@@ -160,8 +211,6 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     pgs = zeros(nd)
     abrosd = zeros(nd)
 
-    crosssections = tabulate(atoms, freq.ν)     # the same at all depths
-
     # with molecules the mean mass and the abundances of the explicit atoms change with depth
     composition = Composition(abund; conserve = conserves(behaviour(), rybicki))
     (; conserve, pressures) = composition
@@ -169,23 +218,9 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     warm = star.teff > NO_MOLECULES_TEFF
     cold = enable(star; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced = work.induced)
 
-    # the points of the Rosseland mean. TLUSTY computes the profiles of the lines that have points there, but not their
-    # populations, so that its grey model has no line opacity (OPACF0)
-    points = gauge(behaviour(), freq)
-
-    # Rosseland opacity per gram of one depth point from the LTE populations (OPACF0 and MEANOP). TLUSTY takes the
-    # occupation probabilities at the electron density `before`, of the equation of state
-    function rosseland(id, Tm, ne, rho, neutrals, before)
-        wop, wn = weigh(atoms, before, Tm; bergfc = bergfc)
-        sbf, _, g = balance(atoms, ne, Tm, wn)
-        pop = populate(atoms, work, id, ne, Tm, rho / work.wmm[id]; bergfc = bergfc, popzer = popzero,
-                       occupation = (wop, wn))
-        c = absorb(atoms, crosssections, Tm, ne, pop, wop, wn, g, sbf; ffedge = ifmoff > 0, bergfc = bergfc,
-                      irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
-                      ioph2p = warm ? 0 : h2plus, neutrals, cold...)
-        ross, _ = average(view(freq.ν, points), view(freq.w, points), c, Tm)
-        ross / rho
-    end
+    rosseland = appraise(freq, atoms, work; bergfc, popzero, ffedge = ifmoff > 0, cold, irsct = rayleighH,
+                         irsche = rayleighHe, iophmi = hminus, iophem = heminus, ioph2p = warm ? 0 : h2plus,
+                         rayleigh, rayleighHe)
 
     # The gas of one depth point at temperature Tm and total particle density N (ELDENS): the electron density `ne` of
     # the particle balance, the mass density and the neutrals that the opacity takes. With molecules TLUSTY then solves
@@ -193,7 +228,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     function gas(id, Tm, an)
         s = react!(composition, atoms, id, Tm, an, anerel)
         anerel = s.anerel
-        nₑ = molecular(work, Tm) && conserve ? refine(work, id, Tm, s.ρ, s.ne; pressures) : s.ne
+        nₑ = resolves(freq) && molecular(work, Tm) && conserve ? refine(work, id, Tm, s.ρ, s.ne; pressures) : s.ne
         (; s.ne, nₑ, rho = s.ρ, neutrals = composition.neutrals[id])
     end
 
@@ -203,7 +238,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
         Tm = (0.75 * t4 * (taur + x))^0.25
         an = p / Tm / bolk
         s = gas(id, Tm, an)
-        (; T = Tm, s.ne, s.nₑ, s.rho, abross = rosseland(id, Tm, s.nₑ, s.rho, s.neutrals, s.ne), an)
+        (; T = Tm, s.ne, s.nₑ, s.rho, abross = rosseland(id, Tm, s), an)
     end
 
     # part 1: hydrostatic equilibrium on the Rosseland scale, a predictor-corrector method
@@ -349,7 +384,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
                     s = gas(id, Tk, an)
                     elec[id] = s.nₑ
                     dens[id] = s.rho
-                    abros = rosseland(id, Tk, s.nₑ, dens[id], s.neutrals, s.ne)
+                    abros = rosseland(id, Tk, s)
                     ptold = ptotal[id]
                     if fixmass > 0
                         dm[id] = id == 1 ? tau[1] / abros : dm[id-1] + (tau[id] - tau[id-1]) / 0.5 / (abrosd[id-1] + abros)
@@ -364,7 +399,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
         totn = dens ./ work.wmm[1:nd] .+ elec
         popul = zeros(length(atoms.levels), nd)
         for id in 1:nd
-            molecular(work, temp[id]) && conserve &&
+            resolves(freq) && molecular(work, temp[id]) && conserve &&
                 (elec[id] = refine(work, id, temp[id], dens[id], elec[id]; pressures))
             popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
                                        bergfc = bergfc, popzer = popzero)
@@ -402,7 +437,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Freq
     # LTE populations at the final points
     popul = zeros(length(atoms.levels), nd0)
     for id in 1:nd0
-        work.molecules > 0 && settle!(behaviour(), composition, id, temp[id], dens[id], elec, totn)
+        work.molecules > 0 && settle!(behaviour(), composition, id, temp[id], dens[id], elec, totn, resolves(freq))
         popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
                                    bergfc = bergfc, popzer = popzero)
     end
@@ -412,14 +447,14 @@ end
 # The gas at a depth of the final grid, whose temperature and density are interpolated, when the model has molecules.
 # TLUSTY keeps the mean mass and the abundances of the depth of the same number of the integration grid and, where the
 # mean mass follows the molecules, takes a new electron density from the equilibrium.
-function settle!(::Tlusty208, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn)
-    molecular(s.abund, T) && s.conserve &&
+function settle!(::Tlusty208, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn, repeat::Bool)
+    repeat && molecular(s.abund, T) && s.conserve &&
         (elec[id] = refine(s.abund, id, T, ρ, elec[id]; pressures = s.pressures))
     nothing
 end
 
 # the equilibrium of the temperature and density of the depth
-function settle!(::Corrected, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn)
+function settle!(::Corrected, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn, repeat::Bool)
     c, pressures = s.abund, s.pressures
     anerel = elec[id] / totn[id]
     if molecular(c, T)
