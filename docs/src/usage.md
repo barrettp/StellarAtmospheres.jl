@@ -124,6 +124,21 @@ level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `Mer
 `Doppler()`, `Voigt`, `Stark()`, `Lemke()` or `Tremblay()`, and the collision target `Electron()`, `Proton()` or
 `Hydrogen()`.
 
+## Opacity tables
+
+TLUSTY's models of cool stars take their opacities from a table in temperature, density and frequency. No model of the
+package uses a table yet: it can be read, brought to the frequencies of a model and evaluated.
+
+```julia
+table = read("optab11_7f.dat", OpacityTable)                    # the text form of TLUSTY's tables
+grid = StellarAtmospheres.sample(table; nfreqtable = 30000)     # frequencies and their weights
+fine = StellarAtmospheres.interpolate(table, grid.ν)            # `TABINT`
+κ = absorb!(zeros(length(grid.ν)), fine, 5777.0, 2e-7)          # cm²/g at T and ρ (`OPCTAB`), without scattering
+```
+
+The logarithm of the opacity is linear in those of the temperature, the density and the frequency. Below the lowest
+temperature or density of the table it has its value there, and above the highest it is extrapolated, as in TLUSTY.
+
 ## Frequency grid
 
 The frequency grid (`sample`, a `Frequencies`) has the continuum points that `INIFRC` sets up and then the points of

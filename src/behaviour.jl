@@ -3,7 +3,7 @@
 # Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
 # `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee` (disk.jl) and `project` and `hold`
 # (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl),
-# `ispinned` (kinetics.jl) and `halts` (frequencies.jl), and `store`,
+# `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` (table.jl), and `store`,
 # `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
@@ -57,7 +57,9 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   extrapolation takes are those of the same formal solutions; the extrapolated population of a level group is
   shared among its levels in the ratios of those entering populations too;
 - in the linearized equations of an atom with lumped levels, a group whose levels are all left out of the rate
-  equations is not pinned to its population, which leaves its equation nearly singular.
+  equations is not pinned to its population, which leaves its equation nearly singular;
+- beyond the frequencies of an opacity table, the logarithm of its opacity is put to zero in place of the opacity,
+  which leaves 1 cm²/g.
 """
 struct Tlusty208 <: Behaviour end
 
@@ -76,8 +78,8 @@ linearized hydrostatic equilibrium of a disk has all its terms; the law of the v
 is evaluated; the heights are replaced up to the first depth at which they do not increase, and count the radiative
 force in every iteration; no scattering counts in the net cooling; the force of lines is measured against the
 gravity at its own depth; the points left out of it are chosen, the extrapolated mean intensities taken and an
-extrapolated level group shared out, from the model itself; and every group whose levels are all left out of the rate
-equations is pinned to its population.
+extrapolated level group shared out, from the model itself; every group whose levels are all left out of the rate
+equations is pinned to its population; and there is no opacity beyond the frequencies of an opacity table.
 """
 struct Corrected <: Behaviour end
 
