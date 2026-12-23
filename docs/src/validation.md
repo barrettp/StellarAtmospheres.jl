@@ -39,6 +39,12 @@ TLUSTY's, which keeps them in single precision, to one unit of its last digit (8
 median). A made-up Fe III with 14 levels and 50 lines in 4 superlevels does the same in the tests. The routine `blanket`
 of the survey takes 1.4 s in the full model.
 
+## Opacity tables
+
+For a table of TLUSTY's distribution (99,729 frequencies) on a grid of 30,000, the frequencies and weights are TLUSTY's
+and the opacities at temperatures and densities in and beyond the table agree to 1e-14. A table of 50 of its frequencies
+does the same in the tests.
+
 ## Models and radiation
 
 | Part | Agreement |

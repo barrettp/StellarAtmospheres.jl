@@ -3434,3 +3434,45 @@ end
         end
     end
 end
+
+# test/reference/optab/table.dat holds every 2000th frequency (and the last) of TLUSTY's table optab11_7f.dat, and
+# opacity.txt what TLUSTY makes of it: its frequencies and weights, and OPCTAB's opacity at temperatures and densities in
+# and beyond the table.
+@testset "Opacity table against TLUSTY" begin
+    path = joinpath(REF, "optab", "table.dat")
+    table = read(path, OpacityTable)
+    @test size(table.lnκ) == (11, 7, 50) && issorted(table.ν; rev = true)     # one frequency is above frtlim
+    @test repr(table) == "OpacityTable(11 temperatures, 7 densities, 50 frequencies)"
+    @test length(read(path, OpacityTable; frtlim = 4.0).ν) == 51
+    grid = StellarAtmospheres.sample(table; nfreqtable = 30000)
+    fine = StellarAtmospheres.interpolate(table, grid.ν)
+    lines = readlines(joinpath(REF, "optab", "opacity.txt"))
+    errors = Float64[]
+    for k in 2:37:length(lines)
+        ij, ν, w = split(lines[k])
+        ij = parse(Int, ij)
+        push!(errors, abs(grid.ν[ij] / parse(Float64, ν) - 1), abs(grid.w[ij] / parse(Float64, w) - 1))
+        for line in lines[k+1:k+36]
+            T, ρ, κ = parse.(Float64, split(line))
+            push!(errors, abs(StellarAtmospheres.absorb(fine, ij, T, ρ) / κ - 1))
+        end
+    end
+    @test length(errors) > 400 && maximum(errors) < 1e-12
+
+    κ = absorb!(zeros(30000), fine, 5777.0, 2e-7)
+    @test κ[1234] == StellarAtmospheres.absorb(fine, 1234, 5777.0, 2e-7)
+    @test (@allocated absorb!(κ, fine, 5777.0, 2e-7)) == 0
+    @test_throws DimensionMismatch absorb!(zeros(3), fine, 5777.0, 2e-7)
+
+    # at a point of the grid the table has its own value
+    T, ρ = exp(table.lnT[4]), exp(table.lnρ[3])
+    @test StellarAtmospheres.absorb(table, 7, T, ρ) ≈ exp(table.lnκ[4, 3, 7])
+    @test StellarAtmospheres.sample(table).ν == table.ν
+
+    beyond = [2 * table.ν[1], table.ν[end] / 2]
+    @test all(StellarAtmospheres.absorb(StellarAtmospheres.interpolate(table, beyond), ij, T, ρ) == 1 for ij in 1:2)
+    behaviour(DEFAULT_BEHAVIOUR) do
+        @test all(StellarAtmospheres.absorb(StellarAtmospheres.interpolate(table, beyond), ij, T, ρ) == 0 for ij in 1:2)
+    end
+    @test_throws ArgumentError StellarAtmospheres.sample(table; nfreqtable = 1)
+end
