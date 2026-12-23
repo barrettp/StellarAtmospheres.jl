@@ -72,7 +72,6 @@ the program; see [Design](design.md).
 | the LTE-grey model of a star takes its Rosseland mean over the continuum points only (`MEANOP`), with the weights of the whole grid, so that the integral has gaps where lines have points: 20% in the column mass of a white dwarf of 20000 K | the mean over all points |
 | with molecules, the grey model of the Rybicki scheme and its iterations keep the mean mass of the atoms: without particle conservation (`INPC = 0`) `MOLEQ` puts the old value back, though the electron density and the abundances stay those of the molecules. At 3500 K the densities of the upper layers are low by up to 45% | the mean mass of the gas with its molecules |
 | the Rybicki scheme takes the molecules for its derivatives at the displaced temperature and leaves them there (`OPACTR`), so that the radiative equilibrium and the radiation field are those of molecules 1% hotter: at 3500 K the model carries 1.7% too much flux in the upper layers | the molecules of the temperature of the depth |
-| out of LTE with molecules, the Rybicki scheme takes the temperature derivative of the emissivity from the Planck function, as in LTE (`OPACTR`) | from the displaced populations |
 
 Not reproduced: `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
 earlier call; `associate` gives zero. In the convection stage of the grey model of the white dwarf of TLUSTY's distribution
@@ -91,6 +90,10 @@ In the Rybicki scheme with molecules, and with an opacity table, the exact tempe
 model, and the iterations diverge. `Corrected()` therefore keeps TLUSTY's divisor for such models. It sets only the
 matrix of an iteration, not the model that the iterations converge to.
 
+Out of LTE with molecules, TLUSTY takes the temperature derivative of the emissivity from the Planck function, as in LTE
+(`OPACTR`). With the derivative of the displaced populations the iterations diverge, or with an opacity table converge in
+30 iterations in place of 8, so `Corrected()` keeps the Planck function too.
+
 ## Cool models without convection
 
 A radiative model of a cool star jumps in temperature by a factor of 4 within a few depth points, where hydrogen starts
@@ -106,15 +109,15 @@ diverges, here as in TLUSTY.
 | Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
 | Equation of state | the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
 | Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
-| Opacity tables | their use outside the Rybicki scheme (no complete linearization or lambda iterations), their use as the background of explicit levels (`ioptab > 0`), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |
-| Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), the grids of opacity-table models (`ioptab > 0`), lines with Compton scattering |
+| Opacity tables | their use outside the Rybicki scheme (no complete linearization or lambda iterations, and beside explicit levels no LTE-grey model), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |
+| Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), opacity sampling with a table, lines with Compton scattering |
 | Line profiles | the Xenomorph tables (`ihxenb`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`ispodf > 1`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
 | LTE-grey model | the opacity of lines in its Rosseland mean (TLUSTY computes their profiles for it and, by a slip, adds no opacity), the given mass scale (`idgrey = 3`), external irradiation |
 | Molecules | in complete linearization and the lambda iterations (TLUSTY's complete linearization diverges with them) and in disks; the hydrogen and helium of elements without explicit levels in the opacity of the iterations of models without molecules |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
 | Accretion disks | the corrections of the heights with `hydrocorr ≠ 0`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`idgrey > 0`), `dmfix ≠ 1`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
-| Collisional rates | the special formulas of negative collision codes, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |
-| Rates and statistical equilibrium | levels forced to LTE, the other choices of reference level (`refmode`) |
+| Collisional rates | the special formulas of the collision codes below -2, and of any negative code for an ionization, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |
+| Rates and statistical equilibrium | the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator |
 | Rybicki scheme | the extended scheme (`ifryb` 2 and 3), microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |

@@ -2034,7 +2034,24 @@ end
         @test formula == StellarAtmospheres.Regemorter(0.25) && f == t.f
     end
 
-    @testset "what is not ported: code $code" for code in (-1, 5, 9, 10, 1000)
+    @testset "codes -1 and -2, with a fitted Gaunt factor" begin
+        S = StellarAtmospheres
+        t = a.transitions[index(40, 41)]                       # a line: for ionizations they are not ported
+        coded(code, c₀) = S.Transition(t.ion, t.lower, t.upper, t.mode, t.f, t.σ₀, c₀, code, t.ν, t.νcut, t.points,
+                                       t.profile, t.exact, t.sampling, t.data)
+        fitted, f = S.decode(S.Formula, coded(-1, 0.0), a.levels[40])
+        @test fitted == S.Fitted() && f == t.f
+        least, _ = S.decode(S.Formula, coded(-2, 0.3), a.levels[40])
+        @test least == S.Regemorter(0.3)
+        T = 1e4
+        # u, E₁(u): the factor is 0.276 eᵘ E₁(u) up to u = 14, and a fit to it above
+        for (u, E₁) in ((1.0, 0.21938393439552029), (10.0, 4.156968929685324e-6), (20.0, 9.835525290649882e-11))
+            ḡ = u <= 14 ? 0.276 * exp(u) * E₁ : 0.066 * (1 + 1.5 / u) / sqrt(u)
+            @test S.collide(fitted, T, u, f) ≈ 19.7363 / T^1.5 * exp(-u) / u * ḡ * f rtol = 1e-5
+        end
+    end
+
+    @testset "what is not ported: code $code" for code in (-3, 5, 9, 10, 1000)
         t = a.transitions[index(40, 44)]
         other = StellarAtmospheres.Transition(t.ion, t.lower, t.upper, t.mode, t.f, t.σ₀, t.c₀, code, t.ν, t.νcut,
                                               t.points, t.profile, t.exact, t.sampling, t.data)
@@ -3613,4 +3630,79 @@ end
     χ, h = [400.0, 500.0, 700.0], 1e-4
     slope = (first(surface(χ .+ [0, h, 0])) - first(surface(χ .- [0, h, 0]))) / 2h
     @test last(surface(χ)) ≈ -slope rtol = 1e-6
+end
+
+@testset "Rybicki scheme with an opacity table beside explicit levels" begin
+    case = joinpath(REF, "optab")
+    spec, kw = read(joinpath(case, "hybrid.5"), Spec)                   # H⁻ and H explicit, the rest in the table
+    table = read(joinpath(case, "hmc.dat"), OpacityTable)               # without the opacity of H, Mg and Ca
+    abund = compose(spec; dir = REF, kw...)
+    atoms = assemble(spec; dir = REF, kw...)
+    freq = StellarAtmospheres.sample(spec, atoms, table; kw...)
+    start = read(joinpath(case, "rybicki.7"), Model)
+    theirs = read(joinpath(case, "hybrid.7"), Model)
+    solveit(; grid = freq) = converge(Rybicki(), spec, atoms, abund, start, grid; kw...)
+
+    @testset "grid" begin
+        sections = freq.treatment.background
+        @test freq.treatment.edges < freq.continuum < length(freq)
+        @test sections.ν == freq.ν && :iophem in sections.table.included && !(:iophmi in sections.table.included)
+        @test all(in(freq.ν[1:freq.continuum]), StellarAtmospheres.sample(table; nfreqtable = kw.nfreqtable).ν)
+        kept = StellarAtmospheres.sample(spec, atoms, table; kw..., keepopacity = 1)
+        @test isempty(kept.treatment.background.table.included) && kept.ν == freq.ν
+    end
+
+    @testset "against TLUSTY" begin
+        c = solveit()
+        @test c.converged && length(c.history) == 9
+        changes = [0.0352, 0.00739, 0.00189, 0.000414, 7.85e-5, 2.84e-5, 1.19e-5, 4.85e-6]
+        @test all(isapprox(h.temperature, x; rtol = 2e-2) for (h, x) in zip(c.history[2:end], changes))
+        @test c.model.temp ≈ theirs.temp rtol = 2e-5
+        @test c.model.dens ≈ theirs.dens rtol = 2e-4
+        @test maximum(abs.(c.model.elec ./ theirs.elec .- 1)) < 2e-4
+        @test c.model.totn ≈ theirs.totn rtol = 5e-5
+        floor = 1e-6 .* maximum(theirs.popul; dims = 1)
+        @test all(isapprox.(c.model.popul, theirs.popul; rtol = 1e-3, atol = 0) .|
+                  (abs.(c.model.popul .- theirs.popul) .< floor))
+    end
+
+    @testset "corrected behaviour" begin
+        fixed = behaviour(() -> solveit(; grid = StellarAtmospheres.sample(spec, atoms, table; kw...)), Corrected())
+        @test fixed.converged && length(fixed.history) <= 12
+        # beyond the frequencies of the table TLUSTY takes 1 cm²/g, which cools its surface; deeper the models agree
+        @test fixed.model.temp[1] > 1.1theirs.temp[1]
+        @test maximum(abs.(fixed.model.temp[40:end] ./ theirs.temp[40:end] .- 1)) < 5e-3
+    end
+
+    @testset "what does not take such a grid" begin
+        S = StellarAtmospheres
+        @test_throws ArgumentError S.sample(spec, atoms; kw...)                             # without its table
+        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., table = 0)
+        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., ntail = 0)
+        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., sampling = 1)
+        @test_throws ArgumentError converge(Rybicki(), spec, atoms, abund, start, freq; kw..., table = -1)
+        @test_throws ArgumentError converge(Feautrier(), spec, atoms, abund, start, freq; kw...)
+        @test_throws ArgumentError solve(spec, atoms, abund, freq; kw...)
+    end
+
+    # TLUSTY's test case g55nryb, with Mg and Ca explicit too: it takes the table of 115 MB and the data of TLUSTY
+    if haskey(ENV, "TLUSTY_FULL") && haskey(ENV, "TLUSTY_DATA")
+        @testset "test case g55nryb of TLUSTY (TLUSTY_FULL)" begin
+            root = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
+            full, fkw = read(joinpath(case, "g55nryb.5"), Spec)
+            opacities = read(joinpath(root, "data", "optab11_7hmc.dat"), OpacityTable)
+            composition = compose(full; dir = root, fkw...)
+            levels = assemble(full; dir = root, fkw...)
+            grid = StellarAtmospheres.sample(full, levels, opacities; fkw...)
+            @test length(grid) == 40762
+            c = converge(Rybicki(), full, levels, composition, read(joinpath(case, "g55l.7"), Model), grid; fkw...)
+            r = read(joinpath(case, "g55nryb.7"), Model)
+            @test c.converged && length(c.history) == 8
+            @test c.model.temp ≈ r.temp rtol = 2e-5
+            @test c.model.dens ≈ r.dens rtol = 2e-4
+            @test maximum(abs.(c.model.elec ./ r.elec .- 1)) < 2e-4
+            floor = 1e-6 .* maximum(r.popul; dims = 1)
+            @test all(isapprox.(c.model.popul, r.popul; rtol = 1e-3, atol = 0) .| (abs.(c.model.popul .- r.popul) .< floor))
+        end
+    end
 end

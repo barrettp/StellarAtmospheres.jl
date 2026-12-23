@@ -40,6 +40,9 @@ const SEATON_RATE = 1.55e13
 const REGEMORTER_RATE = degrade(19.7363)
 const REGEMORTER_GAUNT = 0.25                    # the least Gaunt factor of collision code 0
 const GAUNT_RATE = degrade(0.276)                # ḡ = 0.276 eᵘ E₁(u)
+const GAUNT_FIT_LIMIT = 14.0                     # above this u the fitted factor is GAUNT_FIT (1 + GAUNT_SLOPE / u) / √u
+const GAUNT_FIT = degrade(0.066)
+const GAUNT_SLOPE = 1.5
 const EISSNER_RATE = 8.631e-6
 const EXPONENT_CUT = 35.0                        # excitation to upper levels with a larger hν/kT is neglected
 const TABULATED = 20                             # the largest quantum number of the hydrogenic oscillator strengths
@@ -81,6 +84,7 @@ struct Allen <: Formula end                      # ionization
 struct Regemorter{T<:Real} <: Formula; ḡ::T end  # excitation (Van Regemorter), with the least Gaunt factor ḡ
 struct Simple{N} <: Formula end                  # SIMPLE1 and SIMPLE2
 struct EissnerSeaton <: Formula end              # excitation, from a collision strength
+struct Fitted <: Formula end                     # excitation, Van Regemorter with a fitted Gaunt factor (CSPEC, code -1)
 struct Kurucz{T<:Real} <: Formula; teff::T end   # excitation between superlevels of iron, from strengths at Teff (code 9)
 
 # the formula of a transition from `level` and the strength it takes, by the collision code of the data file
@@ -97,6 +101,8 @@ function decode(f::F, ::Type{Formula}, t::Transition, level::Level, iron = nothi
         c == 3 && return f(Simple{2}(), t.c₀)
         c == 4 && return f(EissnerSeaton(), t.c₀ / level.g)
         c == 9 && iron !== nothing && return f(Kurucz(iron.teff), get(iron.omega, k, 0.0))
+        c == -1 && return f(Fitted(), t.f)
+        c == -2 && return f(Regemorter(t.c₀), t.f)           # CSPEC: the fitted factor has this least value
     else
         c == 0 && return f(Seaton(), t.data.σ₀)
         c == 1 && return f(Allen(), t.data.σ₀)
@@ -118,6 +124,10 @@ collide(::Seaton, T::Real, u::Real, a::Real) = SEATON_RATE / sqrt(T) / abs(u) * 
 collide(::Allen, T::Real, u::Real, a::Real) = a * exp(-u) / (T * sqrt(T)) / u / u
 collide(f::Regemorter, T::Real, u::Real, a::Real) =
     REGEMORTER_RATE / (T * sqrt(T)) * exp(-u) / u * max(f.ḡ, GAUNT_RATE * exp(u) * integrate(u)) * a
+function collide(::Fitted, T::Real, u::Real, a::Real)
+    ḡ = u <= GAUNT_FIT_LIMIT ? GAUNT_RATE * exp(u) * integrate(u) : GAUNT_FIT * (1 + GAUNT_SLOPE / u) / sqrt(u)
+    REGEMORTER_RATE / (T * sqrt(T)) * exp(-u) / u * ḡ * a
+end
 collide(::Simple{1}, T::Real, u::Real, a::Real) = COLLISION_RATE * sqrt(T) * exp(-u) * a
 collide(::Simple{2}, T::Real, u::Real, a::Real) = collide(Simple{1}(), T, u, a) * (1 + u)
 collide(::EissnerSeaton, T::Real, u::Real, a::Real) = EISSNER_RATE / sqrt(T) * exp(-u) * a

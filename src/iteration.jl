@@ -121,10 +121,14 @@ arrange(::Nothing, method, spec, atoms, abund, model, sections::TableSections; k
 function arrange(::Nothing, method, spec, atoms, abund, model, freq; kw...)
     iron = blanket(spec, atoms, model, freq; kw...)             # sets the points of the lines of iron in the grid
     any(!isempty, freq.span) || return freq, nothing, nothing
-    grid, profiles = select(method, spec, atoms, model, freq,
-                            tabulate(spec, atoms, abund, model, freq; iron, kw...); kw...)
+    grid, profiles = cull(background(freq), method, spec, atoms, model, freq,
+                          tabulate(spec, atoms, abund, model, freq; iron, kw...); kw...)
     grid, freeze(behaviour(), profiles), iron
 end
+
+# TLUSTY selects no lines with an opacity table (LINSEL)
+cull(::Nothing, args...; kw...) = select(args...; kw...)
+cull(::TableSections, method, spec, atoms, model, freq, profiles; kw...) = freq, profiles
 
 # what TLUSTY leaves in its variables for the next linearization: GRAV, which RADPRE reads before it is set again, holds
 # for a disk the gravity between the two deepest points of the heights ψ of the last one
@@ -192,6 +196,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ, nλtemp = $nλtemp"))
     spec.lte || ngformal <= 0 || max(nλ, nλtemp) < ngformal ||
         throw(ArgumentError("the acceleration of the Λ iterations (iacpp) is not implemented"))
+    exclude(freq)
     grid, held, iron = arrange(profiles, method, spec, atoms, abund, model, freq; bergfc, kw...)
     iron = Ref{Any}(iron)               # the cross-sections of the iron lines, held between renewals
     b = behaviour()
@@ -281,7 +286,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
 end
 
 # The grid of the LTE model that starts a chain: TLUSTY has no opacity sampling for its LTE-grey run (NSTPAR)
-classical(freq::Frequencies{<:Real,Explicit}, spec::Spec, atoms::Atoms; kw...) = freq
+classical(freq::Frequencies{<:Real,<:Explicit}, spec::Spec, atoms::Atoms; kw...) = freq
 classical(::Frequencies{<:Real,Sampled}, spec::Spec, atoms::Atoms; kw...) = sample(spec, atoms; kw..., sampling = 0)
 
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...)

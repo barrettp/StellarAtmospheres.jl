@@ -454,4 +454,4 @@ function refresh(p::LineProfiles, spec::Spec, atoms::Atoms, abund::Abundances, m
 end
 
 # a grid with explicit lines has none of iron
-blanket(::Spec, ::Atoms, ::Model, ::Frequencies{<:Real,Explicit}; kw...) = nothing
+blanket(::Spec, ::Atoms, ::Model, ::Frequencies{<:Real,<:Explicit}; kw...) = nothing

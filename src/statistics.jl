@@ -32,7 +32,7 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
         throw(DimensionMismatch("the model must have the populations of the $(length(atoms.levels)) levels"))
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
-    nd < ltedepth && !any(l -> l.lte, atoms.levels) || throw(ArgumentError("levels forced to LTE are not implemented"))
+    nd < ltedepth || throw(ArgumentError("levels forced to LTE from a depth on are not implemented"))
 
     chains = group(atoms)
     iron = profiles === nothing ? nothing : profiles.iron
@@ -50,7 +50,7 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
             total = model.dens[id] / abund.wmm[id] / abund.ytot[id] * abund.abundance[first(chain).atom, id]
             ref = refer(chain, view(reference, :, id))
             left = zeroed === nothing ? neglect(atoms, chain, ref, ne, sbf, rates; popzero2) : zeroed[span, id]
-            A, b = assemble(atoms, chain, ref, left, ne, usum, wop, rates, collisional)
+            A, b = assemble(atoms, chain, ref, left, ne, usum, sbf, wop, rates, collisional)
             b[ref-first(span)+1] += total
             x = A \ b
             for (i, level) in enumerate(span)
@@ -128,28 +128,36 @@ function neglect(atoms::Atoms, chain, ref::Integer, ne::Real, sbf::AbstractVecto
 end
 
 # the rate matrix of one element: the rate equation of every level but the reference level, whose row holds the
-# conservation of the atoms, with the levels above the explicit ones (RATMAT)
+# conservation of the atoms, with the levels above the explicit ones (RATMAT). The row of a level that its data file keeps
+# in LTE holds its Saha ratio to the ground level of the next ion.
 function assemble(atoms::Atoms, chain, ref::Integer, zeroed::AbstractVector{Bool}, ne::Real, usum::AbstractVector,
-                  wop::AbstractVector, radiative::Rates, collisional::Rates)
+                  sbf::AbstractVector, wop::AbstractVector, radiative::Rates, collisional::Rates)
     span = first(chain).nfirst:last(chain).nnext
     offset = first(span) - 1
     r = ref - offset
     n = length(span)
     A, b = zeros(n, n), zeros(n)
+    held(i) = i < n && atoms.levels[i+offset].lte      # the ground level of the highest ion has no Saha ratio
     for (k, t) in enumerate(atoms.transitions)
         t.lower in span || continue
         i, j = t.lower - offset, t.upper - offset
         (zeroed[i] || zeroed[j]) && continue
         up = (collisional.up[k] + radiative.up[k]) * wop[t.upper]
         down = (collisional.down[k] + radiative.down[k]) * wop[t.lower]
-        if i != r
+        if i != r && !held(i)
             A[i, i] += up
             A[i, j] -= down
         end
-        if j != r
+        if j != r && !held(j)
             A[j, j] += down
             A[j, i] -= up
         end
+    end
+    for ion in chain, level in ion.nfirst:ion.nlast
+        i = level - offset
+        (held(i) && i != r) || continue
+        A[i, i] = 1.0
+        A[i, ion.nnext-offset] = -ne * sbf[level] * wop[level]
     end
     for i in 1:n
         zeroed[i] || continue

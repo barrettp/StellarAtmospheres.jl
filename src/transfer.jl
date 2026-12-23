@@ -400,12 +400,13 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model; bergfc::Real 
         ne = model.elec[id]
         layer = condense(atoms, table, model, id; bergfc, profiles, iron)
         sweep!(c, nothing, atoms, table, layer, 1:nν; bergfc,
-               neutrals = neutrals === nothing ? Neutrals() : neutrals[id], sources...)
+               neutrals = neutrals === nothing ? Neutrals() : neutrals[id], withhold(table.background, sources)...)
         # OPACF0 has only Thomson scattering in the extinction; the transfer equation needs all scattering (OPACF1)
         χ[:, id] .= c.abso .+ (c.scat .- ne * thomson)
         η[:, id] .= c.emis
         σ[:, id] .= c.scat
     end
+    shroud!(χ, η, table.background, model)
     χ, η, σ
 end
 

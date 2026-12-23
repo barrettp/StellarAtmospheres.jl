@@ -38,6 +38,40 @@ function occupy(s::Statistical, atoms::Atoms, abund::Abundances, model::Model; b
                           profiles))
 end
 
+# The LTE populations that start a model out of LTE which has none (INPMOD). TLUSTY takes them from its rate matrix,
+# which in LTE has no equation for the ionization of the reference level: each element starts with the levels above its
+# reference level empty, and their lines without opacity in the first Λ iteration.
+strand(::Behaviour, ::Populations, atoms::Atoms, model::Model) = model
+
+function strand(::Tlusty208, ::Statistical, atoms::Atoms, model::Model)
+    popul = copy(model.popul)
+    for chain in group(atoms), id in eachindex(model.dm)
+        span = first(chain).nfirst:last(chain).nnext
+        # the reference level: the most populated ground level of an ion (REFLEV)
+        ref = argmax(level -> popul[level, id], (map(ion -> ion.nfirst, chain)..., last(span)))
+        kept = first(span):ref
+        popul[kept, id] .*= sum(view(popul, span, id)) / sum(view(popul, kept, id))
+        popul[ref+1:last(span), id] .= 0.0
+    end
+    Model(model, popul)
+end
+
+# The composition of the model that the iterations start from. TLUSTY reads a start model out of LTE before it switches
+# particle conservation off for this scheme (INPMOD), so from then on the mean mass is that of the molecules of the
+# start model; in LTE it stays that of the atoms.
+acquire(b::Behaviour, ::Populations, abund::Abundances, atoms::Atoms, model::Model) =
+    react!(Composition(abund; conserve = conserves(b, 1)), atoms, model)
+
+function acquire(b::Tlusty208, ::Statistical, abund::Abundances, atoms::Atoms, model::Model)
+    s = Composition(abund)
+    for id in eachindex(model.dm)
+        T, ne = model.temp[id], model.elec[id]
+        N = hasmolecules(model) ? model.totn[id] : model.dens[id] / s.abund.wmm[id] + ne
+        react!(s, atoms, id, T, N, ne / N)
+    end
+    Composition(s.abund, s.neutrals, s.pressures, conserves(b, 1))
+end
+
 # the line profiles that the statistical equilibrium takes: LTE needs none
 lineset(::Thermal, lines) = (;)
 lineset(::Statistical, lines) = (; profiles = lines)
@@ -77,10 +111,10 @@ function disturb(s::Statistical, atoms::Atoms, abund::Abundances, model::Model, 
 end
 
 # Whether the emissivity follows the temperature as that of a gas in LTE, through the Planck function, or as the
-# populations of the displaced model give it. TLUSTY takes the first with molecules, out of LTE too.
-planckian(::Thermal, ::Behaviour, molecules::Integer) = true
-planckian(::Statistical, ::Corrected, molecules::Integer) = false
-planckian(::Statistical, ::Tlusty208, molecules::Integer) = molecules > 0
+# populations of the displaced model give it. TLUSTY takes the first with molecules, out of LTE too, and so does
+# `Corrected()`: it sets only the matrix of an iteration, and with the exact derivative the iterations diverge.
+planckian(::Thermal, molecules::Integer) = true
+planckian(::Statistical, molecules::Integer) = molecules > 0
 
 # the temperature that OPACTR divides the displacements by: that of the depth, but TLUSTY leaves in `T` the deepest one,
 # the last that its loops set
@@ -153,7 +187,7 @@ function differentiate(atoms::Atoms, composition::Composition, table::Union{Cros
     τ = [δ * unit(divisor, model.temp, id) for id in 1:nd]'
     a, e, s = χ ./ ρ, η ./ ρ, σ ./ ρ
     dχ, dσ = (χ′ ./ ρ′ .- a) ./ τ, (σ′ ./ ρ′ .- s) ./ τ
-    dη = if planckian(populations, behaviour(), composition.abund.molecules)
+    dη = if planckian(populations, composition.abund.molecules)
         Tm = model.temp'
         (dχ .- dσ) .* planck.(table.ν, Tm) .+ (a .- s) .* differentiate.(planck, table.ν, Tm)
     else
@@ -557,12 +591,15 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     sources = equip(freq, choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus); rayleigh)
     # the keywords of the formal solutions
     formal = (; nμ, bergfc, bfinterp, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    # the composition of the gas, which the equilibrium with molecules changes with the model
+    composition = acquire(behaviour(), track(spec, Float64), abund, atoms, model)
+    # a model without populations starts from those of LTE, as TLUSTY reads it (INPMOD)
+    size(model.popul, 1) == length(atoms.levels) ||
+        (model = strand(behaviour(), track(spec, Float64), atoms, occupy(atoms, composition.abund, model; bergfc, popzero)))
     grid, held, iron = arrange(profiles, Feautrier(), spec, atoms, abund, model, freq; formal..., kw...)
     iron === nothing ||
         throw(ArgumentError("the iron lines of opacity sampling are not implemented in the Rybicki scheme"))
     sections = tabulate(atoms, grid; bfinterp)
-    # the composition of the gas, which the equilibrium with molecules changes with the model
-    composition = react!(Composition(abund; conserve = conserves(behaviour(), 1)), atoms, model)
     abund.molecules > 0 && (sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...))
     neutrals = scatterers(sections, composition)
     # the profiles of a model: those held, or else its own, if the grid has lines
@@ -599,6 +636,17 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         s.entering = model
         occupy(s, atoms, composition.abund, model; bergfc, popzero, profiles = lines)
     end
+    # ALIST1: with molecules OPACTR finds the populations of the displaced model from the radiative rates of the model
+    # without preconditioning. With preconditioned ones the collisions, which stay those of INILAM, would hold the
+    # ionization of a deep layer where it is. They are kept in the form of the rates of `s.entering` (RRD).
+    linearize!(::Thermal, model) = nothing
+    function linearize!(s::Statistical, model)
+        composition.abund.molecules > 0 || return
+        lines = shine(model)
+        rates = irradiate(Feautrier(), spec, atoms, model, grid; formal..., kw..., profiles = lines,
+                          abund = composition.abund, rybicki = 1, precond = 0, previous = s.rates, zeroed = s.zeroed)
+        s.rates = restate(rates, atoms, model, s.entering; bergfc)
+    end
     # RESOLV: the Λ iterations of iteration i, and the levels that the first ones leave out (IPZERO, PZERT)
     function relax(model, i, loops)
         zeroing = i <= zeroiter
@@ -631,6 +679,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         counted === nothing || (model = first(settle(renew(s, model), counted)))
         model = relax(model, i, nλ)
         entering = model
+        linearize!(s, model)
         model, grd, counted, opacities = settle(model)
         lines = shine(model)
         slope = differentiate(atoms, composition, sections, model, grd, gravity; δ, bergfc, popzero, profiles = lines,
