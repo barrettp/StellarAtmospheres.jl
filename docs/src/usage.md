@@ -127,7 +127,8 @@ level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `Mer
 ## Opacity tables
 
 TLUSTY's models of cool stars take their opacities from a table in temperature, density and frequency. No model of the
-package uses a table yet: it can be read, brought to the frequencies of a model and evaluated.
+package uses a table yet: it can be read, brought to the frequencies of a model and evaluated, and gives the opacity and
+scattering of a gas.
 
 ```julia
 table = read("optab11_7f.dat", OpacityTable)                    # the text form of TLUSTY's tables
@@ -138,6 +139,21 @@ fine = StellarAtmospheres.interpolate(table, grid.ν)            # `TABINT`
 
 The logarithm of the opacity is linear in those of the temperature, the density and the frequency. Below the lowest
 temperature or density of the table it has its value there, and above the highest it is extrapolated, as in TLUSTY.
+
+A table has the absorption only. `tabulate` adds the Rayleigh scattering cross-sections of H I, He I and H₂ to it, and
+`absorb` then gives the absorption, emission and scattering of a gas in LTE, per cm, with the scattering by electrons.
+The gas comes from the equation of state, here for a star whose input file is `spec` with the keywords `kw`:
+
+```julia
+abund = compose(spec; dir, kw...)
+atoms = assemble(spec; dir, kw...)                   # none: all the opacity is that of the table
+sections = tabulate(table, grid.ν)
+composition = Composition(abund; conserve = false)   # the mean mass of TLUSTY's Rybicki scheme
+id, T, N = 1, 5500.0, 1e17                           # a depth, its temperature and particle density
+gas = react!(composition, atoms, id, T, N)
+c = absorb(sections, T, gas.ρ, gas.ne, composition.neutrals[id])
+rosseland, planck = average(grid.ν, grid.w, c, T)    # mean opacities, per cm
+```
 
 ## Frequency grid
 

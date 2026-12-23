@@ -1,5 +1,6 @@
 # The opacity tables of TLUSTY: the logarithm of the opacity per gram on a grid of temperature, density and frequency
-# (TABINI), its interpolation to other frequencies (TABINT) and to a temperature and density (OPCTAB).
+# (TABINI), its interpolation to other frequencies (TABINT) and to a temperature and density, and the scattering that is
+# added to it (RAYLEIGH and OPCTAB).
 
 const TABLE_FREQUENCY_LIMIT = 3.2880        # frtlim: no larger frequency of a table is read, 10¹⁵ Hz
 const TABLE_FREQUENCY_UNIT = 1.0e15
@@ -152,7 +153,8 @@ end
 
 The opacity per gram (cm²/g) of `table` at its frequency `ij`, or at all its frequencies, for the temperature `T` and
 density `ρ`, with its logarithm linear in those of `T` and `ρ` (`OPCTAB`). Below the temperatures or densities of the
-table it has its value at the lowest, and above them it is extrapolated. It does not include the scattering.
+table it has its value at the lowest, and above them it is extrapolated. It does not include the scattering, which
+[`TableSections`](@ref) adds.
 """
 absorb(table::OpacityTable, ij::Integer, T::Real, ρ::Real) =
     exp(blend(table.lnκ, place(table.lnT, log(T)), place(table.lnρ, log(ρ)), ij))
@@ -164,4 +166,81 @@ function absorb!(κ::AbstractVector, table::OpacityTable, T::Real, ρ::Real)
         κ[ij] = exp(blend(table.lnκ, t, r, ij))
     end
     κ
+end
+
+# TLUSTY takes the frequency of He and H₂ from a variable that it never sets (RAYLEIGH), which leaves them without
+# Rayleigh scattering
+mute(::Corrected, density) = density
+mute(::Tlusty208, density) = zero(density)
+
+"""
+    TableSections
+
+An opacity table at the frequencies of a model, with the Rayleigh scattering cross-sections there: `rayleigh[ij, 1]`,
+`rayleigh[ij, 2]` and `rayleigh[ij, 3]` are those of H I, He I and H₂ (cm²). [`tabulate`](@ref) computes it.
+"""
+struct TableSections{R<:Real}
+    table::OpacityTable{R}
+    rayleigh::Matrix{Float64}
+end
+
+Base.show(io::IO, s::TableSections) = print(io, "TableSections(", s.table, ")")
+
+"""
+    tabulate(table::OpacityTable, ν = table.ν) -> TableSections
+
+The `table` at the frequencies `ν`, [`interpolate`](@ref)d to them if they are not its own, and the scattering
+cross-sections there.
+"""
+function tabulate(table::OpacityTable, ν::AbstractVector{<:Real} = table.ν)
+    at = ν === table.ν ? table : interpolate(table, ν)
+    c = constants().LIGHT
+    rayleigh = zeros(length(at.ν), 3)
+    for (ij, f) in enumerate(at.ν)
+        rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] =
+            scatter(1, f, c), scatter(2, f, c), scatter(MolecularHydrogen(), f, c)
+    end
+    TableSections(at, rayleigh)
+end
+
+"""
+    absorb(sections::TableSections, T, ρ, ne, neutrals; rayleigh = 1, rayleighHe = 1, rayleighH2 = 1) -> Continuum
+    absorb!(c::Continuum, sections::TableSections, T, ρ, ne, neutrals; ...) -> c
+
+The absorption, emission and scattering coefficients (cm⁻¹) of an opacity table for a gas of temperature `T`, density
+`ρ` (g cm⁻³), electron density `ne` and the `neutrals` of its equation of state, in LTE (`OPCTAB` for the full table,
+`IOPTAB < 0`). The scattering is that by electrons and, with `rayleigh > 0` (`IFRAYL`), Rayleigh scattering by H I and,
+with `rayleighHe` (`IRSCHE`) and `rayleighH2` (`IRSCH2`), by He I and H₂. The absorption includes the scattering. With
+[`Tlusty208`](@ref) He I and H₂ do not scatter.
+"""
+absorb(s::TableSections, T::Real, ρ::Real, ne::Real, neutrals::Neutrals; kw...) =
+    absorb!(Continuum(length(s.table.ν)), s, T, ρ, ne, neutrals; kw...)
+
+function absorb!(c::Continuum, s::TableSections, T::Real, ρ::Real, ne::Real, neutrals::Neutrals;
+                 rayleigh::Integer = 1, rayleighHe::Integer = 1, rayleighH2::Integer = 1)
+    rayleigh >= 0 ||
+        throw(ArgumentError("a table of Rayleigh scattering (rayleigh < 0, IFRAYL) is not read yet"))
+    (; table) = s
+    n = length(table.ν)
+    length(c.abso) == length(c.emis) == length(c.scat) == n ||
+        throw(DimensionMismatch("one coefficient for each frequency of the table"))
+    K = constants()
+    b = behaviour()::Union{Corrected,Tlusty208}
+    hydrogen = rayleigh > 0 ? neutrals.hydrogen : 0.0
+    helium = rayleigh > 0 && rayleighHe != 0 ? mute(b, neutrals.helium) : 0.0
+    h2 = rayleigh > 0 && rayleighH2 != 0 ? mute(b, neutrals.h2) : 0.0
+    electrons = ne * K.THOMSON
+    hkt, bn = K.HK / T, K.BN
+    t, r = place(table.lnT, log(T)), place(table.lnρ, log(ρ))
+    σ = s.rayleigh
+    @inbounds for ij in 1:n
+        ν = table.ν[ij]
+        xkf = exp(-hkt * ν)
+        κ = exp(blend(table.lnκ, t, r, ij)) * ρ
+        scat = hydrogen * σ[ij, 1] + helium * σ[ij, 2] + h2 * σ[ij, 3] + electrons
+        c.scat[ij] = scat
+        c.abso[ij] = κ + scat
+        c.emis[ij] = κ * (xkf / (1 - xkf)) * (bn * (ν * FREQUENCY_UNIT)^3)
+    end
+    c
 end
