@@ -3394,6 +3394,31 @@ end
         @test largest(theirs, start, :temp) > 0.1                   # far from LTE
     end
 
+    # without molecules the derivatives keep the departures from LTE, in place of solving for the populations of the
+    # displaced model. TLUSTY's iterations end in NaN with IFMOL = 0, so there is no model of its own to compare; the
+    # molecules of pure hydrogen at 10000 K change the model by little
+    @testset "without molecules" begin
+        c = chain(REF; hydrogenprofile = nothing, molecules = 0)
+        @test c.converged && length(c.history) <= 45
+        theirs = read(joinpath(dir, "approx.7"), Model)            # TLUSTY's, with molecules
+        @test largest(c.model, theirs, :temp) < 1e-3 && largest(c.model, theirs, :dens) < 1e-3
+        @test largest(c.model, theirs, :elec) < 1e-2 && populations(c.model, theirs) < 2e-2
+        # the two behaviours then differentiate alike, but for TLUSTY's divisor: the temperature of the deepest depth
+        atoms = assemble(spec; dir = REF, kw..., hydrogenprofile = nothing)
+        freq = sample(spec, atoms; kw..., hydrogenprofile = nothing)
+        abund = compose(spec; dir = REF, kw..., molecules = 0)
+        table = StellarAtmospheres.tabulate(atoms, freq)
+        m, grd = c.model, zeros(length(c.model.dm))
+        slope(b) = behaviour(b) do
+            StellarAtmospheres.differentiate(atoms, abund, table, m, grd, StellarAtmospheres.weigh(spec.object);
+                                             populations = StellarAtmospheres.track(spec, Float64))
+        end
+        ours, theirs = slope(DEFAULT_BEHAVIOUR), slope(Tlusty208())
+        for f in (:dχ, :dη)
+            @test getfield(ours, f) .* m.temp' ≈ getfield(theirs, f) .* m.temp[end]
+        end
+    end
+
     # the profiles of Tremblay & Bergeron of all 16 levels need their whole table
     if haskey(ENV, "TLUSTY_DATA") && isdir(expanduser(ENV["TLUSTY_DATA"]))
         @testset "profiles of Tremblay (TLUSTY_DATA)" begin
