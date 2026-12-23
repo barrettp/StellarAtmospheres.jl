@@ -3442,6 +3442,7 @@ end
     path = joinpath(REF, "optab", "table.dat")
     table = read(path, OpacityTable)
     @test size(table.lnκ) == (11, 7, 50) && issorted(table.ν; rev = true)     # one frequency is above frtlim
+    @test repr(table) == "OpacityTable(11 temperatures, 7 densities, 50 frequencies)"
     @test length(read(path, OpacityTable; frtlim = 4.0).ν) == 51
     grid = StellarAtmospheres.sample(table; nfreqtable = 30000)
     fine = StellarAtmospheres.interpolate(table, grid.ν)
