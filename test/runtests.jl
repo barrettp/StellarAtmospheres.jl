@@ -3476,3 +3476,52 @@ end
     end
     @test_throws ArgumentError StellarAtmospheres.sample(table; nfreqtable = 1)
 end
+
+@testset "Gas and opacity of an opacity table against TLUSTY" begin
+    case = joinpath(REF, "optab")
+    spec, kw = read(joinpath(case, "g55l.5"), Spec)       # a star of 5500 K with molecules and the full table
+    @test kw.table == -1 && kw.rayleigh == 1 && kw.nfreqtable == 30000
+    abund = compose(spec; dir = REF, kw...)
+    atoms = assemble(spec; dir = REF, kw...)
+    @test isempty(atoms.levels)
+    table = read(joinpath(case, "table.dat"), OpacityTable)
+    grid = StellarAtmospheres.sample(table; nfreqtable = kw.nfreqtable)
+    sections = tabulate(table, grid.ν)
+    @test repr(sections) == "TableSections(OpacityTable(11 temperatures, 7 densities, 30000 frequencies))"
+    @test tabulate(table).table === table                 # at its own frequencies it is not interpolated
+
+    lines = readlines(joinpath(case, "gas.txt"))
+    composition = Composition(abund; conserve = false)    # the mean mass of TLUSTY's Rybicki scheme
+    errors = Float64[]
+    for k in 1:9:length(lines)
+        id = parse(Int, split(lines[k])[2])
+        T, N = parse.(Float64, split(lines[k])[3:4])
+        ne, ρ, ross, planck = parse.(Float64, split(lines[k+1]))
+        gas = react!(composition, atoms, id, T, N)
+        c = absorb(sections, T, gas.ρ, gas.ne, composition.neutrals[id])
+        mean = average(grid.ν, grid.w, c, T)
+        push!(errors, abs(gas.ne / ne - 1), abs(gas.ρ / ρ - 1), abs(mean[1] / gas.ρ / ross - 1),
+              abs(mean[2] / gas.ρ / planck - 1))
+        for line in lines[k+3:k+8]
+            ij, ν, κ, σ = parse.(Float64, split(line))
+            ij = Int(ij)
+            push!(errors, abs(grid.ν[ij] / ν - 1), abs((c.abso[ij] - c.scat[ij]) / gas.ρ / κ - 1),
+                  abs(c.scat[ij] / gas.ρ / σ - 1))
+        end
+    end
+    @test length(errors) == 7 * 22 && maximum(errors) < 1e-11
+
+    # He I and H₂ scatter only where TLUSTY's slip is corrected
+    T, ρ, ne = 5500.0, 2e-7, 1e13
+    neutrals = StellarAtmospheres.Neutrals(1e17, 1e16, 1e15, 0.0, 0.0, true)
+    slip = absorb(sections, T, ρ, ne, neutrals)
+    full = behaviour(() -> absorb(sections, T, ρ, ne, neutrals), Corrected())
+    hydrogen = absorb(sections, T, ρ, ne, neutrals; rayleighHe = 0, rayleighH2 = 0)
+    @test slip.scat == hydrogen.scat && all(full.scat .> slip.scat)
+    @test full.scat ≈ slip.scat .+ 1e16 .* sections.rayleigh[:, 2] .+ 1e15 .* sections.rayleigh[:, 3]
+    @test full.abso - full.scat ≈ slip.abso - slip.scat && full.emis == slip.emis
+    @test all(==(ne * constants().THOMSON), absorb(sections, T, ρ, ne, neutrals; rayleigh = 0).scat)
+    @test absorb!(slip, sections, T, ρ, ne, neutrals) === slip
+    @test_throws ArgumentError absorb(sections, T, ρ, ne, neutrals; rayleigh = -1)
+    @test_throws DimensionMismatch absorb!(StellarAtmospheres.Continuum(3), sections, T, ρ, ne, neutrals)
+end

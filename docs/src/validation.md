@@ -43,7 +43,8 @@ of the survey takes 1.4 s in the full model.
 
 For a table of TLUSTY's distribution (99,729 frequencies) on a grid of 30,000, the frequencies and weights are TLUSTY's
 and the opacities at temperatures and densities in and beyond the table agree to 1e-14. A table of 50 of its frequencies
-does the same in the tests.
+does the same in the tests. With the table, the electron density, the absorption, the scattering and the Rosseland and
+Planck means of seven layers from 3200 to 30000 K, with molecules in the cooler five, agree to 1e-12.
 
 ## Models and radiation
 

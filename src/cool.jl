@@ -32,12 +32,15 @@ struct MolecularHydrogen end
 const RAYLEIGH_H2 = (degrade(8.14e-13), degrade(1.28e-6), degrade(1.61))
 const RAYLEIGH_H2_MAX = degrade(2.922e15)      # no larger frequency is put in the fit, Hz
 
-# the Rayleigh scattering cross-section of H₂ at the frequency ν (OPADD)
-function scatter(::MolecularHydrogen, ν::Real)
-    x = (constants().LIGHT_SP / min(ν, RAYLEIGH_H2_MAX))^2
+# the Rayleigh scattering cross-section of H₂ at the frequency ν, for the speed of light c
+function scatter(::MolecularHydrogen, ν::Real, c::Real)
+    x = (c / min(ν, RAYLEIGH_H2_MAX))^2
     x2 = 1.0 / x / x
-    store(behaviour(), (RAYLEIGH_H2[1] + RAYLEIGH_H2[2] / x + RAYLEIGH_H2[3] * x2) * x2)
+    (RAYLEIGH_H2[1] + RAYLEIGH_H2[2] / x + RAYLEIGH_H2[3] * x2) * x2
 end
+
+# the same as OPADD keeps it
+scatter(m::MolecularHydrogen, ν::Real) = store(behaviour(), scatter(m, ν, constants().LIGHT_SP))
 
 const H2MINUS_LIGHT = degrade(2.997925e18)     # speed of light (Å/s) of h2minus
 const H2MINUS_UNIT = degrade(1.0e-26)          # of the table

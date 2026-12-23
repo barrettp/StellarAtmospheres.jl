@@ -365,17 +365,19 @@ function section(table, ij::Integer, j::Integer, dissolved, ne::Real, T::Real; b
     last(dissolved)[isu, m] * (frinv * frinv * frinv)
 end
 
-# the Rayleigh scattering cross-section of H I (atom 1) or He I (atom 2) at the frequency ν (OPADD)
-function scatter(atom::Integer, ν::Real)
-    K = constants()
+# the Rayleigh scattering cross-section of H I (atom 1) or He I (atom 2) at the frequency ν, for the speed of light c
+function scatter(atom::Integer, ν::Real, c::Real)
     if atom == 1
-        x = (K.LIGHT_SP / min(ν, RAYLEIGH_H_MAX))^2
-        store(behaviour(), (RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x)
+        x = (c / min(ν, RAYLEIGH_H_MAX))^2
+        (RAYLEIGH_H[1] + (RAYLEIGH_H[2] + RAYLEIGH_H[3] / x) / x) / x / x
     else
-        x = (K.LIGHT_SP / min(ν, RAYLEIGH_HE_MAX))^2
-        store(behaviour(), RAYLEIGH_HE[1] / x / x * (1.0 + (RAYLEIGH_HE[2] + RAYLEIGH_HE[3] / (x - RAYLEIGH_HE[4])) / x)^2)
+        x = (c / min(ν, RAYLEIGH_HE_MAX))^2
+        RAYLEIGH_HE[1] / x / x * (1.0 + (RAYLEIGH_HE[2] + RAYLEIGH_HE[3] / (x - RAYLEIGH_HE[4])) / x)^2
     end
 end
+
+# the same as OPADD keeps it
+scatter(atom::Integer, ν::Real) = store(behaviour(), scatter(atom, ν, constants().LIGHT_SP))
 
 """
     CrossSections{T}

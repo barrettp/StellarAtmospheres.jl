@@ -23,7 +23,6 @@ include("spec.jl")
 include("disk.jl")
 include("input.jl")
 include("broadening.jl")
-include("table.jl")
 include("atomic.jl")
 include("iron.jl")
 include("irwin.jl")
@@ -41,6 +40,7 @@ include("cool.jl")
 include("model.jl")
 include("composition.jl")
 include("opacity.jl")
+include("table.jl")
 include("frequencies.jl")
 include("sampling.jl")
 include("convection.jl")
@@ -69,7 +69,7 @@ export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
 export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
 export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile, StarkTable
-export OpacityTable, absorb!
+export OpacityTable, TableSections, absorb!
 export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
 export Abundances, compose, partition, balance, neutralize
 export Molecule, MoleculeTable, Mixture, associate, Induced, Neutrals, MolecularAnion, Methylidyne, Hydroxyl,
