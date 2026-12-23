@@ -9,8 +9,19 @@ How a frequency grid treats the lines (`ISPODF`): [`Explicit`](@ref) or [`Sample
 """
 abstract type Treatment end
 
-"Each line has its own frequency points, added to those of the continuum."
-struct Explicit <: Treatment end
+"""
+    Explicit([background, edges])
+
+Each line has its own frequency points, added to those of the continuum. With an opacity table as the `background` of the
+explicit levels, [`TableSections`](@ref) at the points of the grid, the continuum points are the `edges` points about the
+edges of the levels and then those of the table.
+"""
+struct Explicit{B<:Union{Nothing,TableSections}} <: Treatment
+    background::B
+    edges::Int
+end
+
+Explicit() = Explicit(nothing, 0)
 
 """
     Sampled(nodes, centre, νstart, νcoarse, Δ)
@@ -62,7 +73,18 @@ end
 
 # the points at which the continuum cross-sections are evaluated
 nodes(f::Frequencies) = nodes(f.treatment, f)
-nodes(::Explicit, f::Frequencies) = 1:f.continuum
+nodes(::Explicit{Nothing}, f::Frequencies) = 1:f.continuum
+# with an opacity table the points of its frequencies follow those of the edges, and only those are interpolated between
+nodes(e::Explicit, ::Frequencies) = 1:e.edges
+
+# whether the cross-sections at the point `ij` are those of its own frequency, and not interpolated
+direct(::Treatment, f::Frequencies, ij::Integer) = false
+direct(::Explicit, f::Frequencies, ij::Integer) = ij <= f.continuum
+
+# the opacity table that is the background of the explicit levels on a grid
+background(f::Frequencies) = background(f.treatment)
+background(::Treatment) = nothing
+background(e::Explicit) = e.background
 nodes(s::Sampled, ::Frequencies) = s.nodes
 
 Base.length(f::Frequencies) = length(f.ν)
@@ -292,8 +314,11 @@ the model is LTE-grey. Other keywords are ignored, so that the result of `parse(
 """
 function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0, νmin::Real = 1e12,
                      cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Integer = 0,
-                     ξ::Real = 0.0) where {T}
+                     ξ::Real = 0.0, background::Union{Nothing,OpacityTable} = nothing, nfreqtable::Integer = 0,
+                     keepopacity::Integer = 0) where {T}
     nfread > 0 || throw(ArgumentError("frequencies are read from the model (nfread ≤ 0)"))
+    background === nothing || ntail > 1 ||
+        throw(ArgumentError("a grid with the frequencies of an opacity table needs a tail: ntail = $ntail"))
     levels = atoms.levels
     nlevel = length(levels)
     dfedg = Float64(Float32(0.01))
@@ -474,6 +499,10 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         end
     end
 
+    edges = nfreqc
+    νc, wch = widen(background, ν[1:nfreqc], wch[1:nfreqc]; nfreqtable, νmin, ntail, dfedg)
+    nfreqc = length(νc)
+
     # first and last grid point of each continuum
     nt = length(atoms.transitions)
     ranges = fill(1:0, nt)
@@ -482,7 +511,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         stop = 0
         fr01 = abs(t.mode) in (5, 15) ? t.νcut : t.ν
         for ij in 1:nfreqc
-            ν[ij] >= fr01 && (stop = ij)
+            νc[ij] >= fr01 && (stop = ij)
         end
         ranges[k] = 1:stop
     end
@@ -492,15 +521,15 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     isempty(lines) || icompt == 0 || throw(ArgumentError("lines with Compton scattering are not implemented"))
     merged(k) = abs(atoms.transitions[k].mode) == 2
     ξ₀ = stir(ξ)
-    νs = ν[1:nfreqc]
+    νs = copy(νc)
     for k in [filter(!merged, lines); filter(merged, lines)]
         own = locate(atoms, k, teff, ξ₀)
         ranges[k] = length(νs) .+ (1:length(own))
         append!(νs, own)
     end
     n = length(νs)
-    w = [wco[1:nfreqc]; zeros(T, n - nfreqc)]
-    wchs = [wch[1:nfreqc]; zeros(T, n - nfreqc)]
+    w = [wco[1:edges]; zeros(T, n - edges)]                 # SRTFRQ sets them all again
+    wchs = [wch; zeros(T, n - nfreqc)]
     order = reverse!(arrange(νs))
     order[1] <= nfreqc && order[n] <= nfreqc ||
         throw(ArgumentError("a line reaches beyond the continuum grid (change νmax or νmin)"))
@@ -510,20 +539,60 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     for k in lines
         span[k] = position[first(ranges[k])]:position[last(ranges[k])]
     end
-    Frequencies(νs, w, wchs, [index[1:nfreqc]; ones(Int, n - nfreqc)], level, ranges, nfreqc, order, span, Explicit())
+    Frequencies(νs, w, wchs, [index[1:edges]; ones(Int, n - edges)], level, ranges, nfreqc, order, span,
+                lay(background, νs, edges; keepopacity))
+end
+
+# The continuum points with those of an opacity table, after those about the edges (INIFRT): the frequencies of the table,
+# and `ntail` points below them down to νmin. INIFRT leaves unset what stops Simpson's correction of the weights at the
+# edges (WCH), so that it goes over the unevenly spaced points down to the first line.
+widen(::Nothing, ν::AbstractVector, wch::AbstractVector; kw...) = ν, wch
+
+function widen(table::OpacityTable, ν::AbstractVector{T}, wch::AbstractVector; nfreqtable::Integer, νmin::Real,
+               ntail::Integer, dfedg::Real) where {T}
+    own = sample(table; nfreqtable).ν
+    low = table.ν[end]
+    if low > νmin
+        step = log((1 - dfedg) * low / νmin) / (ntail - 1)
+        append!(own, exp(log(νmin) + step * (k - 1)) for k in ntail:-1:1)
+    end
+    νs = T[ν; own]
+    νs, uneven(behaviour(), νs)
+end
+
+# the flags that stop Simpson's correction: at every point of the grid of a table it is the trapezoidal rule
+uneven(::Tlusty208, ν::AbstractVector) = zero(ν)
+uneven(::Corrected, ν::AbstractVector) = one.(ν)
+
+# the treatment of a grid with the frequencies of its opacity table, if it has one
+lay(::Nothing, ν, edges; kw...) = Explicit()
+
+function lay(table::OpacityTable, ν::AbstractVector, edges::Integer; keepopacity::Integer)
+    own = keepopacity == 0 ? table : OpacityTable(table.lnT, table.lnρ, table.ν, table.lnκ)
+    Explicit(tabulate(own, ν), Int(edges))
+end
+
+# a grid with the opacity of a table as the background of the explicit levels (ioptab > 0)
+function sample(spec::Spec, atoms::Atoms, background::OpacityTable; table::Integer = 1, kw...)
+    table > 0 || throw(ArgumentError("a table beside explicit levels takes ioptab > 0: a full table takes TableSections"))
+    sample(spec, atoms; kw..., table, background)
 end
 
 function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,
                      cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, ξ::Real = 0.0,
                      tsnu::Real = 0.0, vtnu::Real = 0.0, νlinemax::Real = 4.5, νsamplemin::Real = 3.0,
-                     Δνsample::Real = 0.75, ielnu::Integer = 0, kw...)
+                     Δνsample::Real = 0.75, ielnu::Integer = 0, background::Union{Nothing,OpacityTable} = nothing,
+                     nfreqtable::Integer = 0, keepopacity::Integer = 0, kw...)
     teff = emit(spec.object)
-    table == 0 || throw(ArgumentError("frequency grids for opacity tables (ioptab ≠ 0) are not implemented"))
+    table == 0 || background !== nothing ||
+        throw(ArgumentError("a grid for an opacity table (ioptab ≠ 0) takes it: sample(spec, atoms, table)"))
     νmax, νmin = scale(νcmax, FREQUENCY_UNIT_CONTINUUM), scale(νcmin, FREQUENCY_UNIT_LINE)
     cνmax = cνmax == 0 ? margin(spec.object) : cνmax
     if (spec.ltgrey ? 0 : sampling) == 0                       # NSTPAR: no opacity sampling for the LTE-grey model
-        return sample(atoms, teff; nfread = spec.nfread, νmax, νmin, cνmax, ntail, Δνtail, icompt = scattering, ξ)
+        return sample(atoms, teff; nfread = spec.nfread, νmax, νmin, cνmax, ntail, Δνtail, icompt = scattering, ξ,
+                      background, nfreqtable, keepopacity)
     end
+    background === nothing || throw(ArgumentError("opacity sampling with an opacity table is not implemented"))
     scattering == 0 || throw(ArgumentError("opacity sampling with Compton scattering is not implemented"))
     sample(Sampled, atoms, teff; νmax, νmin, cνmax, ntail, Δνtail, ξ, tsnu, vtnu, νlinemax, νsamplemin, Δνsample, ielnu,
            sampling)

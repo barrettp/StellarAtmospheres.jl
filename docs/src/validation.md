@@ -52,6 +52,13 @@ change of each iteration is TLUSTY's, and to 2e-5 without molecules and convecti
 After a first iteration alone the top depths can differ by 4e-4 in temperature: TLUSTY solves the system of the
 corrections without scaling its rows, which loses figures.
 
+With the table beside explicit levels, the test case `g55nryb` of TLUSTY (H⁻, H, Mg and Ca out of LTE, 112 levels,
+40762 frequencies, with molecules and convection) converges in 8 iterations as in TLUSTY, to 8e-6 in temperature, 1e-4
+in the densities and 2.4e-4 in the populations. A smaller case in the tests, with H⁻ and H alone and an excerpt of the
+table, takes 9 iterations as TLUSTY and agrees to 6e-6 in temperature. With `Corrected()` the full case differs by 4e-3
+in temperature at the surface, and the smaller one by 14%: its excerpt ends at 10 µm, beyond which TLUSTY takes an
+opacity of 1 cm²/g.
+
 ## Models and radiation
 
 | Part | Agreement |

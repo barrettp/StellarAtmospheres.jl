@@ -391,7 +391,7 @@ For each continuum, `edge` is its edge frequency, `charge` that of its ion, `pse
 pseudo-continuum and `merged` the number of its merged level, 0 if it is not one.
 [`tabulate`](@ref) computes them.
 """
-struct CrossSections{T<:Real}
+struct CrossSections{T<:Real,B}
     ν::Vector{T}
     transitions::Vector{Int}
     σ::Matrix{T}
@@ -400,12 +400,17 @@ struct CrossSections{T<:Real}
     charge::Vector{Int}
     pseudo::BitVector
     merged::Vector{Int}
+    background::B                    # an opacity table at these frequencies, or nothing
 end
+
+# the cross-sections with an opacity table as their background
+shroud(x::CrossSections, background) =
+    CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.merged, background)
 
 # the cross-sections at some of the frequencies
 Base.getindex(x::CrossSections, points::AbstractVector{<:Integer}) =
     CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :], x.edge, x.charge, x.pseudo,
-                  x.merged)
+                  x.merged, subset(x.background, points))
 
 Base.show(io::IO, x::CrossSections) =
     print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
@@ -455,7 +460,7 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
     for (ij, fr) in enumerate(ν)
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), scatter(2, fr), scatter(MolecularHydrogen(), fr)
     end
-    CrossSections{T}(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged)
+    CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged, nothing)
 end
 
 """
@@ -620,6 +625,7 @@ function brake!(a::AbstractVector, e::AbstractVector, tally, ion::IonLevels, n::
     t1 = 1 / T
     hkt1 = K.HK * t1
     it = ion.modeff
+    it == 3 && return detach!(a, e, ion, table, layer, points)
     it in (1, 2) || throw(ArgumentError("free-free mode $it is not supported yet"))
     ch2 = Float64(ion.iz * ion.iz)
     sff3 = pop[ion.nnext] * ch2 * (sgff0 / sqrt(T) * ne)
@@ -638,6 +644,19 @@ function brake!(a::AbstractVector, e::AbstractVector, tally, ion::IonLevels, n::
         e[i] += off
         # -∂ ln(off) / ∂T; the temperature dependence of the Gaunt factor is neglected
         tally!(tally, i, ion, off, ((fr < ff ? fr : ff) * hkt1 + FREE_FREE_EXPONENT) * t1)
+    end
+end
+
+# the free-free absorption of an explicit H⁻ ion (free-free mode 3), by the neutral hydrogen of the level above it; its
+# derivatives are left out of the linearization, as by TLUSTY
+function detach!(a::AbstractVector, e::AbstractVector, ion::IonLevels, table::CrossSections, layer::Layer,
+                 points::AbstractUnitRange{<:Integer})
+    (; T, ne, pop) = layer
+    hydrogen = pop[ion.nnext]
+    for (i, ij) in enumerate(points)
+        off = absorb(AnionFreeFree(), hydrogen, table.ν[ij], T) * ne
+        a[i] += off
+        e[i] += off
     end
 end
 

@@ -114,13 +114,21 @@ function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayle
 end
 
 # whether the opacities that are given go with `table` (IOPTAB)
-vet(::Frequencies, atoms::Atoms, table::Integer) = table == 0 ||
-    throw(ArgumentError("a model with an opacity table (ioptab ≠ 0) takes its TableSections, not frequencies"))
+vet(freq::Frequencies, atoms::Atoms, table::Integer) = vet(freq.treatment, table)
+vet(::Treatment, table::Integer) = table == 0 || throw(ArgumentError(
+    "a model with an opacity table (ioptab ≠ 0) takes its TableSections, or frequencies from sample(spec, atoms, table)"))
+vet(::Explicit{<:TableSections}, table::Integer) = table >= 0 ||
+    throw(ArgumentError("frequencies with a table beside explicit levels take ioptab > 0"))
 function vet(::TableSections, atoms::Atoms, table::Integer)
     table <= 0 ||
-        throw(ArgumentError("an opacity table as the background of explicit levels (ioptab > 0) is not implemented"))
+        throw(ArgumentError("a table beside explicit levels (ioptab > 0) goes with sample(spec, atoms, table)"))
     isempty(atoms.levels) || throw(ArgumentError("a model with a full opacity table has no explicit levels"))
 end
+
+# what does not take an opacity table beside explicit levels
+exclude(sections) = nothing
+exclude(freq::Frequencies) = background(freq) === nothing ||
+    throw(ArgumentError("an opacity table beside explicit levels is implemented in the Rybicki scheme only"))
 
 # whether the equilibrium is solved again for the populations (STEQEQ), which a full opacity table has none of
 resolves(::Frequencies) = true
@@ -175,6 +183,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     aconml, bconml, cconml = mix(mltype)
     vturb = stir(ξ, turbpressure)              # of the turbulent pressure, which only the convective layers count
     vet(freq, atoms, table)
+    exclude(freq)
     Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
     idepth = depthmode
     idepth == 3 && throw(ArgumentError("a given mass-depth scale (idgrey = 3) is not implemented"))

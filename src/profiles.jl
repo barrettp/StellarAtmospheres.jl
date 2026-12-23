@@ -429,11 +429,12 @@ but interpolates linearly in frequency between the two neighbouring continuum po
 `IBFINT`).
 """
 function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Integer = 1)
-    table = tabulate(atoms, freq.ν)
+    table = shroud(tabulate(atoms, freq.ν), background(freq))
     bfinterp > 0 || return table
     at = nodes(freq)
     ν = view(freq.ν, at)
     for ij in 1:length(freq)
+        direct(freq.treatment, freq, ij) && continue
         i = searchsortedfirst(ν, freq.ν[ij], Base.Order.Reverse)
         i <= length(at) && at[i] == ij && continue
         i = clamp(i, 2, length(at))

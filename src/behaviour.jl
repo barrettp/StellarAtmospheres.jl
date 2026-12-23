@@ -60,7 +60,13 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   equations is not pinned to its population, which leaves its equation nearly singular;
 - beyond the frequencies of an opacity table, the logarithm of its opacity is put to zero in place of the opacity,
   which leaves 1 cm²/g;
-- in a model with an opacity table, He I and H₂ have no Rayleigh scattering, as their frequency is never set.
+- in a model with an opacity table, He I and H₂ have no Rayleigh scattering, as their frequency is never set;
+- with a table beside explicit levels, Simpson's correction of the quadrature weights goes over the unevenly spaced
+  frequencies of the table, where some weights come out negative;
+- a model without populations starts the Rybicki scheme out of LTE with no atoms in the levels above the reference
+  level of each element, as the LTE rate matrix has no equation for the ionization of that level;
+- out of LTE with molecules, the Rybicki scheme keeps the mean mass of the molecules of the model that it starts from,
+  which it solves before it switches particle conservation off.
 """
 struct Tlusty208 <: Behaviour end
 

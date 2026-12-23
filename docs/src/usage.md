@@ -127,8 +127,9 @@ level dissolution (`IFWOP`) is `nothing`, `Occupation()`, `Superlevel()` or `Mer
 ## Opacity tables
 
 TLUSTY's models of cool stars take their opacities from a table in temperature, density and frequency. A table can be
-read, brought to the frequencies of a model and evaluated, gives the opacity and scattering of a gas, and takes the place
-of the atoms' opacity in the LTE-grey model and in the iterations of the Rybicki scheme.
+read, brought to the frequencies of a model and evaluated, gives the opacity and scattering of a gas, takes the place
+of the atoms' opacity in the LTE-grey model and in the iterations of the Rybicki scheme, or is the
+[background of explicit levels](#A-table-beside-explicit-levels).
 
 ```julia
 table = read("optab11_7f.dat", OpacityTable)                    # the text form of TLUSTY's tables
@@ -165,6 +166,24 @@ result = converge(Rybicki(), spec, atoms, abund, start, sections; kw...)
 The Rosseland mean of the grey model is over all the frequencies of `sections`. The models have no explicit levels, and
 no populations. The iterations need the temperature as the only variable, which the [Rybicki scheme](#The-Rybicki-scheme)
 has; its Rosseland depths are those of each iteration's model, as in TLUSTY.
+
+### A table beside explicit levels
+
+With explicit levels a table holds the opacity of everything else (TLUSTY's `ioptab > 0`): its test case `g55nryb`
+computes H⁻, H, Mg and Ca out of LTE with a table that leaves them out. `sample` then takes the table with the atoms,
+and the model starts from one that has its temperatures and densities:
+
+```julia
+table = read("optab11_7hmc.dat", OpacityTable)       # without the opacities of H, Mg and Ca
+freq = StellarAtmospheres.sample(spec, atoms, table; kw...)
+result = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
+```
+
+The frequencies are those about the edges of the levels, those of the table (`nfreqtable` of them, with a tail below
+them) and those of the lines. The absorption of the table and its emission in LTE are added to those of the levels; its
+scattering is not used. The sources of opacity that the header of the table lists, such as CH and OH, are left out of
+those of the levels unless `keepopacity = 1`. Only the Rybicki scheme takes such a grid: it has no lambda iterations of
+`converge(Feautrier(), …)` and no LTE-grey model.
 
 ## Frequency grid
 
@@ -285,12 +304,13 @@ pop = populate(atoms, abund, model, radiative; kw...)                 # statisti
 `collide` is `COLIS`. H⁻, H I, He I and He II have formulas of their own, with the collision codes that TLUSTY's He
 and H model atoms use (including the Berrington-Kingston fits and the averaged levels of He I). The ions of heavier
 elements take the general formula that the data file names for each transition: Seaton, Van Regemorter,
-Eissner-Seaton, Allen and the two SIMPLE forms.
+Eissner-Seaton, Allen, the two SIMPLE forms and Van Regemorter with a fitted Gaunt factor (codes -1 and -2).
 
 `irradiate` solves the transfer equation for the populations of the model and gives the radiative rates that are
 preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = 0`.
 `populate` solves the rate equations of each element with the conservation of its atoms, as `STEQEQ` does, and leaves
-out the ions that are negligible at a depth. Passing the rates of the iteration before to `irradiate` (`previous`)
+out the ions that are negligible at a depth. A level that its data file keeps in LTE, and every level from the depth
+`ltedepth` on, has the Saha equation in place of its rate equation. Passing the rates of the iteration before to `irradiate` (`previous`)
 repeats TLUSTY's lambda iteration.
 
 ## The linearized equations

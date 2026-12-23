@@ -8,12 +8,16 @@ const TABLE_FREQUENCY_SCALED = 1.0e6        # a smaller limit is in units of TAB
 const TABLE_MARGIN = (degrade(0.99), degrade(1.01))  # a frequency this far outside those of a table has no opacity
 const NO_OPACITY = -1.0e4                    # a logarithm of an opacity whose exponential is 0
 
+# the keywords of the sources of opacity that a table says whether it has, in the order of its header
+const TABLE_SOURCES = (:iophmi, :ioph2p, :iophem, :ch, :oh, :h2minus, :ciah2h2, :ciah2he, :ciah2h, :ciahhe)
+
 """
     OpacityTable
 
 A table of the opacity per gram (cm²/g) of a gas: `lnκ[t, r, ij]`, its logarithm at the logarithms `lnT[t]` of the
 temperature and `lnρ[r]` of the density and at the frequency `ν[ij]` (Hz, decreasing). `read(path, OpacityTable)` reads a
 table of TLUSTY in its text form, without the frequencies of `frtlim` and more (in units of 10¹⁵ Hz below 10⁶).
+`included` holds the keywords of the sources of opacity, such as `:iophmi` (H⁻), that the header of the table says it has.
 [`interpolate`](@ref) brings it to other frequencies and [`absorb!`](@ref) evaluates it.
 """
 struct OpacityTable{R<:Real}
@@ -21,7 +25,10 @@ struct OpacityTable{R<:Real}
     lnρ::Vector{Float64}
     ν::Vector{Float64}
     lnκ::Array{R,3}
+    included::Vector{Symbol}
 end
+
+OpacityTable(lnT, lnρ, ν, lnκ) = OpacityTable(lnT, lnρ, ν, lnκ, Symbol[])
 
 Base.show(io::IO, t::OpacityTable) = print(io, "OpacityTable(", length(t.lnT), " temperatures, ", length(t.lnρ),
     " densities, ", length(t.ν), " frequencies)")
@@ -50,7 +57,14 @@ function Base.read(path::AbstractString, ::Type{OpacityTable}; frtlim::Real = TA
     νlimit = frtlim < TABLE_FREQUENCY_SCALED ? frtlim * TABLE_FREQUENCY_UNIT : Float64(frtlim)
     lines = eachsplit(read(path, String), '\n')
     line, state = pull(lines)
+    included = Symbol[]
     while !startswith(line, "number of frequencies")    # after the abundances and the other sources of the table
+        if startswith(line, "additional opacities")
+            _, state = pull(lines, state)
+            flags = zeros(Int, length(TABLE_SOURCES))
+            state = gather!(flags, lines, state)
+            append!(included, source for (source, flag) in zip(TABLE_SOURCES, flags) if flag > 0)
+        end
         line, state = pull(lines, state)
     end
     counts = zeros(Int, 3)
@@ -77,7 +91,7 @@ function Base.read(path::AbstractString, ::Type{OpacityTable}; frtlim::Real = TA
         end
         frequency[1] < νlimit && (ν[n+=1] = frequency[1])
     end
-    OpacityTable(lnT, lnρ, ν[1:n], lnκ[:, :, 1:n])
+    OpacityTable(lnT, lnρ, ν[1:n], lnκ[:, :, 1:n], included)
 end
 
 # the logarithm of the opacity at a frequency outside the table. TLUSTY puts the logarithm, not the opacity, to zero.
@@ -130,7 +144,7 @@ function interpolate(table::OpacityTable, ν::AbstractVector{<:Real})
             out[k, ij] = κ[k, j] + (Float64(κ[k, j+1]) - κ[k, j]) * x
         end
     end
-    OpacityTable(table.lnT, table.lnρ, Vector{Float64}(ν), lnκ)
+    OpacityTable(table.lnT, table.lnρ, Vector{Float64}(ν), lnκ, table.included)
 end
 
 # the interval of the grid `x` that holds `v`, and the place of `v` in it: below the grid the table is taken at its
@@ -248,3 +262,36 @@ function absorb!(c::Continuum, s::TableSections, T::Real, ρ::Real, ne::Real, ne
     end
     c
 end
+
+# the opacity per gram of a table that is the background of explicit levels (ioptab > 0): its absorption and emission are
+# added to theirs, and their own sources give the scattering (OPACT1)
+shroud!(χ::AbstractMatrix, η::AbstractMatrix, ::Nothing, model) = nothing
+
+function shroud!(χ::AbstractMatrix, η::AbstractMatrix, s::TableSections, model)
+    (; table) = s
+    axes(χ, 1) == axes(η, 1) == axes(table.lnκ, 3) ||
+        throw(DimensionMismatch("one coefficient for each frequency of the table"))
+    K = constants()
+    spread(length(model.dm)) do id, _
+        T, ρ = model.temp[id], model.dens[id]
+        hkt, bn = K.HK / T, K.BN
+        t, r = place(table.lnT, log(T)), place(table.lnρ, log(ρ))
+        @inbounds for ij in eachindex(table.ν)
+            ν = table.ν[ij]
+            xkf = exp(-hkt * ν)
+            κ = exp(blend(table.lnκ, t, r, ij)) * ρ
+            χ[ij, id] += κ
+            η[ij, id] += κ * (xkf / (1 - xkf)) * (bn * (ν * FREQUENCY_UNIT)^3)
+        end
+    end
+end
+
+# the sources of opacity besides the table, without those that the table has (CHCTAB)
+withhold(::Nothing, sources) = sources
+withhold(s::TableSections, sources) = merge(NamedTuple(sources), NamedTuple(source => 0 for source in s.table.included))
+
+# a table at some of its frequencies
+subset(::Nothing, points) = nothing
+subset(s::TableSections, points) = TableSections(OpacityTable(s.table.lnT, s.table.lnρ, s.ν[points],
+                                                              s.table.lnκ[:, :, points], s.table.included),
+                                                 s.ν[points], s.w[points], s.rayleigh[points, :])
