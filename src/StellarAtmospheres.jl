@@ -64,15 +64,17 @@ include("statistics.jl")
 include("selection.jl")
 include("superlevels.jl")
 include("gas.jl")
+include("kurucz.jl")
 include("synthesis.jl")
 include("lines.jl")
 include("grid.jl")
 include("bands.jl")
 include("blend.jl")
 include("hydrogenic.jl")
+include("broaden.jl")
 
 export Annulus, accrete, emit
-export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
+export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model, Kurucz
 export LevelChange, WindBlanketing, DepthGrid
 export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
 export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
@@ -94,8 +96,8 @@ export BlockTridiagonal, Linearization, Correction
 export Iteration, Convergence, converge
 export Rates, collide, irradiate
 export ionize, evaluate, differentiate, mix, energize
-export Hermite, Discontinuous, Spectrum, synthesize, SpectralLine, LineList, SelectedLine, SpectralGrid, StarkLines,
-       Gas, ExomolTable, MolecularLine, MolecularLineList, SelectedMolecularLine
+export Hermite, Discontinuous, Spectrum, synthesize, broaden, SpectralLine, LineList, SelectedLine, SpectralGrid,
+       StarkLines, Gas, ExomolTable, MolecularLine, MolecularLineList, SelectedMolecularLine
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!
 export Behaviour, Tlusty208, Corrected, behaviour, behaviour!

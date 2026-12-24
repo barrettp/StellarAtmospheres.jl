@@ -272,6 +272,71 @@ function overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Tlusty208, spec::S
     nothing
 end
 
+# Synspec does not take the pseudo-continua of H I and He II from the data files (`RDATA`): each of their levels that is
+# not merged has one, which ends at the ionization limit that the level PSEUDO_REACH levels higher would have
+const PSEUDO_REACH = 3
+const HIGH_REACH = 2                 # from the level HIGH_LEVEL on
+const HIGH_LEVEL = 8
+
+# Synspec finds the high levels by their place i among all the levels, not by their quantum number
+reach(::Corrected, level::Level, i::Integer) = level.n >= HIGH_LEVEL ? HIGH_REACH : PSEUDO_REACH
+reach(::Tlusty208, level::Level, i::Integer) = i >= HIGH_LEVEL ? HIGH_REACH : PSEUDO_REACH
+
+# the frequency at which the pseudo-continuum of the level i ends, unless `set` gives it, as a frequency or a wavelength
+function cut(b::Behaviour, level::Level, i::Integer; set::Real = 0.0)
+    set != 0 && return abs(normalize(set))
+    level.E / constants().PLANCK * (1 - (level.n / (level.n + reach(b, level, i)))^2)
+end
+
+# the cross-section of a continuum whose pseudo-continuum ends at νcut
+prolong(x::XSection, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real, νcut::Real) =
+    absorb(x, atoms, tr, level, ion, ν)
+prolong(x::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real, νcut::Real) =
+    absorb(x, atoms, tr, level, ion, ν; decay = level.atom == 1 && tr.lower > ion.nfirst + 2 ? νcut : 0.0)
+
+# the cross-sections σ of such a continuum at the frequencies ν; the kind of cross-section is known here
+function dissolve!(σ::AbstractVector, b::Behaviour, x::XSection, atoms::Atoms, tr::Transition, ν::AbstractVector,
+                   νcut::Real)
+    level = atoms.levels[tr.lower]
+    ion = atoms.ions[level.ion]
+    for (ij, fr) in enumerate(ν)
+        σ[ij] = fr < νcut ? 0.0 : store(b, prolong(x, atoms, tr, level, ion, fr, νcut))
+    end
+    σ
+end
+
+# give the levels of H I and He II in the table the pseudo-continua of Synspec; `cutlym` and `cutbal` set where those of
+# the first two levels of H I end
+function dissolve!(table::CrossSections, atoms::Atoms; νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0, kw...)
+    b = behaviour()::Union{Corrected,Tlusty208}
+    for (j, k) in enumerate(table.transitions)
+        tr = atoms.transitions[k]
+        level = atoms.levels[tr.lower]
+        ion = atoms.ions[level.ion]
+        table.merged[j] == 0 && ion.iz == ion.atom <= 2 && tr.upper >= ion.nnext || continue
+        table.pseudo[j] = true
+        place = ion.atom == 1 ? tr.lower - ion.nfirst + 1 : 0               # of the level among those of H I
+        set = place == 1 ? νcutlyman : place == 2 ? νcutbalmer : 0.0
+        dissolve!(view(table.σ, :, j), b, tr.data.xsection, atoms, tr, table.ν, cut(b, level, tr.lower; set))
+    end
+    table
+end
+
+# Synspec takes the detailed cross-sections of its tables (PHTX) linearly in frequency, and as those of levels in
+# equilibrium at the local temperature, which emit their absorption times the Planck function
+adapt!(::Behaviour, table::CrossSections, atoms::Atoms; kw...) = dissolve!(table, atoms; kw...)
+
+function adapt!(::Tlusty208, table::CrossSections, atoms::Atoms; kw...)
+    dissolve!(table, atoms; kw...)
+    for (j, k) in enumerate(table.transitions)
+        x = atoms.transitions[k].data.xsection
+        x isa Precomputed || continue
+        table.thermal[j] = true
+        table.σ[:, j] .= chord.(Ref(x), table.ν)
+    end
+    table
+end
+
 """
     synthesize(spec, atoms, model, λ) -> Spectrum
 
@@ -289,7 +354,7 @@ function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::Abstra
     all(>(0), λ) || throw(ArgumentError("wavelengths must be positive"))
     light = constants().LIGHT
     ν = light ./ λ
-    χ, η, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw...)
+    χ, η, σ = absorb(spec, atoms, adapt!(behaviour(), tabulate(atoms, ν), atoms; kw...), model; kw...)
 
     H = similar(ν)
     emerge!(H, Val(length(model.dm)), Angles(nμ), ν, model, χ, η, σ)

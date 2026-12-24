@@ -177,7 +177,8 @@ function tile(::Tlusty208, lines::AbstractVector{SelectedLine{R}}, first::R, las
         for i in 2:length(ν)
             push!(λ, constants().LIGHT / ν[i])
         end
-        λ[end] < last && done && subdivide!(λ, last, spacing)
+        # the lines are exhausted before the end; in frequency, which is exact where the grid reaches the end
+        done && ν[end] > least && subdivide!(λ, last, spacing)
         push!(intervals, from:length(λ))
         push!(members, chosen)
         before = chosen

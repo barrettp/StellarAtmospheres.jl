@@ -85,7 +85,7 @@ struct Regemorter{T<:Real} <: Formula; ḡ::T end  # excitation (Van Regemorter)
 struct Simple{N} <: Formula end                  # SIMPLE1 and SIMPLE2
 struct EissnerSeaton <: Formula end              # excitation, from a collision strength
 struct Fitted <: Formula end                     # excitation, Van Regemorter with a fitted Gaunt factor (CSPEC, code -1)
-struct Kurucz{T<:Real} <: Formula; teff::T end   # excitation between superlevels of iron, from strengths at Teff (code 9)
+struct Scaled{T<:Real} <: Formula; teff::T end   # excitation between superlevels of iron, from strengths at Teff (code 9)
 
 # the formula of a transition from `level` and the strength it takes, by the collision code of the data file
 # The function f is called with the formula and the strength in the branch that knows the formula, so that the
@@ -100,7 +100,7 @@ function decode(f::F, ::Type{Formula}, t::Transition, level::Level, iron = nothi
         c == 2 && return f(Simple{1}(), t.f * t.c₀)
         c == 3 && return f(Simple{2}(), t.c₀)
         c == 4 && return f(EissnerSeaton(), t.c₀ / level.g)
-        c == 9 && iron !== nothing && return f(Kurucz(iron.teff), get(iron.omega, k, 0.0))
+        c == 9 && iron !== nothing && return f(Scaled(iron.teff), get(iron.omega, k, 0.0))
         c == -1 && return f(Fitted(), t.f)
         c == -2 && return f(Regemorter(t.c₀), t.f)           # CSPEC: the fitted factor has this least value
     else
@@ -131,7 +131,7 @@ end
 collide(::Simple{1}, T::Real, u::Real, a::Real) = COLLISION_RATE * sqrt(T) * exp(-u) * a
 collide(::Simple{2}, T::Real, u::Real, a::Real) = collide(Simple{1}(), T, u, a) * (1 + u)
 collide(::EissnerSeaton, T::Real, u::Real, a::Real) = EISSNER_RATE / sqrt(T) * exp(-u) * a
-collide(f::Kurucz, T::Real, u::Real, a::Real) = a * sqrt(f.teff) / sqrt(T) * exp(-u * (1 - T / f.teff))
+collide(f::Scaled, T::Real, u::Real, a::Real) = a * sqrt(f.teff) / sqrt(T) * exp(-u * (1 - T / f.teff))
 
 # the collision code of a transition, if it is one of those ported
 function screen(t::Transition)

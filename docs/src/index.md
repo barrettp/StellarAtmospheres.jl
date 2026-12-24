@@ -14,7 +14,7 @@ spectrum-synthesis program Synspec.
 | Complete linearization to a converged model, LTE and non-LTE with continua and lines, without convection | works |
 | Non-LTE lines: opacity, line selection, radiative rates, statistical equilibrium, and the linearized equations and their solution | works |
 | Accretion disks: an annulus from the grey model to a converged model, LTE and non-LTE with continua and lines, without convection | works |
-| Spectrum synthesis | the continuum, the lines of hydrogen and He II, and metal lines in LTE |
+| Spectrum synthesis | the continuum, the lines of hydrogen and He II, metal lines in LTE and non-LTE, Kurucz models, and rotational and instrumental broadening |
 
 The linearized equations include the opacity of the lines on the grid and its derivatives.
 

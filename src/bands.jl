@@ -152,7 +152,7 @@ function select(lines::MolecularLineList{R}, spec::Spec{<:Real,<:Star}, atoms::A
     K = constants()
 
     ν = [K.LIGHT / first, K.LIGHT / last]
-    χ, _, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw..., gas)
+    χ, _, σ = absorb(spec, atoms, dissolve!(tabulate(atoms, ν), atoms; kw...), model; kw..., gas)
     continuum = min(χ[1, depth] - σ[1, depth], χ[2, depth] - σ[2, depth])
 
     T = model.temp[depth]

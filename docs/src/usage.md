@@ -534,9 +534,10 @@ spectrum = synthesize(spec, atoms, model, grid; kw...)
   of the continuum, and it lies within `cutoff` (10 Å) of the spectrum.
 - `sample` sets a `SpectralGrid`: the centers of the lines, and points between them that are no farther apart than
   `spacing` (Å). The default spacing follows the thermal width of the lines.
-- `synthesize` adds to the continuum the lines of the list, in local thermodynamic equilibrium with Voigt profiles, and
-  the lines of hydrogen (`absorb!`), and finds the mean intensity with the fourth-order Feautrier method (`Hermite`)
+- `synthesize` adds to the continuum the lines of the list, with Voigt profiles, and the lines of hydrogen (`absorb!`), and finds the mean intensity with the fourth-order Feautrier method (`Hermite`)
   and the emergent flux with short characteristics (`Discontinuous`), as Synspec does.
+- The continuum is Synspec's too: every level of H I and He II that is not merged has a pseudo-continuum, whatever its
+  data file gives, and `cutlym` and `cutbal` set where those of the first two levels of H I end.
 
 Without a line list `synthesize` gives the continuum, and either form takes wavelengths of your own, which must be
 ascending if there are lines:
@@ -587,6 +588,48 @@ hydrogen = StarkLines{1}(spec, atoms, model; kw...)     # StarkLines{2} for He I
 absorb!(χ, η, λ, hydrogen)
 ```
 
+### Lines in non-LTE
+
+In a model that is not in LTE (`spec.lte` false), a line of an ion with explicit levels, other than of hydrogen and
+helium, takes the populations of the levels that hold its energies, as Synspec assigns them: a level holds the energies
+up to halfway to the next, and the last those up to the ionization energy. Its opacity and its source function are those
+of the two populations. The other lines are in local thermodynamic equilibrium, and `nlte = false` puts every line of
+the list there:
+
+```julia
+lte = synthesize(spec, atoms, model, (1734, 1739), list; nlte = false, kw...)
+```
+
+### Kurucz models
+
+A model of Kurucz's grids (ATLAS) gives the temperatures, gas pressures and electron densities, and a `Spec` the
+composition and the explicit atoms, whose levels are then in LTE:
+
+```julia
+spec, kw = read("k9750.5", Spec; dir)
+atoms = assemble(spec; dir, kw...)
+deck = read("ap00t9750g40k2.dat", Kurucz)
+model = Model(deck, spec, atoms; molecules = true, dir, kw...)
+spectrum = synthesize(spec, atoms, model, (1400, 1402), list; molecules = true, dir, kw...)
+```
+
+Synspec has molecules unless its input says otherwise, so pass `molecules = true` to compare with it below 9000 K. The
+abundances of the file are not read. Its microturbulence, `deck.vturb` in cm/s, is given to `synthesize` as `vturb` in
+km/s if it is not the default of 2.
+
+### Rotation and the instrument
+
+`broaden` convolves a spectrum with the profiles of rotation, of radial-tangential macroturbulence and of a Gaussian
+instrument, as Synspec's `rotin` does:
+
+```julia
+continuum = synthesize(spec, atoms, model, range(1390, 1420; length = 31); kw...)
+observed = broaden(spectrum; vsini = 50, vmac = 10, fwhm = 0.05, continuum)     # relative to the continuum
+```
+
+`vsini` and `vmac` are in km/s and `fwhm` in Å. The result has its own wavelengths; `spacing` (Å, or `:input` for those
+of the spectrum) and `limits` set them.
+
 The wavelengths of a line list beyond 2000 Å are those in air, as in Synspec's lists, and are converted to vacuum when
 the list is read. All wavelengths that `synthesize` takes and gives are in vacuum.
 
@@ -598,8 +641,7 @@ continuum and the scattered light interpolated between the ends of each and the 
 middle. With `Corrected()` each wavelength is computed on its own.
 
 Not yet included are Synspec's special profiles of He I lines and of the He II lines of its list (they have Voigt
-profiles here), the satellites of the Lyman and Balmer lines, lines in non-LTE, and the lines of the elements above
-zinc.
+profiles here), the satellites of the Lyman and Balmer lines, and the lines of the elements above zinc.
 
 ## Physical constants and TLUSTY's behaviour
 
