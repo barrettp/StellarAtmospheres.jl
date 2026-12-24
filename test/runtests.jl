@@ -3972,7 +3972,8 @@ end
             with = synthesize(spec, atoms, model, fine; kw...)
             without = synthesize(spec, atoms, model, fine.λ; kw...)
             @test all(with.H .< without.H) && minimum(with.H ./ without.H) < 0.5
-            @test synthesize(spec, atoms, model, fine.λ, empty(chosen); kw...).H == without.H
+            @test synthesize(spec, atoms, model, fine.λ, empty(chosen); hydrogen = false, kw...).H == without.H
+            @test all(synthesize(spec, atoms, model, fine.λ, empty(chosen); kw...).H .< without.H)
             # each wavelength is on its own; the lines chosen with Tlusty208 differ by the Doppler widths of the choice
             some = [1, 100, length(fine)]
             @test synthesize(spec, atoms, model, fine[some], chosen; kw...).H == with.H[some]
@@ -4020,6 +4021,13 @@ end
                                              constants().LIGHT / 1405, -6.0, (0.0, 1.0e5), (1.0e8, 1.0e-6, 1.0e-8),
                                              1.0e11)
     @test_logs (:warn, r"helium") synthesize(spec, atoms, model, [1405.0], [helium]; kw...)
+    # with `ionizedhelium` the He II lines of the list are left out, as their profiles are computed apart
+    ionized = StellarAtmospheres.SelectedLine(SpectralLine(1405.0, 2, 2, -1.0, (0.0, 71000.0), (0.0, 1.0),
+                                                           (0.0, 0.0, 0.0)),
+                                              helium.ν, helium.gf, helium.χ, helium.γ, helium.reach)
+    @test_logs synthesize(spec, atoms, model, [1405.0], [ionized]; ionizedhelium = true, kw...)
+    @test_logs synthesize(spec, atoms, model, sample([ionized], model, (1404, 1406); kw...);
+                          ionizedhelium = true, kw...)
     @test_logs (:warn, r"helium") synthesize(spec, atoms, model,
                                              sample([helium], model, (1404, 1406); kw...); kw...)
 
@@ -4030,4 +4038,125 @@ end
     @test_throws ArgumentError sample(chosen, model, (1400, 1410); spacing = 0)
     @test_throws ArgumentError sample(chosen, model, (1400, 1410); depth = 71)
     @test_throws ArgumentError sample(chosen, model, (1400, 1410); nfreqs = 4)
+end
+
+@testset "Hydrogen and He II lines against Synspec" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nl.7"), Model)
+    quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+    table(name) = [parse.(Float64, split(line)) for line in eachline(joinpath(REF, "hhe", name))
+                   if !startswith(line, "#")]
+    ND, id = length(model.dm), 50
+
+    # the grid, the opacity and emissivity of each gas at depth 50, and the flux of one run of Synspec
+    function compare(name, range, rows; options...)
+        list = quiet(() -> read(joinpath(REF, "hhe", name), LineList))
+        chosen = quiet(() -> select(list, spec, atoms, model, collect(range); depth = id, kw..., options...))
+        grid = sample(chosen, model, range; spacing = 0.01, depth = id, kw..., options...)
+        at = [grid.intervals[Int(r[1])][Int(r[2])] for r in rows]
+        @test constants().LIGHT ./ grid[at] ≈ getindex.(rows, 3) rtol = 1e-7
+        s = quiet(() -> synthesize(spec, atoms, model, grid; kw..., options...))
+        written = [(i, r[4]) for (i, r) in zip(at, rows) if r[4] != 0]
+        @test s.H[first.(written)] ≈ last.(written) rtol = 5e-5
+        grid, at
+    end
+
+    function profiles(h, grid, rows, at, column; rtol)
+        for k in eachindex(grid.intervals)
+            points = grid.intervals[k]
+            mine = [i for (i, r) in enumerate(rows) if r[1] == k]
+            j = at[mine] .- first(points) .+ 1
+            # at Synspec's own frequencies, from which the grid differs by rounding
+            λ = grid[points]
+            λ[j] = constants().LIGHT ./ getindex.(rows[mine], 3)
+            χ, η = zeros(length(points), ND), zeros(length(points), ND)
+            StellarAtmospheres.blend!(χ, η, λ, h)
+            @test χ[j, id] ≈ getindex.(rows[mine], column) rtol = rtol
+            @test η[j, id] ≈ getindex.(rows[mine], column + 1) rtol = rtol
+        end
+    end
+
+    # Lyman α of H and the series of He II that ends on n = 2, with the approximate profiles
+    rows = table("lya.spec")
+    grid, at = compare("lya.list", (1210, 1220), rows; ionizedhelium = true)
+    hydrogen = StarkLines{1}(spec, atoms, model; kw...)
+    helium = StarkLines{2}(spec, atoms, model; kw...)
+    profiles(hydrogen, grid, rows, at, 5; rtol = 3e-6)
+    profiles(helium, grid, rows, at, 7; rtol = 3e-6)
+    @test sprint(show, hydrogen) == "StarkLines{1}(H I)" && sprint(show, helium) == "StarkLines{2}(He II)"
+
+    # Hα from the table of Tremblay and Bergeron, and the He II line 4 → 6 from that of Schoening and Butler
+    rows = table("ha.spec")
+    options = (; ionizedhelium = true, hydrogenprofile = :tremblay, dir = REF)
+    grid, at = compare("ha.list", (6550, 6575), rows; options...)
+    hydrogen = StarkLines{1}(spec, atoms, model; kw..., options...)
+    profiles(hydrogen, grid, rows, at, 5; rtol = 3e-6)
+    helium = StarkLines{2}(spec, atoms, model; kw..., heliumprofile = :schoening, dir = REF)
+    λ = constants().LIGHT ./ getindex.(rows, 3)
+    χ, η = zeros(length(λ)), zeros(length(λ))
+    StellarAtmospheres.absorb!(χ, η, λ, helium, [(4, 6)], id)
+    ν = getindex.(rows, 3)
+    x = exp.(-constants().HK .* ν ./ model.temp[id])
+    @test χ ≈ getindex.(rows, 7) .- x .* getindex.(rows, 8) rtol = 3e-6
+    @test η ≈ x .* constants().BN .* (ν .* 1e-15) .^ 3 .* getindex.(rows, 8) rtol = 3e-6
+
+    # the series that begin far from the ultraviolet, and each wavelength on its own
+    infrared = [4.0e4, 7.5e4, 5.5e5]
+    for h in (hydrogen, helium)
+        χ, η = zeros(3, ND), zeros(3, ND)
+        absorb!(χ, η, infrared, h)
+        @test all(isfinite, χ) && all(>(0), view(η, :, id))
+        one, other = zeros(1, ND), zeros(1, ND)
+        StellarAtmospheres.blend!(one, other, infrared[2:2], h)
+        @test one == χ[2:2, :] && other == η[2:2, :]
+    end
+    # no hydrogen lines shortward of the Lyman limit, nor far from any series
+    χ, η = zeros(2, ND), zeros(2, ND)
+    absorb!(χ, η, [900.0, 3000.0], hydrogen)
+    @test all(iszero, χ) && all(iszero, η)
+
+    behaviour(Corrected()) do
+        s = synthesize(spec, atoms, model, collect(1214.0:0.5:1218.0), SelectedLine{Float64}[];
+                       ionizedhelium = true, kw...)
+        without = synthesize(spec, atoms, model, s.λ, SelectedLine{Float64}[]; hydrogen = false, kw...)
+        @test all(isfinite, s.H) && minimum(s.H ./ without.H) < 0.5
+    end
+
+    # what the model of the reference does not reach: the far wing of a higher line, where the impacts shift it,
+    far(b) = behaviour(() -> StellarAtmospheres.starkir(5, 7, 1.0e4, 1.0e16, 30.0, 1.0e13), b)
+    @test far(Corrected()) > far(Tlusty208())
+    # the center of a tabulated line of He II,
+    center(b) = behaviour(() -> StellarAtmospheres.calibrate(helium, 4, 6, 1.0)[2], b)
+    exact = StellarAtmospheres.HELIUM_WAVELENGTH[2] / (1 / 16 - 1 / 36)
+    @test center(Corrected()) == exact && center(Tlusty208()) != exact
+    # a gas hotter than a table, where Synspec keeps the width that it had before,
+    heated = StarkLines{2}(spec, atoms, model; kw..., heliumprofile = :schoening, dir = REF)
+    table46 = heated.tables[(4, 6)]
+    heated.T[id], heated.ne[id] = 1.0e6, exp10(table46.ne[2])
+    function wings(b, measure)
+        out = zeros(length(table46.Δλ))
+        behaviour(() -> StellarAtmospheres.tabulate!(out, heated, table46, (4, 6), id, (measure, 1.0)), b)
+        out
+    end
+    @test wings(Corrected(), 0.0) == wings(Corrected(), 50.0)
+    @test wings(Tlusty208(), 0.0) != wings(Tlusty208(), 50.0)
+    # and a white dwarf, in which more lines of He II count
+    dwarf = StarkLines{2,Float64}((name === :logg ? 8.0 : getfield(helium, name) for name in fieldnames(StarkLines))...)
+    few, many = StellarAtmospheres.select(helium, 4600.0, 4750.0), StellarAtmospheres.select(dwarf, 4600.0, 4750.0)
+    @test issubset(few, many) && length(many) > length(few)
+
+    @test_throws ArgumentError StarkLines{1}(spec, atoms, model; kw..., hydrogenprofile = :stark)
+    @test_throws ArgumentError StarkLines{2}(spec, atoms, model; kw..., heliumprofile = :lemke)
+    @test_throws DimensionMismatch absorb!(zeros(2, 2), zeros(2, 2), [6560.0, 6561.0], hydrogen)
+
+    # the wavelengths of a list are in air beyond 2000 Å
+    record(λ) = "$λ 26.00 -1.000 0.000 4.0 50000.000 3.0 0.00 0.00 0.00 0"
+    mktempdir() do dir
+        path = joinpath(dir, "air.list")
+        write(path, record(150.0) * "\n" * record(656.28) * "\n")
+        short, long = read(path, LineList)
+        @test short.λ ≈ 1500.0 rtol = 1e-7
+        @test long.λ ≈ 6564.614 rtol = 1e-6
+    end
 end

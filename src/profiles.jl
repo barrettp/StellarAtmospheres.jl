@@ -44,6 +44,12 @@ const STARK_STRENGTH = [degrade(.1387) degrade(.3921) degrade(.6103) degrade(.81
                         2.216e-3 3.85e-3  4.996e-3 5.882e-3
                         1.443e-3 2.658e-3 3.524e-3 4.233e-3
                         1.201e-3 2.151e-3 2.838e-3 3.375e-3]
+# FIJ(m - n, n) of the series 5 to 9, which only Synspec uses
+const STARK_HIGHER = degrade.([1.231 1.424 1.616 1.807 1.999
+                               0.2069 0.2340 0.2609 0.2876 0.3143
+                               7.448e-2 8.315e-2 9.163e-2 1.000e-1 1.083e-1
+                               3.645e-2 4.038e-2 4.416e-2 4.787e-2 5.152e-2
+                               2.104e-2 2.320e-2 2.525e-2 2.724e-2 2.918e-2])
 const STARK_SERIES = degrade(5.5e-5)          # XKIJ of the higher members of a series
 const STARK_DOPPLER = (offset = degrade(1.671), exponent = degrade(1.26), width = degrade(5.821), shift = degrade(0.28),
     tolerance = degrade(1e-4), helium = degrade(0.69314718))
@@ -88,15 +94,21 @@ end
 
 # the shift and the oscillator strength of the Stark component n → m, and the wavelength of the line in Å (STARK0)
 function lookup(n::Integer, m::Integer, z::Integer)
-    1 <= n <= size(STARK_SHIFT, 2) || throw(ArgumentError("no Stark data for the lower level n = $n"))
     k = m - n
     n², m² = n * n, m * m
-    shift = k <= size(STARK_SHIFT, 1) ? STARK_SHIFT[k, n] : STARK_SERIES * (n² * m²) * (n² * m²) / (m² - n²)
-    strength = if k <= size(STARK_STRENGTH, 1)
+    low = n <= size(STARK_SHIFT, 2)
+    shift = low && k <= size(STARK_SHIFT, 1) ? STARK_SHIFT[k, n] : STARK_SERIES * (n² * m²) * (n² * m²) / (m² - n²)
+    strength = if low && k <= size(STARK_STRENGTH, 1)
         STARK_STRENGTH[k, n]
-    else
+    elseif low
         c = (20.0 * n + 100.0) * m / (n + 10.0) / (m² - n²)
         STARK_STRENGTH[size(STARK_STRENGTH, 1), n] * c * c * c
+    elseif n <= size(STARK_SHIFT, 2) + size(STARK_HIGHER, 2)          # the series 5 to 9
+        c = (10.0 * n + 25.0) * m / (n + 5.0) / (m² - n²)
+        k <= size(STARK_HIGHER, 1) ? STARK_HIGHER[k, n-4] : STARK_HIGHER[end, n-4] * c * c * c
+    else
+        c = m / (m² - n²)
+        degrade(1.96) * n * c * c * c
     end
     λ = STARK_WAVELENGTH[z == 2 ? 2 : 1] / (1.0 / n² - 1.0 / m²)
     shift, strength, λ

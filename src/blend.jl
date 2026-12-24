@@ -206,18 +206,25 @@ vacuum wavelengths `λ` (Å), at those of a `grid` that [`sample`](@ref) set, or
 the grid that `sample` sets for the lines. The keywords are those of [`select`](@ref), [`sample`](@ref),
 [`absorb!`](@ref) and [`synthesize`](@ref) of the continuum.
 
-The lines are in local thermodynamic equilibrium and have Voigt profiles. Lines of hydrogen are not yet included, and
-those of helium have Voigt profiles too. With [`Tlusty208`](@ref) a `grid` is computed as Synspec computes it: the
-continuum and the scattered light are interpolated between the ends of each interval of the grid, and the emission of
-the lines is that of its middle.
+The lines of the list are in local thermodynamic equilibrium and have Voigt profiles. Those of hydrogen have Stark
+profiles (see [`StarkLines`](@ref), whose keywords `vturb` and `hydrogenprofile` they take), unless `hydrogen = false`.
+With `ionizedhelium = true` the lines of He II are computed in the same way, with the tables of `heliumprofile`, and
+those of the list are left out. With [`Tlusty208`](@ref) a `grid` is computed as Synspec computes it: the continuum and
+the scattered light are interpolated between the ends of each interval of the grid, and the emission of the lines of the
+list is that of its middle.
 """
 function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::AbstractVector{<:Real},
-                    lines::AbstractVector{<:SelectedLine}; nμ::Integer = 3, kw...) where {T}
+                    lines::AbstractVector{<:SelectedLine}; nμ::Integer = 3, ionizedhelium::Bool = false,
+                    kw...) where {T}
     all(>(0), λ) || throw(ArgumentError("wavelengths must be positive"))
+    ionizedhelium && (lines = filter(l -> listed(l.line, ionizedhelium), lines))
     any(l -> l.line.atom == 2, lines) && @warn "the lines of helium have Voigt profiles"
     ν = constants().LIGHT ./ λ
     χ, η, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw...)
     absorb!(χ, η, λ, lines, spec, atoms, model; kw...)
+    for h in hydrogenic(spec, atoms, model; ionizedhelium, kw...)
+        absorb!(χ, η, λ, h)
+    end
     H = similar(ν)
     emerge!(H, Val(length(model.dm)), Angles(nμ), ν, model, χ, η, σ)
     Spectrum(collect(float.(λ)), H)
@@ -230,24 +237,31 @@ synthesize(::Behaviour, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGr
     synthesize(spec, atoms, model, grid.λ, grid.lines; kw...)
 
 function synthesize(::Tlusty208, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGrid; nμ::Integer = 3,
-                    strength::Real = 1.0e-4, vturb::Real = 2.0, kw...)
-    any(l -> l.line.atom == 2, grid.lines) && @warn "the lines of helium have Voigt profiles"
+                    strength::Real = 1.0e-4, vturb::Real = 2.0, ionizedhelium::Bool = false, kw...)
+    kept = [listed(l.line, ionizedhelium) for l in grid.lines]
+    any(l -> l.line.atom == 2, view(grid.lines, kept)) && @warn "the lines of helium have Voigt profiles"
     n, broadening = perturbers(spec, atoms, model; kw...)
+    gases = hydrogenic(spec, atoms, model; vturb, ionizedhelium, kw...)
     ν = constants().LIGHT ./ grid.λ
     angles = Angles(nμ)
     H = similar(ν)
     for (points, members) in zip(grid.intervals, grid.members)
         ends = [ν[first(points)], ν[last(points)]]
         χ, η, σ = absorb(spec, atoms, tabulate(atoms, ends), model; kw...)
-        interval!(view(H, points), Val(length(model.dm)), angles, view(ν, points), model, χ, η, σ, grid.lines, members,
-                  n, broadening, strength, vturb)
+        χₕ, ηₕ = zeros(length(points), length(model.dm)), zeros(length(points), length(model.dm))
+        for h in gases
+            blend!(χₕ, ηₕ, view(grid.λ, points), h)
+        end
+        interval!(view(H, points), Val(length(model.dm)), angles, view(ν, points), model, χ, η, σ, χₕ, ηₕ, grid.lines,
+                  filter(i -> kept[i], members), n, broadening, strength, vturb)
     end
     Spectrum(copy(grid.λ), H)
 end
 
-# the flux at the frequencies ν of one interval, from the continuum χ, η, σ at its two ends
-function interval!(H::AbstractVector, ::Val{ND}, angles::Angles, ν::AbstractVector{R}, model::Model, χ, η, σ, lines,
-                   members, n, broadening, strength::Real, vturb::Real) where {ND,R}
+# the flux at the frequencies ν of one interval, from the continuum χ, η, σ at its two ends, the opacity and emissivity
+# χₕ, ηₕ of the hydrogenic lines, and those of the lines of the list
+function interval!(H::AbstractVector, ::Val{ND}, angles::Angles, ν::AbstractVector{R}, model::Model, χ, η, σ, χₕ, ηₕ,
+                   lines, members, n, broadening, strength::Real, vturb::Real) where {ND,R}
     light = constants().LIGHT
     m, T, ρ = SVector{ND,R}(model.dm), SVector{ND,R}(model.temp), SVector{ND,R}(model.dens)
     column(x, end_) = SVector(ntuple(id -> R(x[end_, id]), Val(ND)))
@@ -272,8 +286,8 @@ function interval!(H::AbstractVector, ::Val{ND}, angles::Angles, ν::AbstractVec
         w = (ν[j] - ν₁) / (ν₂ - ν₁)
         between(a, b) = w .* b .+ (1 - w) .* a
         line = SVector(ntuple(id -> κline[j, id], Val(ND)))
-        κ = between(column(χ, 1), column(χ, 2)) .+ line
-        ε = between(column(η, 1), column(η, 2)) .+ line .* B̄
+        κ = between(column(χ, 1), column(χ, 2)) .+ line .+ SVector(ntuple(id -> R(χₕ[j, id]), Val(ND)))
+        ε = between(column(η, 1), column(η, 2)) .+ line .* B̄ .+ SVector(ntuple(id -> R(ηₕ[j, id]), Val(ND)))
         S = (ε .+ between(scattered[1], scattered[2])) ./ κ
         H[j] = solve(Discontinuous(), angles, ν[j], m, T, ρ, κ, S) * ν[j]^2 / light
     end

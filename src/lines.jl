@@ -26,8 +26,9 @@ end
     LineList
 
 The lines of a line list of Synspec, in the order of their wavelengths. `read(path, LineList; λ = (first, last))`
-reads a list in Synspec's text format (unit 19), of which it takes the lines between the wavelengths `first` and
-`last` (Å).
+reads a list in Synspec's text format (unit 19), of which it takes the lines between the vacuum wavelengths `first` and
+`last` (Å). As in Synspec's lists, the wavelengths of the file beyond 2000 Å are those in air; they are converted to
+vacuum.
 """
 struct LineList{T<:Real} <: AbstractVector{SpectralLine{T}}
     lines::Vector{SpectralLine{T}}
@@ -54,6 +55,16 @@ function numbers(record::AbstractString)
     nothing
 end
 
+const AIR_LIMIT = 200.0                        # nm: a list has wavelengths in air beyond it
+const AIR_INDEX = (degrade(64.328), degrade(29498.1), 146.0, degrade(255.4), 41.0)     # of air, less 1, over 1e-6
+
+# the vacuum wavelength (Å) of the wavelength λ in air, with Synspec's refractive index
+function refract(λ::Real)
+    a, b, c, d, e = AIR_INDEX
+    s = 1.0e8 / (λ * λ)
+    λ * ((a + b / (c - s) + d / (e - s)) * 1.0e-6 + 1)
+end
+
 # the line of a record, with the lower level first; a negative energy marks a predicted level
 function SpectralLine(x::SVector{RECORD_FIELDS})
     λ, code, loggf, E₁, J₁, E₂, J₂ = x
@@ -61,7 +72,8 @@ function SpectralLine(x::SVector{RECORD_FIELDS})
     stage = trunc(Int, (code - atom + 1.0e-4) * 100) + 1
     lower, upper = (abs(E₁), J₁), (abs(E₂), J₂)
     lower[1] > upper[1] && ((lower, upper) = (upper, lower))
-    SpectralLine(10λ, atom, stage, loggf, (lower[1], upper[1]), (lower[2], upper[2]), (x[8], x[9], x[10]))
+    wavelength = λ > AIR_LIMIT ? refract(10λ) : 10λ
+    SpectralLine(wavelength, atom, stage, loggf, (lower[1], upper[1]), (lower[2], upper[2]), (x[8], x[9], x[10]))
 end
 
 function Base.read(io::IO, ::Type{LineList}; λ::Tuple{Real,Real} = (0.0, Inf))
@@ -121,6 +133,9 @@ const CORE_REACH = degrade(3.17)                  # Doppler widths to which a we
 const NEGLIGIBLE_EXPONENT = -30.0                 # of a line that is not considered at all
 const HYPERION = 31                               # the first element without partition functions here
 
+# whether a line of the list is used: with `ionizedhelium` those of He II are computed like hydrogen's
+listed(line::SpectralLine, ionizedhelium::Bool) = !(ionizedhelium && line.atom == 2 && line.stage == 2)
+
 # the logarithms of the damping parameters of a line, or their estimates where the list has none
 function broaden(line::SpectralLine, ν::Real)
     K = constants()
@@ -168,13 +183,14 @@ the center, at the standard `depth`, is at least `strength` times that of the co
 velocity of an atom of mass 12 and the turbulent velocity `vturb` (km/s). The other keywords are those of
 [`synthesize`](@ref).
 
-Lines of hydrogen are left out, since Synspec computes them from tables of their own, and so are those of the elements
-above zinc, for which there are no partition functions yet. With [`Tlusty208`](@ref) the Doppler width of every line is
-that at the start of the spectrum.
+Lines of hydrogen are left out, since their profiles are computed apart (see [`StarkLines`](@ref)), and so are those of
+He II with `ionizedhelium = true`, and those of the elements above zinc, for which there are no partition functions
+yet. With [`Tlusty208`](@ref) the Doppler width of every line is that at the start of the spectrum.
 """
 function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model,
                 λ::AbstractVector{<:Real}; strength::Real = 1.0e-4, cutoff::Real = 10.0,
-                depth::Integer = 2 * length(model.dm) ÷ 3, vturb::Real = 2.0, kw...) where {R}
+                depth::Integer = 2 * length(model.dm) ÷ 3, vturb::Real = 2.0, ionizedhelium::Bool = false,
+                kw...) where {R}
     nd = length(model.dm)
     1 <= depth <= nd || throw(ArgumentError("the standard depth must be one of the $nd depth points"))
     strength > 0 || throw(ArgumentError("the strength of the weakest line must be positive"))
@@ -197,6 +213,7 @@ function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, mod
     for line in lines
         first - cutoff <= line.λ <= last + cutoff || continue
         2 <= line.atom <= length(ELEMENTS) || continue
+        listed(line, ionizedhelium) || continue
         if line.atom >= HYPERION
             heavy += 1
             continue

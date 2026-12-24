@@ -528,9 +528,9 @@ spectrum = synthesize(spec, atoms, model, grid; kw...)
   of the continuum, and it lies within `cutoff` (10 Å) of the spectrum.
 - `sample` sets a `SpectralGrid`: the centers of the lines, and points between them that are no farther apart than
   `spacing` (Å). The default spacing follows the thermal width of the lines.
-- `synthesize` adds to the continuum the lines in local thermodynamic equilibrium with Voigt profiles (`absorb!`), and
-  finds the mean intensity with the fourth-order Feautrier method (`Hermite`) and the emergent flux with short
-  characteristics (`Discontinuous`), as Synspec does.
+- `synthesize` adds to the continuum the lines of the list, in local thermodynamic equilibrium with Voigt profiles, and
+  the lines of hydrogen (`absorb!`), and finds the mean intensity with the fourth-order Feautrier method (`Hermite`)
+  and the emergent flux with short characteristics (`Discontinuous`), as Synspec does.
 
 Without a line list `synthesize` gives the continuum, and either form takes wavelengths of your own, which must be
 ascending if there are lines:
@@ -541,12 +541,35 @@ continuum = synthesize(spec, atoms, model, λ; kw...)
 few = synthesize(spec, atoms, model, λ, list; kw...)
 ```
 
+The lines of hydrogen are not taken from the list. They are computed with the populations of the model, with Synspec's
+approximate Stark profiles or, for `hydrogenprofile = :lemke` or `:tremblay`, with the profiles of those tables, read
+from `data/` of `dir`. `ionizedhelium = true` computes the lines of He II in the same way (`heliumprofile = :schoening`
+for the tables of Schoening and Butler, `he2prf.dat`), in place of those of the list, and `hydrogen = false` leaves the
+hydrogen lines out:
+
+```julia
+spectrum = synthesize(spec, atoms, model, (6550, 6575), list;
+                      hydrogenprofile = :tremblay, ionizedhelium = true, heliumprofile = :schoening, dir, kw...)
+```
+
+The lines of one ion can also be added to an extinction and an emissivity of your own, matrices of the wavelengths by
+the depths:
+
+```julia
+hydrogen = StarkLines{1}(spec, atoms, model; kw...)     # StarkLines{2} for He II
+absorb!(χ, η, λ, hydrogen)
+```
+
+The wavelengths of a line list beyond 2000 Å are those in air, as in Synspec's lists, and are converted to vacuum when
+the list is read. All wavelengths that `synthesize` takes and gives are in vacuum.
+
 With `Tlusty208()` a `SpectralGrid` is computed as Synspec computes it: in intervals of at most 120 points, with the
 continuum and the scattered light interpolated between the ends of each and the emission of the lines taken at its
 middle. With `Corrected()` each wavelength is computed on its own.
 
-Not yet included are the lines of hydrogen, which Synspec computes from tables of their own, its special profiles of
-helium lines (they have Voigt profiles here), lines in non-LTE, molecules, and the lines of the elements above zinc.
+Not yet included are Synspec's special profiles of He I lines and of the He II lines of its list (they have Voigt
+profiles here), the satellites of the Lyman and Balmer lines, lines in non-LTE, molecules, and the lines of the elements
+above zinc.
 
 ## Physical constants and TLUSTY's behaviour
 
