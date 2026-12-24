@@ -178,7 +178,8 @@ function transfer!(M::BlockTridiagonal, b, k, p)
     β = Δτ / 2 * (J[1] - S)
     x = (α - β) / (ω(1) + ω(2))
     b2 = (Δτ / 2 + p.q₀[k]) / χ[1]
-    b1, c1 = x / ρ[1], x / ρ[2]
+    # q₀ changes with the opacity, through the optical depth above the first point (UU0)
+    b1, c1 = (x + overlying(p.boundary, p.u₀[k], m[1]) * S) / ρ[1], x / ρ[2]
     couple!(M.B, k, 1, 1, b1 - b2 * S, b2, ω(1) * wmm[1] * b1, p)
     couple!(M.C, k, 1, 2, c1, 0.0, ω(2) * wmm[2] * c1, p)
     M.B[k, k, 1] = -fK[1] / Δτ - p.fH[k] - Δτ / 2 * (1 - σ[1] / χ[1]) + p.q₀[k] * σ[1] / χ[1]
@@ -649,14 +650,20 @@ pressure, afterwards from the density.
 With `reused` the linearization is that of an iteration that keeps the matrix of an earlier one, so that only its
 right-hand sides count.
 
+With `fixmodel > 0` the corrections of the total particle density, the temperature and the electron density are zero,
+and the model may have molecules, an opacity table and levels in LTE, whose derivatives by these variables are not
+implemented. The structure of a disk cannot be held. Levels in LTE follow the Saha equation with the ground level of
+the next ion. With [`Tlusty208`](@ref) the transfer equations of an iteration with its own matrix have the Rayleigh
+scattering of a table in their scattering but not in their extinction.
+
 Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `radzero` uses the frequencies that
 TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
                    radzero::Real = 1e-20, ξ::Real = 0.0, turbpressure::Integer = 1, bergfc::Real = 1.0,
                    hcollisions::Integer = 0, popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
-                   zsymmetry::Integer = 9, hydrocorr::Integer = 0, reused::Bool = false, kw...)
-    admit(abund, model.temp)
+                   zsymmetry::Integer = 9, hydrocorr::Integer = 0, reused::Bool = false, fixmodel::Integer = 0, kw...)
+    hold(spec, atoms, abund, model, freq; fixmodel)
     o, e = prepare(method, spec, atoms, abund, model, freq; ξ, bergfc, zsymmetry, reused, kw...)    # ξ: for the profiles too
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
@@ -669,6 +676,7 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
          vturb = stir(ξ, turbpressure), z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry),
          ν = freq.ν[points], w, g, J, fK,
          fH = radiation.fH[points], fHlower = radiation.fHlower[points], q₀ = radiation.q₀[points],
+         u₀ = radiation.u₀[points],
          χ = o.χ[points, :], η = o.η[points, :], σ = o.σ[points, :], dχ = o.dχ, dη = o.dη, σₑ = o.σₑ[points])
 
     ψ = vcat(p.J, N', model.temp', model.elec', gather(model.popul, levels), z)
@@ -685,7 +693,35 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
         constrain!(M, b, d, p, atoms, abund, levels, e.kinetics; bergfc, hcollisions, popzero, removed)
     end
 
+    fixmodel > 0 && fix!(M, b, nf)
     Linearization(M, b, ψ, e)
+end
+
+# whether complete linearization takes the model: the derivatives of molecules, of an opacity table and of the Saha
+# ratios of levels in LTE with respect to the temperature and density are not implemented, so it takes those only with
+# the structure held (`fixmodel`)
+function hold(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; fixmodel::Integer)
+    if fixmodel > 0
+        spec.object isa Star || throw(ArgumentError("the structure of a disk cannot be held (fixmodel)"))
+        return
+    end
+    admit(abund, model.temp)
+    exclude(freq)
+    !spec.lte && any(l -> l.lte, atoms.levels) && throw(ArgumentError(
+        "the linearization of levels in LTE is implemented only with the structure held (fixmodel)"))
+end
+
+# hold the total particle density, the temperature and the electron density of the variables after the `nf` mean
+# intensities: each gets the equation that its correction is zero (IFIXMO)
+function fix!(M::BlockTridiagonal, b::AbstractMatrix, nf::Integer)
+    for d in axes(b, 2), row in nf + 1 .+ (0:FIXED_ROWS)      # the density, then the fixed rows
+        M.A[row, :, d] .= 0
+        M.B[row, :, d] .= 0
+        M.C[row, :, d] .= 0
+        M.B[row, row, d] = 1
+        b[row, d] = 0
+    end
+    M
 end
 
 # the population of each linearized level or level group at each depth

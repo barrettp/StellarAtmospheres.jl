@@ -136,14 +136,16 @@ const BLOCK = 256                   # number of frequencies whose derivatives ar
 # the extinction, thermal emissivity and scattering coefficient that the linearized equations take, with the electron
 # scattering cross-sections σₑ
 function opacify(atoms::Atoms, table::CrossSections, model::Model, layers::AbstractVector{<:Layer},
-                 σₑ::AbstractVector; kw...)
+                 σₑ::AbstractVector; neutrals::Union{Nothing,AbstractVector{Neutrals}} = nothing,
+                 background::Union{Nothing,TableSections} = nothing, kw...)
     nν, nd = length(table.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     thomson = constants().THOMSON
     buffers = [Continuum(nν) for _ in 1:recruit(nd)]
     spread(nd, length(buffers)) do id, worker
         c = buffers[worker]
-        sweep!(c, nothing, atoms, table, layers[id], 1:nν; kw...)
+        sweep!(c, nothing, atoms, table, layers[id], 1:nν;
+               neutrals = neutrals === nothing ? Neutrals() : neutrals[id], kw...)
         ne = model.elec[id]
         for ij in 1:nν
             Δ = ne * (σₑ[ij] - thomson)
@@ -152,6 +154,7 @@ function opacify(atoms::Atoms, table::CrossSections, model::Model, layers::Abstr
             σ[ij, id] = c.scat[ij] + Δ
         end
     end
+    shroud!(χ, η, background, model)
     χ, η, σ
 end
 
@@ -463,7 +466,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                  previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
                  bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, reused::Bool = false, xgrad::Real = 0.0,
-                 gravity::Real = 0.0, entering::Union{Nothing,Model} = nothing, kept = nothing, kw...)
+                 rayleigh::Integer = 1, gravity::Real = 0.0, entering::Union{Nothing,Model} = nothing, kept = nothing,
+                 composition::Union{Nothing,Composition} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
     refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
@@ -472,6 +476,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     size(reference) == size(model.popul) ||
         throw(DimensionMismatch("the reference populations must have the size of those of the model"))
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    gas = composition === nothing ? abund : composition
+    sources, neutrals = supplement(gas, spec, atoms, model, sources; kw...)
 
     nν, nd = length(freq), length(model.dm)
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
@@ -482,7 +488,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     iron = spec.lte || !(shapes isa LineProfiles) ? nothing : shapes.iron
     layers = [condense(atoms, table, model, id; bergfc, profiles = shapes, iron) for id in 1:nd]
     σₑ = [scatter(scattering, ν) for ν in freq.ν]
-    χ, η, σ = opacify(atoms, table, model, layers, σₑ; sources...)
+    sources = withhold(table.background, sources)       # those that an opacity table has
+    χ, η, σ = opacify(atoms, table, model, layers, σₑ; neutrals, table.background, sources...)
     boundary = bound(spec.object; kw...)
     radiation = solve(method, Angles(nμ), freq.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary)
 
@@ -502,7 +509,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     chooser = lag(behaviour(), model, entering)
     seen, extinction = chooser === model ? (radiation, χ) :
                        trace(method, spec, atoms, table, chooser; nμ, scheme, lowerbc, λcorrection, ali, Trad, bergfc,
-                             ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus, profiles = shapes, kw...)
+                             ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus, profiles = shapes,
+                             abund, composition, kw...)
     counted = screen(shapes, freq.w, seen, extinction, model, oppose(behaviour(), spec.object, model, gravity); xgrad)
 
     kinetics = spec.lte ? nothing :
@@ -533,5 +541,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
         e.density[1, id] *= abund.wmm[id] / model.dens[id]^2
         id > 1 && (e.density[2, id] *= abund.wmm[id-1] / model.dens[id-1]^2)
     end
+    # only the transfer equations of a complete iteration take the scattering that TLUSTY adds there
+    reused || stray!(σ, behaviour(), table.background, neutrals, model; rayleigh)
     Opacities(χ, η, σ, dχ, dη, σₑ), e
 end

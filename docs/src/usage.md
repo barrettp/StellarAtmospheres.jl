@@ -98,7 +98,8 @@ The mean mass per particle and the abundances of the explicit atoms then change 
 particle density, and the opacity has the sources of cool atmospheres: Rayleigh scattering by H₂ (`rayleighH2`), H₂⁻
 free-free (`h2minus`), CH and OH (`ch`, `oh`) and the absorption induced by collisions (`ciah2h2`, `ciah2he`, `ciah2h`,
 `ciahhe`, whose tables are the `data/CIA_*.dat` of `dir`). The [Rybicki scheme](#The-Rybicki-scheme) converges such a
-model; the other iterations do not take molecules, and throw.
+model, and so does complete linearization with a [held structure](#A-held-structure); the other iterations do not take
+molecules, and throw.
 
 As in TLUSTY, the particles of the gas add up to the given density only approximately (to 1% at 2500 K), because the
 pressure of hydrogen is estimated from hydrogen and helium alone. With `Tlusty208()` the iterations stop early and the
@@ -182,8 +183,26 @@ result = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
 The frequencies are those about the edges of the levels, those of the table (`nfreqtable` of them, with a tail below
 them) and those of the lines. The absorption of the table and its emission in LTE are added to those of the levels; its
 scattering is not used. The sources of opacity that the header of the table lists, such as CH and OH, are left out of
-those of the levels unless `keepopacity = 1`. Only the Rybicki scheme takes such a grid: it has no lambda iterations of
-`converge(Feautrier(), …)` and no LTE-grey model.
+those of the levels unless `keepopacity = 1`. The Rybicki scheme takes such a grid, and complete linearization with a
+[held structure](#A-held-structure); there is no LTE-grey model on it.
+
+### A held structure
+
+With `fixmodel = 1` (`IFIXMO`) complete linearization keeps the total particle density, the temperature and the electron
+density of the model that it starts from, and finds only the radiation and the populations: non-LTE for some elements on a
+given structure. TLUSTY's test case `g55nres` does this for H⁻, H, Mg and Ca on the model of `g55l`:
+
+```julia
+spec, kw = read("g55nres.5", Spec)                    # its keyword file has IOPTAB=1,IFMOL=1,IFIXMO=1
+table = read("optab11_7hmc.dat", OpacityTable)
+abund = compose(spec; dir, kw...)
+atoms = assemble(spec; dir, kw...)
+freq = StellarAtmospheres.sample(spec, atoms, table; kw...)
+result = converge(Feautrier(), spec, atoms, abund, read("g55l.7", Model), freq; kw...)
+```
+
+With the structure held the model may have molecules, an opacity table and levels in LTE, which complete linearization
+does not otherwise take.
 
 ## Frequency grid
 

@@ -58,12 +58,13 @@ end
 
 # The composition of the model that the iterations start from. TLUSTY reads a start model out of LTE before it switches
 # particle conservation off for this scheme (INPMOD), so from then on the mean mass is that of the molecules of the
-# start model; in LTE it stays that of the atoms.
-acquire(b::Behaviour, ::Populations, abund::Abundances, atoms::Atoms, model::Model) =
-    react!(Composition(abund; conserve = conserves(b, 1)), atoms, model)
+# start model (`conserve`); in LTE it stays that of the atoms. With a held structure the conservation is off before the
+# model is read, and the mean mass stays that of the atoms too.
+acquire(b::Behaviour, ::Populations, abund::Abundances, atoms::Atoms, model::Model; conserve::Bool = conserves(b, 1)) =
+    react!(Composition(abund; conserve), atoms, model)
 
-function acquire(b::Tlusty208, ::Statistical, abund::Abundances, atoms::Atoms, model::Model)
-    s = Composition(abund)
+function acquire(b::Tlusty208, ::Statistical, abund::Abundances, atoms::Atoms, model::Model; conserve::Bool = true)
+    s = Composition(abund; conserve)
     for id in eachindex(model.dm)
         T, ne = model.temp[id], model.elec[id]
         N = hasmolecules(model) ? model.totn[id] : model.dens[id] / s.abund.wmm[id] + ne
