@@ -1,0 +1,238 @@
+# The emergent spectrum of a model atmosphere, after Synspec 54. So far only the continuum: the opacity of the model
+# (`OPAC`), the mean intensity of the fourth-order Feautrier method (`RTECD`), and the emergent flux of the short
+# characteristics that take the scattering from that mean intensity (`RTEDFE`).
+
+"""
+    Hermite()
+
+The fourth-order (Hermite) Feautrier method, with which Synspec finds the mean intensity of the continuum (`RTECD`).
+"""
+struct Hermite <: FormalSolver end
+
+"""
+    Discontinuous()
+
+The discontinuous finite elements, short characteristics of first order, with which Synspec finds the emergent flux of
+a known source function (`RTEDFE`).
+"""
+struct Discontinuous <: FormalSolver end
+
+"""
+    Spectrum
+
+The emergent spectrum of a model atmosphere that [`synthesize`](@ref) computes.
+
+- `λ`: vacuum wavelengths, Å
+- `H`: Eddington flux at the surface per unit wavelength, erg cm⁻² s⁻¹ Å⁻¹ sr⁻¹, so that the flux that leaves the
+  surface is 4πH
+"""
+struct Spectrum{T<:Real}
+    λ::Vector{T}
+    H::Vector{T}
+end
+
+Base.length(s::Spectrum) = length(s.λ)
+
+Base.show(io::IO, s::Spectrum) = print(io, "Spectrum(", length(s), " wavelengths)")
+
+# the optical depths between the points of an atmosphere with the extinction per gram κ
+intervals(m::SVector{ND,R}, κ::SVector{ND,R}) where {ND,R} =
+    SVector(ntuple(i -> (m[i+1] - m[i]) / 2 * (κ[i+1] + κ[i]), Val(ND - 1)))
+
+"""
+    solve(Hermite(), angles, ν, m, T, ρ, χ, η, σ) -> J
+
+The mean intensity at frequency `ν` of an atmosphere with column masses `m`, temperatures `T` and densities `ρ`, from the
+surface down, with the extinction `χ`, the thermal emissivity `η` and the scattering coefficient `σ`, per cm³. A first
+solution for the intensities at each of the `angles` gives the Eddington factors, a second one the mean intensity.
+"""
+function solve(::Hermite, angles::Angles, ν::Real, m::AbstractVector, T::AbstractVector, ρ::AbstractVector,
+               χ::AbstractVector, η::AbstractVector, σ::AbstractVector)
+    nd = length(m)
+    nd >= 3 || throw(ArgumentError("the transfer equation needs at least three depth points"))
+    all(v -> length(v) == nd, (T, ρ, χ, η, σ)) || throw(DimensionMismatch("all depth columns must have $nd points"))
+    R = float(promote_type(eltype(χ), eltype(η), eltype(σ), eltype(m), eltype(T), eltype(ρ)))
+    column(x) = SVector{nd,R}(x)
+    Vector(hermite(angles, ν, column(m), column(T), column(ρ), column(χ), column(η), column(σ)))
+end
+
+# the fourth-order weights of the source function at the depth above and below, for the optical depths on both sides
+function weights(above::Real, below::Real)
+    Δ = 2 / (above + below)
+    α, γ = Δ / above, Δ / below
+    a = (1 - α * below^2 / 2) / 6
+    c = (1 - γ * above^2 / 2) / 6
+    α, γ, a, c
+end
+
+function hermite(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, ρ::SVector{ND,R}, χ::SVector{ND,R},
+                 η::SVector{ND,R}, σ::SVector{ND,R}) where {N,ND,R}
+    μ, w = angles.μ, angles.w
+    S = η ./ χ                                                        # thermal source function
+    ε = σ ./ χ                                                        # scattering fraction
+    κ = χ ./ ρ
+    Δτ = intervals(m, κ)
+    τ₀ = κ[1] * m[1] / 2                                              # optical depth above the first point
+    Bν = planck(ν, T[ND])
+    ∂B = (Bν - planck(ν, T[ND-1])) / Δτ[ND-1]
+
+    # first solution: the Feautrier intensities u of all angles, -A u[i-1] + B u[i] - C u[i+1] = v
+    unit = one(SMatrix{N,N,R})
+    D = MVector{ND,typeof(unit)}(undef)         # u[i] = v[i] + D[i] u[i+1]
+    u = MVector{ND,SVector{N,R}}(undef)         # v, and u after the back substitution
+    P = .-expm1.(.-τ₀ ./ μ)
+    q₀ = sum(P .* μ .* w)
+    third = Δτ[1] ./ μ ./ 3
+    B = (-ε[1] .* w') .* (third .+ P) .+ zero(unit) + Diagonal(μ ./ Δτ[1] .+ 1 .+ third)
+    C = (ε[2] .* w') .* (third ./ 2) .+ zero(unit) + Diagonal(μ ./ Δτ[1] .- third ./ 2)
+    F = lu(B)
+    D[1] = F \ C
+    u[1] = F \ (third .* (S[1] + S[2] / 2) .+ S[1] .* P)
+    for id in 2:ND-1
+        α, γ, a, c = weights(Δτ[id-1], Δτ[id])
+        b = 1 - a - c
+        A = (a * ε[id-1] .* w') .+ zero(unit) + Diagonal(μ .^ 2 .* α .- a)
+        B = (-b * ε[id] .* w') .+ zero(unit) + Diagonal(μ .^ 2 .* (α + γ) .+ b)
+        C = (c * ε[id+1] .* w') .+ zero(unit) + Diagonal(μ .^ 2 .* γ .- c)
+        F = lu(B - A * D[id-1])
+        D[id] = F \ C
+        source = a * S[id-1] + b * S[id] + c * S[id+1]
+        u[id] = F \ (A * u[id-1] .+ source)
+    end
+    a = μ ./ Δτ[ND-1]                           # the diffusion approximation at the bottom, to first order
+    u[ND] = lu(Diagonal(a .+ 1) - Diagonal(a) * D[ND-1]) \ (Bν .+ μ .* ∂B .+ a .* u[ND-1])
+    for id in ND-1:-1:1
+        u[id] += D[id] * u[id+1]
+    end
+
+    fK = MVector{ND,R}(undef)
+    for id in 1:ND-1
+        fK[id] = sum(w .* μ .^ 2 .* u[id]) / sum(w .* u[id])
+    end
+    fK[ND] = one(R) / 3                         # not that of the first solution, at the bottom
+    fH = sum(w .* μ .* u[1]) / sum(w .* u[1])
+
+    # second solution: the mean intensity with these Eddington factors, -a J[i-1] + b J[i] - c J[i+1] = s
+    d, J = MVector{ND,R}(undef), MVector{ND,R}(undef)        # J[i] = J′[i] + d[i] J[i+1]
+    thirdτ = Δτ[1] / 3
+    b = fK[1] / Δτ[1] + fH + thirdτ - ε[1] * (thirdτ + q₀)
+    d[1] = (fK[2] / Δτ[1] - thirdτ / 2 * (1 - ε[2])) / b
+    J[1] = (thirdτ * (S[1] + S[2] / 2) + S[1] * q₀) / b
+    for id in 2:ND-1
+        α, γ, a, c = weights(Δτ[id-1], Δτ[id])
+        above = α * fK[id-1] - a * (1 - ε[id-1])
+        below = γ * fK[id+1] - c * (1 - ε[id+1])
+        b = (α + γ) * fK[id] + (1 - a - c) * (1 - ε[id]) - above * d[id-1]
+        d[id] = below / b
+        J[id] = (a * S[id-1] + c * S[id+1] + (1 - a - c) * S[id] + above * J[id-1]) / b
+    end
+    above = fK[ND-1] / Δτ[ND-1]
+    b = fK[ND] / Δτ[ND-1] + one(R) / 2 - above * d[ND-1]
+    J[ND] = (Bν / 2 + ∂B / 3 + above * J[ND-1]) / b
+    for id in ND-1:-1:1
+        J[id] += d[id] * J[id+1]
+    end
+    SVector(J)
+end
+
+"""
+    solve(Discontinuous(), angles, ν, m, T, ρ, χ, S) -> H
+
+The Eddington flux that leaves the surface of an atmosphere at frequency `ν`, for the source function `S`, scattered
+light included. Only the intensity that goes outward is needed; at the bottom it is that of the diffusion
+approximation.
+"""
+function solve(::Discontinuous, angles::Angles, ν::Real, m::AbstractVector, T::AbstractVector, ρ::AbstractVector,
+               χ::AbstractVector, S::AbstractVector)
+    nd = length(m)
+    nd >= 3 || throw(ArgumentError("the transfer equation needs at least three depth points"))
+    all(v -> length(v) == nd, (T, ρ, χ, S)) || throw(DimensionMismatch("all depth columns must have $nd points"))
+    step(i) = (m[i+1] - m[i]) / 2 * (χ[i+1] / ρ[i+1] + χ[i] / ρ[i])
+    Bν = planck(ν, T[nd])
+    ∂B = (Bν - planck(ν, T[nd-1])) / step(nd - 1)
+    H = zero(float(eltype(S)))
+    for (μ, w) in zip(angles.μ, angles.w)
+        t = step(nd - 1) / μ
+        I = ((t^2 + 2 * (t + 1)) * (Bν + μ * ∂B) - t * (t + 1) * S[nd] + t * S[nd-1]) / (2 * (t + 1))
+        for i in nd-1:-1:1
+            t = step(i) / μ
+            I = (2 * I + t * S[i+1] + t * (t + 1) * S[i]) / (t^2 + 2 * (t + 1))
+        end
+        H += w * μ * I
+    end
+    H / 2
+end
+
+# Synspec takes the Rayleigh cross-section of hydrogen times all the hydrogen, not only the neutral atoms, and counts
+# every element up to the last one of its table in the density of hydrogen that it finds from the mass density
+overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Behaviour, spec, atoms, table, model; kw...) = nothing
+
+function overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Tlusty208, spec::Spec, atoms::Atoms, table::CrossSections,
+                    model::Model; rayleighH::Integer = 1, abund::Union{Nothing,Abundances} = nothing, kw...)
+    rayleighH > 0 || return nothing
+    ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+    ih === nothing && return nothing
+    composed = abund === nothing ? compose(spec; kw..., nd = length(model.dm), irwin = 0) : abund
+    # Synspec's table has no lost minus sign, unlike TLUSTY's
+    others = sum(length(composed)+1:length(composed.solar); init = 0.0) do i
+        (spec.iabset == 0 ? cite(ELEMENTS[i], Corrected()) : composed.solar[i]) * ELEMENTS[i].weight
+    end
+    ground = atoms.ions[ih].nfirst
+    for id in eachindex(model.dm)
+        hydrogen = model.dens[id] / (constants().HMASS * (composed.wmy[id] + others))
+        for ij in eachindex(table.ν)
+            extra = (hydrogen - model.popul[ground, id]) * table.rayleigh[ij, 1]
+            χ[ij, id] += extra
+            σ[ij, id] += extra
+        end
+    end
+    nothing
+end
+
+"""
+    synthesize(spec, atoms, model, λ) -> Spectrum
+
+The emergent continuum of the `model` of a star at the vacuum wavelengths `λ` (Å), as Synspec computes it. The `atoms`
+are those of the `model`, whose populations give the opacity; lines are not yet included. At each wavelength the mean
+intensity is found with [`Hermite`](@ref) and the emergent flux with [`Discontinuous`](@ref).
+
+The free-free absorption takes the levels above the explicit ones of each ion with it (`ifmoff = 1`, as Synspec has
+it). The other keywords of the opacity are those of `NSTPAR`: `nμ`, `bergfc`, `hminus`, `heminus`, `rayleighH`,
+`rayleighHe` and `h2plus`; other keywords are ignored. With [`Tlusty208`](@ref) the Rayleigh scattering of hydrogen
+counts the protons too, as Synspec does.
+"""
+function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::AbstractVector{<:Real}; nμ::Integer = 3,
+                    ifmoff::Integer = 1, bergfc::Real = 1.0, hminus::Integer = 1, heminus::Integer = 1,
+                    rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, molecules::Integer = 0,
+                    kw...) where {T}
+    molecules == 0 || throw(ArgumentError("molecules are not yet implemented in the spectrum"))
+    nd = length(model.dm)
+    size(model.popul) == (length(atoms.levels), nd) ||
+        throw(ArgumentError("the model needs the populations of the $(length(atoms.levels)) levels of the atoms"))
+    all(>(0), λ) || throw(ArgumentError("wavelengths must be positive"))
+    light = constants().LIGHT
+    ν = light ./ λ
+    table = tabulate(atoms, ν)
+    sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    χ, η, σ = opacify(atoms, table, model; sources...)
+    overcount!(χ, σ, behaviour(), spec, atoms, table, model; rayleighH, kw...)
+
+    H = similar(ν)
+    emerge!(H, Val(nd), Angles(nμ), ν, model, χ, η, σ)
+    Spectrum(collect(float.(λ)), H)
+end
+
+# the flux per unit wavelength at each frequency ν, with the depth columns as static vectors so that nothing is allocated
+# for a frequency
+function emerge!(H::AbstractVector{R}, ::Val{ND}, angles::Angles, ν, model::Model, χ, η, σ) where {R,ND}
+    light = constants().LIGHT
+    m, T, ρ = SVector{ND,R}(model.dm), SVector{ND,R}(model.temp), SVector{ND,R}(model.dens)
+    spread(length(ν)) do ij, _
+        row(x) = SVector(ntuple(id -> R(x[ij, id]), Val(ND)))
+        κ, ε, s = row(χ), row(η), row(σ)
+        J = hermite(angles, ν[ij], m, T, ρ, κ, ε, s)
+        S = (ε .+ s .* J) ./ κ
+        H[ij] = solve(Discontinuous(), angles, ν[ij], m, T, ρ, κ, S) * ν[ij]^2 / light
+    end
+    H
+end

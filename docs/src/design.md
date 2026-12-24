@@ -9,7 +9,7 @@
   that use them. Reading TLUSTY's input, keyword and model files is a compatibility layer.
 - **The same results as TLUSTY**, part by part, before anything is changed. [Validation](validation.md) lists how close
   each part is.
-- Synspec is to be added later, as spectrum synthesis from a converged model in memory.
+- Spectrum synthesis, after Synspec, works from a converged model in memory (`synthesize`).
 
 ## Conventions
 

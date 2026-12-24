@@ -3780,3 +3780,34 @@ end
         end
     end
 end
+
+# The continuum that Synspec computes for the model hhe35nl of the tests
+@testset "Continuum spectrum against Synspec" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nl.7"), Model)
+    rows = [parse.(Float64, split(line)) for line in eachline(joinpath(REF, "hhe", "hhe35nl.cont"))]
+    λ, H = first.(rows), last.(rows)
+    s = synthesize(spec, atoms, model, λ; kw...)
+    @test length(s) == 12 && s.λ == λ
+    @test all(isapprox.(s.H, H; rtol = 3e-6))                  # the file has six figures
+    @test sprint(show, s) == "Spectrum(12 wavelengths)"
+
+    @testset "corrected behaviour" begin
+        fixed, theirs = behaviour(Corrected()) do
+            ν = constants().LIGHT ./ λ
+            radiation, _ = StellarAtmospheres.trace(Feautrier(), spec, atoms, StellarAtmospheres.tabulate(atoms, ν), model)
+            synthesize(spec, atoms, model, λ; kw...), radiation.H .* ν .^ 2 ./ constants().LIGHT
+        end
+        # without the Rayleigh scattering of the protons, the continuum that TLUSTY's formal solution gives
+        @test all(1.15 .< fixed.H ./ H .< 1.19)
+        @test all(isapprox.(fixed.H, theirs; rtol = 0.01))
+    end
+
+    @testset "what does not take such a spectrum" begin
+        @test_throws ArgumentError synthesize(spec, atoms, model, [-1.0])
+        @test_throws "molecules" synthesize(spec, atoms, model, λ; molecules = 1)
+        dwarf = read(joinpath(REF, "cwd", "t100g80l.7"), Model)             # with the populations of other levels
+        @test_throws "populations" synthesize(spec, atoms, dwarf, λ)
+    end
+end

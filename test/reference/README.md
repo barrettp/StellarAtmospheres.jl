@@ -27,6 +27,7 @@ authors of the data that it distributes.
 - Every other `.7` file: models that TLUSTY computed.
 - Every `.txt` file: values that TLUSTY printed, some of them from copies changed to print more. `data/pffeni.txt` holds
   its partition functions of iron and nickel.
+- Every `.cont` file: the continuum flux that Synspec 54 computed for a model.
 
 ## Written for these tests
 

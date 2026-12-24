@@ -68,6 +68,16 @@ not have and whose cause is not known, and the extrapolation takes it up. A smal
 and the excerpt of the table, converges to the same populations within 6e-4, in 9 iterations in place of TLUSTY's 20.
 With `Corrected()` the full case converges in 16 iterations and its populations differ from TLUSTY's by up to 10%.
 
+## Spectrum synthesis
+
+The continuum of the model `hhe35nl` between 1400 and 1410 Å agrees with Synspec 54 to 1.6e-6, which is the precision of
+the file that Synspec writes. Each of the two transfer solvers, given Synspec's opacities, agrees with it to 1e-7 or
+better. With `Corrected()` the flux is 16% to 17% higher, because Synspec lets the protons scatter as neutral hydrogen
+does; it then agrees with TLUSTY's formal solution of the same model to 0.6%.
+
+The reference is a build of Synspec without optimization: with `-O1` or `-O2`, gfortran's program writes NaN for the
+spectrum with lines, from an overflow in its hydrogen lines.
+
 ## Models and radiation
 
 | Part | Agreement |

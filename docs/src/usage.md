@@ -501,6 +501,23 @@ full.start.model            # non-LTE with the lines in detailed balance
 full.start.start.model      # LTE
 ```
 
+## Spectrum synthesis
+
+`synthesize` computes the emergent spectrum of a model, after Synspec 54. So far it gives the continuum only, without
+lines, at any vacuum wavelengths (Å):
+
+```julia
+spec, kw = read("hhe35nl.5", Spec)
+atoms = assemble(spec; dir, kw...)
+model = read("hhe35nl.7", Model)                  # a converged model, with its populations
+spectrum = synthesize(spec, atoms, model, range(1400, 1410; length = 11); kw...)
+spectrum.H                                         # Eddington flux, erg cm⁻² s⁻¹ Å⁻¹ sr⁻¹
+```
+
+The flux that leaves the surface is 4πH. The mean intensity is that of the fourth-order Feautrier method (`Hermite`),
+and the emergent flux that of short characteristics (`Discontinuous`), as in Synspec. The free-free absorption includes
+the levels above the explicit ones (`ifmoff = 1`).
+
 ## Physical constants and TLUSTY's behaviour
 
 One set of physical constants is in use, `constants()`, and `behaviour()` says what the code does where TLUSTY slips.

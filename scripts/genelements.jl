@@ -89,6 +89,8 @@ d = reshape(data(state, "D"), 3, :)
 size(d, 2) == NELEMENTS || error("D has $(size(d, 2)) elements")
 abun0, abun1 = data(state, "abun0"), data(state, "abun1")
 length(abun0) == length(abun1) == NELEMENTS || error("abundance tables have the wrong length")
+# TLUSTY 208 has 9.99 for actinium in abun0, a minus sign lost; Synspec 54 and the table abun1 have -9.99
+abun0[89] = -abs(abun0[89])
 xio = reshape(data(state, "XIO"), 8, 99)
 xio2 = reshape(data(state, "xio2"), 9, 22)
 xio3 = reshape(data(state, "xio3"), 9, 13)
