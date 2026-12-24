@@ -18,6 +18,7 @@ authors of the data that it distributes.
 
 ## Excerpts of TLUSTY's data
 
+- `hhe/hhe35nl.list`: the lines between 1390 and 1420 Å of the line list `linelist.test`.
 - `data/tremblay.dat`: the hydrogen profiles of the lines 1–2, 1–3 and 2–3 from the table of the same name.
 - `optab/table.dat`: every 2000th frequency of the opacity table `optab11_7f.dat`.
 - `optab/hmc.dat`: every 2000th frequency of the opacity table `optab11_7hmc.dat`.
@@ -28,6 +29,9 @@ authors of the data that it distributes.
 - Every `.txt` file: values that TLUSTY printed, some of them from copies changed to print more. `data/pffeni.txt` holds
   its partition functions of iron and nickel.
 - Every `.cont` file: the continuum flux that Synspec 54 computed for a model.
+- Every `.lines` file: the lines that Synspec 54 selected for a model, one per line: ion, frequency, excitation
+  energies over k, ln gf, three damping parameters and the reach of the profile. A copy of Synspec with print
+  statements added wrote them.
 
 ## Written for these tests
 

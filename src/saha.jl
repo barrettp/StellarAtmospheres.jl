@@ -88,6 +88,50 @@ function ionize(c::Abundances, id::Integer, T::Real, ne::Real; explicit::Bool = 
     (q, qref, pfhyd, rr)
 end
 
+const SYNSPEC_XMAX = 2.145e4                                     # STATE of Synspec has this where TLUSTY has 2.154e4
+const BOLTZMANN_INVERSE = 11605.0                                # K per eV, as STATE of Synspec has it
+
+# the cutoff quantum number over (T / ne)^(1/4)
+delimit(::Behaviour) = HM_XMAX
+delimit(::Tlusty208) = SYNSPEC_XMAX
+
+const SPECTRAL_STAGES = 9                                        # that Synspec counts for an element (MION0)
+
+"""
+    ionize(atom, stages, T, ne) -> SVector
+
+The number of atoms in each of the first `stages` ionization stages of the element `atom`, over the partition function
+of the stage, per atom of the element (`RR` of `STATE` of Synspec), for temperature `T` and electron density `ne`.
+Unlike `STATE` of TLUSTY, this takes every stage and lowers the ionization potentials.
+"""
+function ionize(atom::Integer, stages::Integer, T::Real, ne::Real)
+    1 <= stages <= SPECTRAL_STAGES || throw(ArgumentError("an element has from 1 to $SPECTRAL_STAGES stages here"))
+    K = constants()
+    xmx = delimit(behaviour()) * sqrt(sqrt(T / ne))
+    tln = log(T) * 1.5
+    lowering = K.EH / (xmx * xmx) / (K.BOLTZMANN * T)
+    u = MVector{SPECTRAL_STAGES,Float64}(undef)
+    u[1] = partition(atom, 1, T, ne, xmx)[1]
+    ffi = zeros(MVector{SPECTRAL_STAGES,Float64})               # the ratio of the atoms of a stage and the one below
+    dominant = 1
+    for j in 2:stages
+        u[j] = partition(atom, j, T, ne, xmx * sqrt(Float64(j)))[1]
+        fi = 3.6113e1 + tln - BOLTZMANN_INVERSE / T * ELEMENTS[atom].χ[j-1] + lowering * (j - 1)
+        ffi[j] = exp(fi) * u[j] / u[j-1] / ne
+        ffi[j] > 1 && (dominant = j)
+    end
+    r = zeros(MVector{SPECTRAL_STAGES,Float64})                 # atoms over those of the dominant stage
+    r[dominant] = 1.0
+    for j in dominant+1:stages
+        r[j] = r[j-1] * ffi[j]
+    end
+    for j in dominant-1:-1:1
+        r[j] = r[j+1] / ffi[j+1]
+    end
+    total = sum(r)
+    SVector(ntuple(j -> j <= stages ? r[j] / total / u[j] : 0.0, Val(SPECTRAL_STAGES)))
+end
+
 """
     neutralize(abundances, id, T, N, anerel = 0) -> (ne, anerel, hydrogen, neutral, protons)
 

@@ -518,6 +518,19 @@ The flux that leaves the surface is 4πH. The mean intensity is that of the four
 and the emergent flux that of short characteristics (`Discontinuous`), as in Synspec. The free-free absorption includes
 the levels above the explicit ones (`ifmoff = 1`).
 
+The lines of a Synspec line list that will matter in the spectrum can already be chosen, though `synthesize` does not
+yet add them:
+
+```julia
+list = read("linelist.test", LineList; λ = (1390, 1420))     # Å
+lines = select(list, spec, atoms, model, [1400, 1410]; depth = 50, kw...)
+```
+
+A line is kept if at its center, at the standard `depth`, its opacity is at least `strength` (10⁻⁴) times that of the
+continuum, and it lies within `cutoff` (10 Å) of the spectrum. Each `SelectedLine` has the damping parameters
+of its profile. Hydrogen lines, which Synspec computes from tables of their own, are left out, and so for now are those
+of the elements above zinc.
+
 ## Physical constants and TLUSTY's behaviour
 
 One set of physical constants is in use, `constants()`, and `behaviour()` says what the code does where TLUSTY slips.
