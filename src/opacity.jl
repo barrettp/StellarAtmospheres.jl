@@ -190,18 +190,31 @@ end
 absorb(xsection::Union{Helium,Koester}, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real) =
     absorb(xsection, level.g, level.n, ν)
 
-# The table of a level, interpolated linearly in the cross-section where one of the two points is zero and otherwise in
-# the logarithms of both (`SIGAVE`); it extrapolates above the highest frequency from the two highest points.
-function absorb(x::Precomputed, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
-    f, s = x.ν, x.σ
+# the first point of a table below ν, but not before the second; the frequencies of the table decrease
+function bracket(x::Precomputed, ν::Real)
+    f = x.ν
     isempty(f) && throw(ArgumentError("the table of a pre-calculated cross-section has not been read"))
     k = length(f)
-    lo, hi = 1, length(f)                          # the first point below ν; the frequencies decrease
+    lo, hi = 1, length(f)
     while lo <= hi
         mid = (lo + hi) >> 1
         f[mid] < ν ? (hi = mid - 1; k = mid) : (lo = mid + 1)
     end
-    k = max(k, 2)
+    max(k, 2)
+end
+
+# the cross-section of a table at ν, linear in frequency between its points and beyond them (`PHTX` of Synspec)
+function chord(x::Precomputed, ν::Real)
+    k = bracket(x, ν)
+    f, s = x.ν, x.σ
+    store(behaviour(), MEGABARN * (s[k] + (ν - f[k]) / (f[k-1] - f[k]) * (s[k-1] - s[k])))
+end
+
+# The table of a level, interpolated linearly in the cross-section where one of the two points is zero and otherwise in
+# the logarithms of both (`SIGAVE`); it extrapolates above the highest frequency from the two highest points.
+function absorb(x::Precomputed, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+    f, s = x.ν, x.σ
+    k = bracket(x, ν)
     σ = if s[k-1] == 0 || s[k] == 0
         s[k] + (ν - f[k]) / (f[k-1] - f[k]) * (s[k-1] - s[k])
     else
@@ -223,7 +236,8 @@ absorb(xsection::XSection, atoms::Atoms, tr::Transition, level::Level, ion::IonL
 edge(::Corrected, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > ion.nfirst + 2 ? tr.νcut : 0.0
 edge(::Tlusty208, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > 2 ? atoms.transitions[tr.lower].νcut : 0.0
 
-function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real)
+function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real;
+                decay::Real = level.atom == 1 ? edge(behaviour(), atoms, tr, ion) : 0.0)
     K = constants()
     ch = Float64(ion.iz * ion.iz)
     iq = level.n
@@ -239,10 +253,9 @@ function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level
         end
     end
     if level.atom == 1 && ν < tr.ν
-        # the pseudo-continuum of the higher hydrogen levels decays to zero at its lower edge
-        fr1 = edge(behaviour(), atoms, tr, ion)
-        frdec = min(fr1 * PSEUDO_CONTINUUM_DECAY, tr.ν)
-        fr1 < ν < frdec && (σ *= (ν - fr1) / (frdec - fr1))
+        # the pseudo-continuum of the higher hydrogen levels decays to zero at its lower edge, `decay`
+        frdec = min(decay * PSEUDO_CONTINUUM_DECAY, tr.ν)
+        decay < ν < frdec && (σ *= (ν - decay) / (frdec - decay))
     end
     σ
 end
@@ -400,17 +413,18 @@ struct CrossSections{T<:Real,B}
     charge::Vector{Int}
     pseudo::BitVector
     merged::Vector{Int}
+    thermal::BitVector               # continua that absorb and emit as levels in equilibrium would
     background::B                    # an opacity table at these frequencies, or nothing
 end
 
 # the cross-sections with an opacity table as their background
 shroud(x::CrossSections, background) =
-    CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.merged, background)
+    CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.merged, x.thermal, background)
 
 # the cross-sections at some of the frequencies
 Base.getindex(x::CrossSections, points::AbstractVector{<:Integer}) =
     CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :], x.edge, x.charge, x.pseudo,
-                  x.merged, subset(x.background, points))
+                  x.merged, x.thermal, subset(x.background, points))
 
 Base.show(io::IO, x::CrossSections) =
     print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
@@ -460,7 +474,7 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
     for (ij, fr) in enumerate(ν)
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), scatter(2, fr), scatter(MolecularHydrogen(), fr)
     end
-    CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged, nothing)
+    CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged, falses(n), nothing)
 end
 
 """
@@ -616,7 +630,8 @@ end
 function ionize!(a::AbstractVector, e::AbstractVector, tally, tr::Transition, table::CrossSections, layer::Layer,
                  points::AbstractUnitRange{<:Integer}, j::Integer; bergfc::Real)
     (; T, ne, dissolved) = layer
-    abtra, emtra = layer.abtra[j], layer.emtra[j]
+    abtra = layer.abtra[j]
+    emtra = table.thermal[j] ? abtra : layer.emtra[j]
     for (i, ij) in enumerate(points)
         σ = section(table, ij, j, dissolved, ne, T; bergfc)
         σ <= 0 && continue

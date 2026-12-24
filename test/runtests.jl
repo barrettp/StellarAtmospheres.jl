@@ -3967,7 +3967,8 @@ end
         ends = [ν[first(points)], ν[last(points)]]
         χ, _, _ = StellarAtmospheres.absorb(spec, atoms, StellarAtmospheres.tabulate(atoms, ends), model; kw...)
         κ = zeros(length(points))
-        StellarAtmospheres.blend!(κ, ν[points], sum(ends) / 2, grid.lines, members, model.temp[50], model.elec[50],
+        StellarAtmospheres.blend!(κ, similar(κ), ν[points], sum(ends) / 2, grid.lines, members, atoms,
+                                  view(model.popul, :, 50), model.temp[50], model.elec[50],
                                   broadening[50], n[50], 1e-4 * (χ[1, 50] + χ[2, 50]) / 2, 2.0)
         @test κ ≈ getindex.(t, 4) rtol = 2e-6
     end
@@ -4185,6 +4186,175 @@ end
         @test short.λ ≈ 1500.0 rtol = 1e-7
         @test long.λ ≈ 6564.614 rtol = 1e-6
     end
+end
+
+# A Kurucz model of 9750 K, its spectrum with lines and its continuum, which Synspec computes between 1400 and 1402 Å
+@testset "Kurucz model against Synspec" begin
+    dir = joinpath(REF, "kurucz")
+    spec, kw = read(joinpath(dir, "k9750.5"), Spec; dir = REF)
+    atoms = assemble(spec; dir = REF, kw...)
+    deck = read(joinpath(dir, "ap00t9750g40k2.dat"), Kurucz)
+    @test (deck.teff, deck.logg, length(deck)) == (9750, 4, 64)
+    @test all(==(2.0e5), deck.vturb) && issorted(deck.dm)
+    @test sprint(show, deck) == "Kurucz(Teff = 9750.0, log g = 4.0, 64 depths)"
+    model = Model(deck, spec, atoms; kw..., molecules = true, dir = REF)
+    @test length(model.dm) == 63 && model.temp == deck.temp[2:end]     # Synspec leaves out the outermost depth
+    @test length(model.totn) == 63 && any(model.elec .!= deck.elec[2:end])     # molecules take some electrons
+    corrected = behaviour(() -> Model(deck, spec, atoms; kw..., dir = REF), Corrected())
+    @test length(corrected.dm) == 64 && corrected.elec == deck.elec && isempty(corrected.totn)
+
+    list = read(joinpath(dir, "k9750.list"), LineList)
+    rows(f) = [parse.(Float64, split(l)) for l in eachline(joinpath(dir, f))]
+    chosen = select(list, spec, atoms, model, [1400.0, 1402.0]; depth = 50, kw..., molecules = true, dir = REF)
+    @test length(chosen) == 248
+    @test all(c -> c.levels == (0, 0, 0), chosen)                      # the model is in LTE
+    grid = sample(chosen, model, (1400, 1402); spacing = 0.01, depth = 50, kw...)
+    s = synthesize(spec, atoms, model, grid; kw..., molecules = true, dir = REF)
+    theirs = rows("k9750.spec")
+    shift = Float64(2.997925f18) / 2.997925e18           # Synspec writes λ with the speed of light in single precision
+    @test length(s) == length(theirs) == 270
+    @test maximum(abs.(s.λ .* shift .- first.(theirs))) < 1e-5
+    @test all(isapprox.(s.H, last.(theirs); rtol = 3e-5))
+    continuum = rows("k9750.cont")
+    c = synthesize(spec, atoms, model, first.(continuum) ./ shift; kw..., molecules = true, dir = REF)
+    @test all(isapprox.(c.H, last.(continuum); rtol = 3e-5))
+
+    header = "TEFF   9750.  GRAVITY 4.00000 LTE\n"
+    @test_throws ArgumentError read(IOBuffer(header), Kurucz)
+    @test_throws ArgumentError read(IOBuffer("READ DECK6 1\n1 2 3 4 5 6 7\n"), Kurucz)
+    @test_throws ArgumentError read(IOBuffer(header * "READ DECK6 2\n1 2 3 4 5 6 7\n"), Kurucz)
+    @test_throws ArgumentError read(IOBuffer(header * "READ DECK6 1\n1 2 3\n"), Kurucz)
+end
+
+# Lines of Mg II between 1734 and 1739 Å in an NLTE model of a B star, which take the populations of their levels
+@testset "Lines with NLTE populations against Synspec" begin
+    dir = joinpath(REF, "nlte")
+    spec, kw = read(joinpath(dir, "mg.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    model = read(joinpath(dir, "mg.7"), Model)
+    list = read(joinpath(dir, "mg.list"), LineList)
+    rows(f) = [parse.(Float64, split(l)) for l in eachline(joinpath(dir, f))]
+    theirs, continuum = rows("mg.spec"), rows("mg.cont")
+    shift = Float64(2.997925f18) / 2.997925e18
+    quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+    function spectrum(; kw2...)
+        chosen = quiet(() -> select(list, spec, atoms, model, [1734.0, 1739.0]; depth = 34, kw..., dir = REF, kw2...))
+        grid = sample(chosen, model, (1734, 1739); spacing = 0.01, depth = 34, kw...)
+        chosen, synthesize(spec, atoms, model, grid; kw..., dir = REF)
+    end
+
+    chosen, s = spectrum()
+    departing = filter(c -> c.levels[1] > 0, chosen)
+    @test length(chosen) == 32 && length(departing) == 3
+    @test all(c -> (c.line.atom, c.line.stage) == (12, 2), departing)
+    for c in departing                                  # the levels are those of the ion that hold the energies
+        ion, lower, upper = c.levels
+        @test atoms.ions[ion].atom == 12 && atoms.ions[ion].nfirst <= lower < upper <= atoms.ions[ion].nlast
+    end
+    @test length(s) == length(theirs) == 506
+    @test maximum(abs.(s.λ .* shift .- first.(theirs))) < 1e-5
+    @test all(isapprox.(s.H, last.(theirs); rtol = 1e-5))
+    c = synthesize(spec, atoms, model, first.(continuum) ./ shift; kw..., dir = REF)
+    @test all(isapprox.(c.H, last.(continuum); rtol = 1e-5))
+
+    lte, s = spectrum(; nlte = false)
+    @test all(c -> c.levels == (0, 0, 0), lte)
+    @test !all(isapprox.(s.H, last.(theirs); rtol = 0.1))          # the cores of the Mg II lines differ
+end
+
+# Synspec takes the tables of detailed cross-sections of a level linearly, and as those of levels in equilibrium
+@testset "Detailed cross-sections of Synspec" begin
+    spec, kw = read(joinpath(REF, "iron", "toyiron.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    itr = findfirst(t -> !isline(t) && t.data.xsection isa Precomputed, atoms.transitions)
+    ν = [8.0e15, 7.5e15]
+    plain = StellarAtmospheres.tabulate(atoms, ν)
+    table = StellarAtmospheres.adapt!(behaviour(), StellarAtmospheres.tabulate(atoms, ν), atoms)
+    j = findfirst(==(itr), table.transitions)
+    @test table.thermal[j] && !any(plain.thermal)
+    x = (8.0e15 - 6.99693230e15) / (8.20225690e15 - 6.99693230e15)
+    @test table.σ[1, j] ≈ 1e-18 * (3.942 + x * (10.51 - 3.942)) rtol = 2e-6
+    @test plain.σ[1, j] ≈ absorb(atoms, itr, 8.0e15) != table.σ[1, j]
+    corrected = StellarAtmospheres.adapt!(Corrected(), StellarAtmospheres.tabulate(atoms, ν), atoms)
+    @test !any(corrected.thermal) && corrected.σ == plain.σ
+end
+
+# The continuum of the NLTE model of a B star, whose levels of H I and He II Synspec gives pseudo-continua of its own, in
+# three windows and with a Balmer cut-off set
+@testset "Pseudo-continua of Synspec" begin
+    S = StellarAtmospheres
+    dir = joinpath(REF, "nlte")
+    spec, kw = read(joinpath(dir, "mg.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    model = read(joinpath(dir, "mg.7"), Model)
+    rows(f) = [parse.(Float64, split(l)) for l in eachline(joinpath(dir, f))]
+    shift = Float64(2.997925f18) / 2.997925e18
+    for (file, extra) in (("windows.cont", (;)), ("cutbal.cont", (; νcutbalmer = 4600)))
+        theirs = rows(file)
+        c = synthesize(spec, atoms, model, first.(theirs) ./ shift; kw..., extra..., dir = REF)
+        @test all(isapprox.(c.H, last.(theirs); rtol = 1e-5))
+    end
+
+    # at 4480 Å H I n = 2 loses the pseudo-continuum of the data file, and He II n = 4 gains one
+    ν = [constants().LIGHT / 4480]
+    plain, table = S.tabulate(atoms, ν), S.dissolve!(S.tabulate(atoms, ν), atoms)
+    column(element, stage, n) = findfirst(table.transitions) do k
+        level = atoms.levels[atoms.transitions[k].lower]
+        (atoms.ions[level.ion].atom, atoms.ions[level.ion].iz, level.n) == (element, stage, n)
+    end
+    j, k = column(1, 1, 2), column(2, 2, 4)
+    @test plain.σ[1, j] > 0 == table.σ[1, j]
+    @test table.σ[1, k] > 0 == plain.σ[1, k]
+    @test table.pseudo[k] && !plain.pseudo[k]
+    he = column(2, 1, 1)                                                     # He I keeps those of the data file
+    @test table.σ[:, he] == plain.σ[:, he] && table.pseudo[he] == plain.pseudo[he]
+
+    # the high levels are found by their quantum number, or with the slip of Synspec by their place among all levels
+    level = atoms.levels[atoms.transitions[table.transitions[k]].lower]
+    place = atoms.transitions[table.transitions[k]].lower
+    @test S.reach(Corrected(), level, place) == 3 && S.reach(Tlusty208(), level, place) == 2
+    edge = level.E / constants().PLANCK
+    @test S.cut(Corrected(), level, place) ≈ edge * (1 - (4 / 7)^2)
+    @test S.cut(Tlusty208(), level, place) ≈ edge * (1 - (4 / 6)^2)
+    @test S.cut(Corrected(), level, place; set = 4000) ≈ constants().LIGHT / 4000
+end
+
+# rotin's results for the spectrum of the Kurucz model and for a made-up spectrum of 50 Å, whose kernels change along it
+@testset "Broadening against rotin" begin
+    rows(f...) = [parse.(Float64, split(l)) for l in eachline(joinpath(REF, f...))]
+    spectrum(r) = Spectrum(first.(r), last.(r))
+    short, continuum = spectrum(rows("kurucz", "k9750.spec")), spectrum(rows("kurucz", "k9750.cont"))
+    function agrees(s, name; skip = Int[])
+        theirs = rows("rotin", name)
+        @test length(s) == length(theirs)
+        @test maximum(abs.(s.λ .- first.(theirs))) < 1e-7
+        kept = setdiff(eachindex(theirs), skip)
+        @test all(isapprox.(s.H[kept], last.(theirs)[kept]; rtol = 2e-8))
+    end
+    agrees(broaden(short; vsini = 50, vmac = 10, fwhm = 0.05, continuum), "all")
+    agrees(broaden(short; fwhm = 0.1), "instrument")
+    agrees(broaden(short; vsini = 30, fwhm = 0.1, spacing = :input), "input")
+    λ = collect(1400.0:0.008:1450.0)
+    wide = Spectrum(λ, [1e7 * (1 + (x - 1400) / 100) * (1 - 0.7 * exp(-((mod(x, 3.7) - 1.8) / 0.08)^2)) for x in λ])
+    # at one point near the end the kernel of the macroturbulence reaches past it, where rotin reads beyond its arrays,
+    # and the instrument spreads that error over its neighbours
+    broadened = broaden(wide; vsini = 100, vmac = 20, fwhm = 0.2)
+    agrees(broadened, "wide"; skip = collect(521:527))
+    @test all(isapprox.(broadened.H, last.(rows("rotin", "wide")); rtol = 2e-4))
+
+    @test broaden(short).H == short.H
+    @test length(broaden(short; limits = (1400.5, 1401))) < length(short)
+    behaviour(Corrected()) do
+        flat = Spectrum(λ, fill(3.0, length(λ)))
+        @test all(≈(3.0), broaden(flat; vsini = 100, vmac = 20, fwhm = 0.2).H)     # the kernels keep the flux
+        @test broaden(short; fwhm = 0.1).H != short.H
+        @test length(broaden(short; vsini = 20, spacing = 0.05)) == 41
+    end
+    @test_throws ArgumentError broaden(short; vsini = -1)
+    @test_throws ArgumentError broaden(short; detail = 0)
+    @test_throws ArgumentError broaden(short; vsini = 20, spacing = 0)
+    @test_throws ArgumentError broaden(short; vsini = 20, spacing = :fine)
+    @test_throws ArgumentError broaden(short; limits = (1500, 1600))
 end
 
 @testset "Molecular line list" begin

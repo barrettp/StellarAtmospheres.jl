@@ -112,6 +112,21 @@ With records of nine fields, which have the broadening by H₂ and helium, the f
 At the deepest points of that model, above 9000 K, the continuum at 5000 Å is up to 16% above Synspec's (at 13700 K),
 with or without molecules. It does not show in the flux, and its cause is not known.
 
+Lines in non-LTE were compared in a model of a B star (`BGA20000g400v2`, 20000 K) between 1400 and 1410 Å: the 659 lines
+that take populations of levels are assigned to the levels of Synspec, and with `Tlusty208()` the flux at the 1319
+wavelengths is Synspec's to 9e-6. In LTE it differs by up to a factor of 3.4.
+
+The continuum of that model, with H, He and Mg II explicit, was compared in 17 windows of 6 Å from 925 to 15000 Å: with
+`Tlusty208()` the flux agrees to 1.3e-5 or better. This rests on the pseudo-continua of H I and He II, which Synspec sets
+itself; with those of the data files, as TLUSTY takes them, the flux differs by 2% at 1000 Å, 0.4% at 15000 Å and 1.2e-4
+at 4480 Å. The absorption itself agrees to 3e-5 at every depth at 4478 Å. What remains is in the sources besides the
+explicit levels, of which Synspec counts H⁻ also above 20000 K, where the port leaves it out as TLUSTY does.
+
+For a Kurucz model of 9750 K between 1400 and 1410 Å, with molecules and 1482 lines, the flux agrees to 2e-5.
+
+`broaden` was compared with `rotin`, from a copy that writes more digits, in nine runs. The flux agrees to 6e-7,
+except at one point near the end of a spectrum of 50 Å, where `rotin` reads beyond its arrays.
+
 ## Models and radiation
 
 | Part | Agreement |

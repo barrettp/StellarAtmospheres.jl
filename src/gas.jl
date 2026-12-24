@@ -63,13 +63,10 @@ function Gas(spec::Spec{<:Real,<:Star}, model::Model; kw...)
     spread(nd) do id, _
         mixed[id] || return
         T = model.temp[id]
-        # Synspec takes the abundances of the first depth it solves for every depth
-        k = composition(b, id)
-        x = [i == 1 ? 1.0 : abundance(spec, composed, i, k) for i in 1:EQUILIBRIUM_ELEMENTS]
-        total = sum(x)
+        total = sum(i -> relative(spec, composed, i, id), 1:EQUILIBRIUM_ELEMENTS)
         N = hasmolecules(model) ? model.totn[id] : nuclei[id] * total + model.elec[id]
         guess = T < COOL_GUESS[1] ? COOL_GUESS[2] : COOL_GUESS[3]
-        m = associate(composed, id, T, N, guess * N; program = Synthesis(x))
+        m, _ = react(spec, composed, id, T, N, guess * N)
         ne[id], ρ[id] = m.elec, m.dens
         nuclei[id] = (N - m.elec) / total
         H[id], He[id] = m.atoms[1], m.atoms[2]
@@ -84,6 +81,18 @@ function Gas(spec::Spec{<:Real,<:Star}, model::Model; kw...)
     end
     settled = Model(model.dm, model.temp, ne, ρ; totn = model.totn, zd = model.zd, popul = model.popul)
     Gas(settled, mixed, nuclei, H, He, h2, ch, oh, atoms, molecules, weights, composed.induced)
+end
+
+# The abundance of element i relative to hydrogen in the equilibrium of depth id: Synspec takes the abundances of the
+# first depth it solves for every depth
+relative(spec::Spec, c::Abundances, i::Integer, id::Integer) =
+    i == 1 ? 1.0 : abundance(spec, c, i, composition(behaviour(), id))
+
+# the equilibrium of Synspec (`MOLEQ`) at depth id with the total particle density N, from the guess ne of the electron
+# density, and the abundances that it takes
+function react(spec::Spec, c::Abundances, id::Integer, T::Real, N::Real, ne::Real)
+    x = [relative(spec, c, i, id) for i in 1:EQUILIBRIUM_ELEMENTS]
+    associate(c, id, T, N, ne; program = Synthesis(x)), x
 end
 
 # the partition function of molecule j in a spectrum: ExoMol's, or else Irwin's, or else that of its dissociation
