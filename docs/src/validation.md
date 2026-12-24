@@ -102,6 +102,16 @@ their opacity is above 1e-20 cm⁻¹:
 Far weaker than that the absorption and the stimulated emission of He II can cancel, and the relative differences are
 up to 3%.
 
+With molecules, the 3500 K model was compared between 5000 and 5010 Å in vacuum, with 518 lines of atoms up to zinc and
+2585 of molecules, and `Tlusty208()` with TLUSTY's constants. The electron and mass densities of the equilibrium agree
+to 3e-7 and the densities of the molecules to 3e-5. The 1087 wavelengths are Synspec's, the opacity of the lines of
+molecules is within 4% of it wherever it matters (median 2e-7), that of the atoms within 1.1%, and the flux within 6e-5.
+With records of nine fields, which have the broadening by H₂ and helium, the flux is within 2.4e-4. The tests keep
+5000–5001 Å of it.
+
+At the deepest points of that model, above 9000 K, the continuum at 5000 Å is up to 16% above Synspec's (at 13700 K),
+with or without molecules. It does not show in the flux, and its cause is not known.
+
 ## Models and radiation
 
 | Part | Agreement |
@@ -209,11 +219,11 @@ starts from: started five times again from its own result, TLUSTY comes to withi
 electron density of the corrected model. On 4 threads and once compiled, the run with `Tlusty208()` takes about 40 s
 and allocates 12 GiB, nearly all of it in the opacities and formal solutions of the Λ iterations (TLUSTY 160 s).
 
-With molecules (30 elements, `ifmol = 1`), from the grey model with `Tlusty208()`: at 3500 K TLUSTY takes 21 iterations and
+With molecules (30 elements, `molecules = true`), from the grey model with `Tlusty208()`: at 3500 K TLUSTY takes 21 iterations and
 this code 21, at 5000 K 25 and 24; the models agree to 2e-5 in temperature, 3e-5 in the mass density and 2e-4 in the
 electron density. With convection both diverge, with the same changes in the first three iterations. TLUSTY's complete
 linearization diverges with molecules at both temperatures. With `Corrected()` the model of 3500 K carries the flux of
-the star to 0.3% and differs from TLUSTY's by up to 0.2% in the temperature of the upper 30 depths, and by up to 80% in
+the star to 0.3% and differs from TLUSTY's by up to 0.5% in the temperature of the upper 30 depths, and by up to 80% in
 their density, which has the mean mass of the molecules.
 
 The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same

@@ -26,6 +26,7 @@ include("broadening.jl")
 include("atomic.jl")
 include("iron.jl")
 include("irwin.jl")
+include("exomol.jl")
 include("atoms.jl")
 include("molecules.jl")
 include("abundances.jl")
@@ -62,9 +63,11 @@ include("kinetics.jl")
 include("statistics.jl")
 include("selection.jl")
 include("superlevels.jl")
+include("gas.jl")
 include("synthesis.jl")
 include("lines.jl")
 include("grid.jl")
+include("bands.jl")
 include("blend.jl")
 include("hydrogenic.jl")
 
@@ -77,8 +80,8 @@ export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProf
 export OpacityTable, TableSections, absorb!
 export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
 export Abundances, compose, partition, balance, neutralize
-export Molecule, MoleculeTable, Mixture, associate, Induced, Neutrals, MolecularAnion, Methylidyne, Hydroxyl,
-       MolecularHydrogen
+export Molecule, MoleculeTable, Mixture, associate, Program, Structure, Synthesis, Induced, Neutrals, MolecularAnion,
+       Methylidyne, Hydroxyl, MolecularHydrogen
 export Composition, react!
 export occupy, weigh, populate
 export Gaunt, Hephot, Helium, Peach, Henry, Verner, Werner, Koester, Anion, AnionBoundFree, AnionFreeFree, MolecularIon
@@ -91,7 +94,8 @@ export BlockTridiagonal, Linearization, Correction
 export Iteration, Convergence, converge
 export Rates, collide, irradiate
 export ionize, evaluate, differentiate, mix, energize
-export Hermite, Discontinuous, Spectrum, synthesize, SpectralLine, LineList, SelectedLine, SpectralGrid, StarkLines
+export Hermite, Discontinuous, Spectrum, synthesize, SpectralLine, LineList, SelectedLine, SpectralGrid, StarkLines,
+       Gas, ExomolTable, MolecularLine, MolecularLineList, SelectedMolecularLine
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!
 export Behaviour, Tlusty208, Corrected, behaviour, behaviour!

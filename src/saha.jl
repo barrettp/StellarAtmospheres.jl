@@ -98,24 +98,26 @@ delimit(::Tlusty208) = SYNSPEC_XMAX
 const SPECTRAL_STAGES = 9                                        # that Synspec counts for an element (MION0)
 
 """
-    ionize(atom, stages, T, ne) -> SVector
+    ionize(atom, stages, T, ne; table = nothing) -> SVector
 
 The number of atoms in each of the first `stages` ionization stages of the element `atom`, over the partition function
 of the stage, per atom of the element (`RR` of `STATE` of Synspec), for temperature `T` and electron density `ne`.
-Unlike `STATE` of TLUSTY, this takes every stage and lowers the ionization potentials.
+Unlike `STATE` of TLUSTY, this takes every stage and lowers the ionization potentials. With the `table` of Irwin it
+takes the partition functions of Irwin of the neutral and once ionized atoms below 16000 K, as Synspec does.
 """
-function ionize(atom::Integer, stages::Integer, T::Real, ne::Real)
+function ionize(atom::Integer, stages::Integer, T::Real, ne::Real; table::Union{Nothing,IrwinTable} = nothing)
     1 <= stages <= SPECTRAL_STAGES || throw(ArgumentError("an element has from 1 to $SPECTRAL_STAGES stages here"))
     K = constants()
     xmx = delimit(behaviour()) * sqrt(sqrt(T / ne))
     tln = log(T) * 1.5
     lowering = K.EH / (xmx * xmx) / (K.BOLTZMANN * T)
     u = MVector{SPECTRAL_STAGES,Float64}(undef)
-    u[1] = partition(atom, 1, T, ne, xmx)[1]
+    irwin = table === nothing ? 0 : 1
+    u[1] = partition(atom, 1, T, ne, xmx; irwin, table)[1]
     ffi = zeros(MVector{SPECTRAL_STAGES,Float64})               # the ratio of the atoms of a stage and the one below
     dominant = 1
     for j in 2:stages
-        u[j] = partition(atom, j, T, ne, xmx * sqrt(Float64(j)))[1]
+        u[j] = partition(atom, j, T, ne, xmx * sqrt(Float64(j)); irwin, table)[1]
         fi = 3.6113e1 + tln - BOLTZMANN_INVERSE / T * ELEMENTS[atom].χ[j-1] + lowering * (j - 1)
         ffi[j] = exp(fi) * u[j] / u[j-1] / ne
         ffi[j] > 1 && (dominant = j)
@@ -144,7 +146,7 @@ the neutral hydrogen density and the proton density.
 Below 9000 K the negative hydrogen ion, the hydrogen molecule and its ion take part in the balance of hydrogen
 (this needs the Irwin partition functions of H and H₂).
 
-With `molecules > 0` and below `Tmolecules` the equilibrium is that of [`associate`](@ref), to which the guess of the
+With `molecules = true` and below `Tmolecules` the equilibrium is that of [`associate`](@ref), to which the guess of the
 pressures `pressures` is passed; the total hydrogen density is then that of hydrogen with the mass of the gas.
 """
 function neutralize(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0; pressures = nothing)

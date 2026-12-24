@@ -5,7 +5,7 @@ const KEYWORD_INDEX = Dict{Symbol,Int}(
     s => i for (i, k) in enumerate(KEYWORDS) for s in (k[1], k[2]))
 
 "For the keywords whose numbers in a keyword file stand for a name or for `nothing`: these, from the number 0 up."
-const KEYWORD_NAMES = (; hydrogenprofile = (nothing, :lemke, :tremblay))
+const KEYWORD_NAMES = (; hydrogenprofile = (nothing, :lemke, :tremblay), molecules = (false, true))
 
 # the value of a keyword that the number v of a keyword file stands for
 denote(keyword::Symbol, v::Real) = haskey(KEYWORD_NAMES, keyword) ? KEYWORD_NAMES[keyword][v+1] : v
@@ -48,7 +48,8 @@ Parse the contents of a TLUSTY keyword file, e.g. `"IFRYB=1, IACC=40"`, into the
 their Julia names: `(rybicki = 1, kantorovich = 40)`. Words alternate between keyword and value; separators are
 blanks, commas, `=`, `*`, `/` and parentheses. A word that is not a keyword is skipped together with the value that
 follows it, as in the Fortran code, and a keyword that occurs twice has its last value. `IHYDPR` = 0, 1 and 2 give
-`hydrogenprofile` = `nothing`, `:lemke` and `:tremblay`. The result can be passed
+`hydrogenprofile` = `nothing`, `:lemke` and `:tremblay`, and `IFMOL` = 0 and 1 give `molecules` = `false` and `true`. The
+result can be passed
 to the functions that take keyword arguments, `solve(spec, atoms, abund, freq; parse(Keywords, text)...)`; they ignore
 the keywords that they do not use. The table of keywords, with the defaults, is [`KEYWORDS`](@ref).
 """

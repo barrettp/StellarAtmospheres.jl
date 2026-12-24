@@ -72,7 +72,7 @@ end
         @test length(KEYWORDS) == 236 && length(unique(k[2] for k in KEYWORDS)) == 236
         @test all(k -> k[4] isa k[3] && Base.isidentifier(string(k[2])), KEYWORDS)
         kw = parse(Keywords, "IFRYB=1,IFMOL=1,IHYDPR=2\nIPRINT=3, ITEK=40 IACC=40\nTAUDIV=1.e-2 CHMAX=1.D-5")
-        @test kw == (rybicki = 1, molecules = 1, hydrogenprofile = :tremblay, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
+        @test kw == (rybicki = 1, molecules = true, hydrogenprofile = :tremblay, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
         @test parse(Keywords, "") == (;) && parse(Keywords, "IPRINT=3") == (;)         # IPRINT is not a keyword; it is skipped with its value
         @test parse(Keywords, "ND=50 ND=60") == (nd = 60,)                      # the last value counts
         @test parse(Keywords, "TAUF=1e-9 ND") == (τ₁ = 1e-9,)                    # a word matches the leading characters of a keyword
@@ -652,7 +652,7 @@ end
 
     @testset "errors" begin
         spec, kw = read(joinpath(dir, "cool.5"), Spec)
-        @test_throws ArgumentError associate(compose(spec; dir = REF, kw..., molecules = 0), 1, 5000.0, 1e15, 1e11)
+        @test_throws ArgumentError associate(compose(spec; dir = REF, kw..., molecules = false), 1, 5000.0, 1e15, 1e11)
         @test_throws ArgumentError compose(spec; dir = REF, kw..., moltable = 0)
         @test_throws DimensionMismatch associate(abund, 1, 5000.0, 1e15, 1e11; pressures = zeros(3))
     end
@@ -691,16 +691,24 @@ end
         @test length(agree) == 140 && all(agree)
     end
 
-    # SBFCH from a driver of the Fortran with its slip put right, which TLUSTY's models do not have
+    # SBFCH from a driver of the Fortran with its slip put right, which TLUSTY's models do not have. Both functions of the
+    # Fortran give the cross-section times the partition function, to go with the number of molecules over that function
     @testset "CH and OH" begin
         behaviour(DEFAULT_BEHAVIOUR) do
             found = map(rows("bands.txt")) do row
-                ν, T, σ = parse.(Float64, row[2:4])
-                ours = row[1] == "CH" ? absorb(Methylidyne(), ν, T) : absorb(Hydroxyl(), ν, T)
-                (isapprox(ours, σ; rtol = 1e-12, atol = 0), row[1] == "CH" && σ > 0)
+                ν, T, σU = parse.(Float64, row[2:4])
+                molecule = row[1] == "CH" ? Methylidyne() : Hydroxyl()
+                σ, U = StellarAtmospheres.section(molecule, ν, T)
+                same = isapprox(σ * U, σU; rtol = 1e-12, atol = 0) && absorb(molecule, ν, T) == σ
+                (same, row[1] == "CH" && σU > 0, U == 0 || U > 100)
             end
-            @test all(first, found) && count(last, found) > 20
+            @test all(first, found) && count(r -> r[2], found) > 20 && all(last, found)
         end
+        # TLUSTY takes the product with the number of molecules itself, and has no CH
+        ν = 2.997925e18 / 3000
+        σ, U = StellarAtmospheres.section(Hydroxyl(), ν, 4000.0)
+        @test absorb(Hydroxyl(), ν, 4000.0) == σ * U > 100σ > 0
+        @test absorb(Methylidyne(), ν, 4000.0) == 0
     end
 
     @testset "H₂⁻ and the tables" begin
@@ -812,17 +820,17 @@ end
             c, p = iterate_to("rybicki.5")
             @test c.converged
             # the model carries the flux of the star; TLUSTY's, with the molecules of a gas 1% hotter in the radiative
-            # equilibrium, carries 1.7% more in the upper layers
+            # equilibrium, carries 1.7% more in the upper layers. Its OH opacity is also far larger
             @test all(f -> abs(f - 1) < 3e-3, flux(c.model, p))
             r = read(joinpath(dir, "rybicki.7"), Model)
             upper = 1:30
-            @test largest(c.model, r, :temp, upper) < 3e-3
+            @test largest(c.model, r, :temp, upper) < 6e-3
             # the mean mass is that of the gas with its molecules
             @test largest(c.model, r, :dens, upper) > 0.1
             # above 5000 K the extrapolation of temperatures crosses the limit of the molecules
             c5, p5 = iterate_to("mild.5")
             @test c5.converged
-            @test all(f -> abs(f - 1) < 3e-3, flux(c5.model, p5))
+            @test all(f -> abs(f - 1) < 5e-3, flux(c5.model, p5))     # worst where the temperature jumps
         end
     end
 end
@@ -3424,7 +3432,7 @@ end
     # displaced model. TLUSTY's iterations end in NaN with IFMOL = 0, so there is no model of its own to compare; the
     # molecules of pure hydrogen at 10000 K change the model by little
     @testset "without molecules" begin
-        c = chain(REF; hydrogenprofile = nothing, molecules = 0)
+        c = chain(REF; hydrogenprofile = nothing, molecules = false)
         @test c.converged && length(c.history) <= 45
         theirs = read(joinpath(dir, "approx.7"), Model)            # TLUSTY's, with molecules
         @test largest(c.model, theirs, :temp) < 1e-3 && largest(c.model, theirs, :dens) < 1e-3
@@ -3432,7 +3440,7 @@ end
         # the two behaviours then differentiate alike, but for TLUSTY's divisor: the temperature of the deepest depth
         atoms = assemble(spec; dir = REF, kw..., hydrogenprofile = nothing)
         freq = sample(spec, atoms; kw..., hydrogenprofile = nothing)
-        abund = compose(spec; dir = REF, kw..., molecules = 0)
+        abund = compose(spec; dir = REF, kw..., molecules = false)
         table = StellarAtmospheres.tabulate(atoms, freq)
         m, grd = c.model, zeros(length(c.model.dm))
         slope(b) = behaviour(b) do
@@ -3598,7 +3606,7 @@ end
     end
     # TLUSTY's model and its largest relative change in each iteration: with molecules and convection, and with neither
     for (name, options, changes) in (("rybicki.7", (;), [0.0529, 0.0299, 0.00988, 0.00277, 0.000629]),
-                                     ("radiative.7", (; molecules = 0, hmix = -1.0),
+                                     ("radiative.7", (; molecules = false, hmix = -1.0),
                                       [0.108, 0.226, 0.3, 0.282, 0.232, 0.301, 0.151, 0.0296, 0.0494, 0.131, 0.535,
                                        0.265, 0.0108, 0.000851]))
         theirs = read(joinpath(case, name), Model)
@@ -3736,7 +3744,7 @@ end
     agrees(m, rtol) = all(isapprox.(m.popul, theirs.popul; rtol, atol = 0) .| (theirs.popul .< floor))
 
     @testset "against TLUSTY" begin
-        @test kw.fixmodel == 1 && kw.table == 1 && kw.molecules == 1
+        @test kw.fixmodel == 1 && kw.table == 1 && kw.molecules === true
         c = solveit()
         @test c.converged && length(c.history) <= 12
         @test all(isapprox(h.change, x; rtol = 6e-2) for (h, x) in zip(c.history, [0.107, 0.0374, 0.0142, 0.00548]))
@@ -3751,7 +3759,7 @@ end
 
     @testset "what does not take such a model" begin
         @test_throws ArgumentError solveit(; fixmodel = 0)                  # the structure is not solved for
-        plain = compose(spec; dir = REF, kw..., molecules = 0)              # nor for levels in LTE
+        plain = compose(spec; dir = REF, kw..., molecules = false)              # nor for levels in LTE
         grid = S.sample(spec, atoms; kw..., table = 0)
         @test_throws "in LTE" converge(Feautrier(), spec, atoms, plain, start, grid; kw..., fixmodel = 0, table = 0)
         disk = first(read(joinpath(REF, "disk", "d1nl.5"), Spec))
@@ -3835,7 +3843,8 @@ end
 
     @testset "what does not take such a spectrum" begin
         @test_throws ArgumentError synthesize(spec, atoms, model, [-1.0])
-        @test_throws "molecules" synthesize(spec, atoms, model, λ; molecules = 1)
+        # no depth of this model is cool enough for molecules
+        @test synthesize(spec, atoms, model, λ; kw..., dir = REF, molecules = true).H ≈ s.H rtol = 1e-6
         dwarf = read(joinpath(REF, "cwd", "t100g80l.7"), Model)             # with the populations of other levels
         @test_throws "populations" synthesize(spec, atoms, dwarf, λ)
     end
@@ -3899,7 +3908,7 @@ end
 
     @test_throws ArgumentError quiet(depth = 71)
     @test_throws ArgumentError quiet(strength = 0)
-    @test_throws ArgumentError quiet(molecules = 1)
+    @test length(quiet(depth = 50, molecules = true, dir = REF)) == length(chosen)      # none at the depths of a hot star
     @test_throws ArgumentError StellarAtmospheres.ionize(1, 10, 1e4, 1e12)
     fraction = StellarAtmospheres.ionize(26, 9, model.temp[50], model.elec[50])
     u = [StellarAtmospheres.partition(26, j, model.temp[50], model.elec[50], 100.0)[1] for j in 1:9]
@@ -4158,5 +4167,138 @@ end
         short, long = read(path, LineList)
         @test short.λ ≈ 1500.0 rtol = 1e-7
         @test long.λ ≈ 6564.614 rtol = 1e-6
+    end
+end
+
+@testset "Molecular line list" begin
+    four = """
+        498.0000    606.00  -1.000    1000.000
+        498.5000    112.00  -3.176  -10163.665
+        498.6000    999.00  -3.406   10730.748
+        498.7000    120.00  -2.693
+        150.0000    108.00  -2.000     500.000
+        """
+    list = read(IOBuffer(four), MolecularLineList)
+    # neither the molecule that is not known nor the record that is too short
+    @test [l.molecule for l in list] == [8, 32, 4]
+    @test list[1].λ ≈ 4981.39 rtol = 1e-6                       # in air beyond 200 nm
+    @test list[3].λ == 1500
+    @test list[2].E == 10163.665
+    @test list[2].γ == (2.4e13 / 498.5^2, StellarAtmospheres.MOLECULAR_STARK, StellarAtmospheres.MOLECULAR_WAALS)
+    @test all(iszero, list[2].pressure)
+    @test sprint(show, list) == "MolecularLineList(3 lines)"
+
+    seven = read(IOBuffer("498.5 112.0 -3.0 1000.0 9.0e7 3.0e-5 2.0e-7"), MolecularLineList)
+    @test only(seven).γ == (9.0e7, 3.0e-5, 2.0e-7) && all(iszero, only(seven).pressure)
+    nine = read(IOBuffer("499.0 822.0 -3.0 1000.0 9.0e7 0.07 0.5 0.05 0.6"), MolecularLineList)
+    @test only(nine).γ == (9.0e7, 0, 0) && only(nine).pressure == (0.07, 0.5, 0.05, 0.6)
+
+    both = merge(nine, list)
+    @test length(both) == 4 && issorted(both; by = l -> l.λ)
+    @test length(read(IOBuffer(four), MolecularLineList; λ = (4980, 4990))) == 2
+    @test_throws ArgumentError read(IOBuffer("498.5 112.0 -3.0"), MolecularLineList)
+end
+
+@testset "Partition functions of molecules and Irwin's of atoms" begin
+    irwin = read(joinpath(REF, "data", "irwin_bc.dat"), StellarAtmospheres.IrwinTable)
+    synspec = StellarAtmospheres.remap(irwin, StellarAtmospheres.IRWIN_ROWS)
+    # Synspec takes more molecules from the file than TLUSTY, and those of both alike
+    @test length(synspec.molecule) > 3length(irwin.molecule)
+    @test haskey(synspec.molecule, 34) && !haskey(irwin.molecule, 34)       # CaH
+    @test all(synspec.molecule[j] == a for (j, a) in irwin.molecule if j != 30)
+    # but TLUSTY gives VO the function of CrO
+    @test StellarAtmospheres.partition(irwin, 30, 3000.0)[1] ≈ 119320 rtol = 1e-4
+    @test StellarAtmospheres.partition(synspec, 30, 3000.0)[1] ≈ 41416 rtol = 1e-4
+    behaviour(Corrected()) do
+        @test StellarAtmospheres.partition(irwin, 30, 3000.0) == StellarAtmospheres.partition(synspec, 30, 3000.0)
+    end
+
+    exomol = read(joinpath(REF, "data", "EXOMOL"), ExomolTable)
+    @test length(exomol) == 9 && !isempty(exomol) && isempty(ExomolTable())
+    @test sprint(show, exomol) == "ExomolTable(9 molecules)"
+    partition(j, T) = StellarAtmospheres.partition(exomol, synspec, j, T)
+    T, U = exomol.T[34], exomol.U[34]
+    k = findfirst(==(2839.0), T)
+    @test partition(34, 2839.2) == U[k]                                    # the whole kelvins
+    @test behaviour(() -> partition(34, 2839.2), Corrected()) ≈ 0.8U[k] + 0.2U[k+1]
+    @test behaviour(() -> partition(34, last(T)), Corrected()) == last(U)
+    # above its table it follows Irwin's
+    ratio = StellarAtmospheres.partition(synspec, 34, 3500.0)[1] / StellarAtmospheres.partition(synspec, 34, 3000.0)[1]
+    @test last(T) == 3000 && partition(34, 3500.0) ≈ last(U) * ratio
+    @test partition(29, 3000.0) == 0                                       # no file of TiO here
+
+    # the atoms of Synspec's lines have Irwin's partition functions below 16000 K
+    plain = StellarAtmospheres.ionize(12, 3, 1.0e4, 1.8e16)
+    taken = StellarAtmospheres.ionize(12, 3, 1.0e4, 1.8e16; table = irwin)
+    @test taken != plain
+    @test taken ≈ plain rtol = 0.05
+    @test StellarAtmospheres.ionize(12, 3, 2.0e4, 1.8e16; table = irwin) ==
+          StellarAtmospheres.ionize(12, 3, 2.0e4, 1.8e16)
+end
+
+# The spectrum that Synspec computes between 5000 and 5001 Å, in vacuum, for the cool model of the tests with molecules,
+# with excerpts of its line lists
+@testset "Spectrum with molecules against Synspec" begin
+    spec, kw = read(joinpath(REF, "molecules", "cool.5"), Spec)
+    kw = (; kw..., dir = REF, depth = 50, spacing = 0.01)
+    model = read(joinpath(REF, "molecules", "cool.7"), Model)
+    atoms = assemble(spec; kw...)
+    lines = read(joinpath(REF, "molecules", "spectrum.list"), LineList)
+    bands = read(joinpath(REF, "molecules", "spectrum.molecules"), MolecularLineList)
+    rows = [parse.(Float64, split(line)) for line in eachline(joinpath(REF, "molecules", "spectrum.spec"))
+            if !startswith(line, "#")]
+    λ, H, broadened = getindex.(rows, 1), getindex.(rows, 2), getindex.(rows, 3)
+
+    # the equilibrium of Synspec, at the top, the standard depth and a hotter one
+    gas = Gas(spec, model; kw...)
+    @test sprint(show, gas) == "Gas($(count(gas.molecular)) of 70 depths with molecules)"
+    for (id, ne, ρ, h2, ch, oh, mgh, cah) in
+        ((1, 1.2538055569e9, 4.3234307168e-10, 1.5627680900e12, 2.8555031344e2, 5.4946380337e8, 1.3150492155,
+          3.1855853128e-1),
+         (50, 5.8149561029e12, 5.3254124772e-6, 7.6870948507e17, 3.5090140062e9, 1.3851239282e14, 1.8160713297e7,
+          1.7336745815e7),
+         (61, 9.2893591149e14, 3.0583316044e-6, 1.4040630749e15, 3.0027240794e11, 1.2472516282e12, 2.1009926342e4,
+          5.1889343695e2))
+        @test gas.model.elec[id] ≈ ne rtol = 1e-5
+        @test gas.model.dens[id] ≈ ρ rtol = 1e-5
+        @test [gas.h2[id], gas.ch[id], gas.oh[id]] ≈ [h2, ch, oh] rtol = 1e-4
+        @test [gas.molecules[32, id], gas.molecules[34, id]] ≈ [mgh, cah] rtol = 1e-4
+    end
+
+    s = synthesize(spec, atoms, model, (5000, 5001), lines; bands, kw...)
+    @test length(s) == length(λ)
+    @test all(isapprox.(s.λ, λ; rtol = 1e-7))                   # the file has another speed of light
+    @test all(isapprox.(s.H, H; rtol = 3e-4))
+
+    # broadening by H₂ and helium, as lists of nine fields have it
+    nine = IOBuffer(join((line * "  1.0e8  70.0  0.5  5000.0  0.8"
+                          for line in eachline(joinpath(REF, "molecules", "spectrum.molecules"))), '\n'))
+    wide = synthesize(spec, atoms, model, (5000, 5001), lines; bands = read(nine, MolecularLineList), gas, kw...)
+    @test all(isapprox.(wide.H, broadened; rtol = 3e-4))
+    @test maximum(abs.(wide.H ./ s.H .- 1)) > 0.01
+
+    # the lines of molecules lower the flux
+    atomic = synthesize(spec, atoms, model, (5000, 5001), lines; gas, kw...)
+    @test all(s.H .<= atomic.H .* (1 + 1e-12)) && minimum(s.H ./ atomic.H) < 0.9
+
+    # the choice of the lines, once or with the synthesis
+    chosen = select(bands, spec, atoms, model, [5000, 5001]; gas, kw...)
+    @test 0 < length(chosen) < length(bands) && all(isbits, chosen)
+    @test select(chosen, spec, atoms, model, [5000, 5001]) === chosen
+    @test isempty(select(nothing, spec, atoms, model, [5000, 5001]))
+    grid = sample(select(lines, spec, atoms, model, [5000, 5001]; gas, kw...), model, (5000, 5001); kw...)
+    @test synthesize(spec, atoms, model, grid; bands = chosen, gas, kw...).H ≈ s.H rtol = 1e-12
+
+    @test_throws "molecules = true" select(bands, spec, atoms, model, [5000, 5001]; kw..., molecules = false)
+    mktempdir() do dir
+        @test_throws ArgumentError Gas(spec, model; kw..., dir)
+    end
+    @test_throws DimensionMismatch Synthesis(ones(30))
+
+    @testset "corrected behaviour" begin
+        fixed = behaviour(Corrected()) do
+            synthesize(spec, atoms, model, (5000, 5001), lines; bands, kw...)
+        end
+        @test all(isfinite, fixed.H) && all(>(0), fixed.H)
     end
 end

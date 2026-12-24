@@ -69,7 +69,7 @@ neutralize(abund, 1, 30000.0, 1e15)          # electron density from the LTE Sah
 populate(atoms, abund, 1, 1e12, 30000.0, 1e15)   # LTE level populations (WNSTOR, SABOLF, STEQEQ)
 ```
 
-Without molecules (`molecules = 0`) the equation of state (`compose`, `partition`, `balance`, `neutralize`) has above
+Without molecules (`molecules = false`) the equation of state (`compose`, `partition`, `balance`, `neutralize`) has above
 9000 K only the ionization of the atoms, below it also H⁻, H₂ and H₂⁺ in the balance of hydrogen (needs the Irwin tables
 of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen through zinc and the Irwin ones below
 16000 K; Fe IV to IX and Ni IV to IX have their own tables (`partition(Iron(), …)`, `partition(Nickel(), …)`).
@@ -77,14 +77,14 @@ of `data/irwin_bc.dat`). It uses the standard partition functions of hydrogen th
 ### Molecules
 
 ```julia
-abund = compose(spec; dir, molecules = 1)        # reads data/tsuji.molec_bc2 and data/irwin_bc.dat of `dir`
+abund = compose(spec; dir, molecules = true)        # reads data/tsuji.molec_bc2 and data/irwin_bc.dat of `dir`
 gas = associate(abund, 1, 3500.0, 1e17, 1e12)    # depth, T, total particle density, guess of the electron density
 gas.elec, gas.dens, gas.molecules                # in the order of `abund.moleculetable`
 ```
 
 `associate` solves the equilibrium of the 92 elements, their ions and the molecules of TLUSTY's table (`MOLEQ`), and
 gives the electron and mass densities, the densities of the neutral, once and twice ionized atoms and of the molecules,
-and the internal energy and entropy. With `molecules > 0` (`ifmol`), `neutralize` and the LTE-grey model of a star use
+and the internal energy and entropy. With `molecules = true` (`ifmol`), `neutralize` and the LTE-grey model of a star use
 it at temperatures below `Tmolecules` (9000 K):
 
 ```julia
@@ -436,7 +436,7 @@ the iterations of the grey start run away at single depths for some displacement
 an extrapolated temperature stays within the factor `limittemp` of the temperature of the iteration, and a gas pressure
 stays above a thousandth of the weight of the gas above it.
 
-With `molecules > 0` (`ifmol`) the densities, the mean mass and the abundances of every model of the iterations are those
+With `molecules = true` (`ifmol`) the densities, the mean mass and the abundances of every model of the iterations are those
 of its equilibrium with molecules (`Composition`, `react!`), and the opacity has the sources of cool atmospheres:
 
 ```julia
@@ -552,6 +552,27 @@ spectrum = synthesize(spec, atoms, model, (6550, 6575), list;
                       hydrogenprofile = :tremblay, ionizedhelium = true, heliumprofile = :schoening, dir, kw...)
 ```
 
+### Molecules
+
+In a cool star the molecules take part. With `molecules = true`, as in the model's input, and the data of `dir`,
+`synthesize` finds the equilibrium of atoms, ions and molecules again at each depth below `Tmolecules` (9000 K), as
+Synspec does, and adds to the continuum the absorption of CH, OH and H₂⁻, that induced by collisions and the scattering
+by H₂. The lines of molecules come from a list of their own, in the text format of Synspec's:
+
+```julia
+spec, kw = read("cool.5", Spec)
+atoms = assemble(spec; dir, kw...)
+model = read("cool.7", Model)
+list = read("gfATO.dat", LineList; λ = (4990, 5020))
+bands = read("gfMOL.dat", MolecularLineList; λ = (4990, 5020))
+spectrum = synthesize(spec, atoms, model, (5000, 5010), list; bands, dir, kw...)
+```
+
+`merge` puts molecular lists together. Records with the broadening by H₂ and helium of ExoMol are read, and used. The
+partition functions of the molecules are those of ExoMol, in `data/EXOMOL` of `dir`, where there is a file for the
+molecule, and of Irwin otherwise. `Gas(spec, model; dir, kw...)` makes the equilibrium, which can be given to
+`synthesize` and `select` with the keyword `gas` to be found once.
+
 The lines of one ion can also be added to an extinction and an emissivity of your own, matrices of the wavelengths by
 the depths:
 
@@ -563,13 +584,16 @@ absorb!(χ, η, λ, hydrogen)
 The wavelengths of a line list beyond 2000 Å are those in air, as in Synspec's lists, and are converted to vacuum when
 the list is read. All wavelengths that `synthesize` takes and gives are in vacuum.
 
+The atoms of the lines have the partition functions of Irwin below 16000 K, as in Synspec, when `dir` has
+`data/irwin_bc.dat`.
+
 With `Tlusty208()` a `SpectralGrid` is computed as Synspec computes it: in intervals of at most 120 points, with the
 continuum and the scattered light interpolated between the ends of each and the emission of the lines taken at its
 middle. With `Corrected()` each wavelength is computed on its own.
 
 Not yet included are Synspec's special profiles of He I lines and of the He II lines of its list (they have Voigt
-profiles here), the satellites of the Lyman and Balmer lines, lines in non-LTE, molecules, and the lines of the elements
-above zinc.
+profiles here), the satellites of the Lyman and Balmer lines, lines in non-LTE, and the lines of the elements above
+zinc.
 
 ## Physical constants and TLUSTY's behaviour
 

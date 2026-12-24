@@ -5,7 +5,7 @@
     Composition(abundances; conserve = true)
 
 The abundances of a model, whose mean mass and abundances of the explicit atoms the equilibrium with molecules sets depth
-by depth (`abund`, a copy of `abundances` if `molecules > 0`), the [`Neutrals`](@ref) that the opacity takes at each
+by depth (`abund`, a copy of `abundances` if `molecules = true`), the [`Neutrals`](@ref) that the opacity takes at each
 depth, and the pressures that the equilibrium starts from. With `conserve = false` the mean mass stays that of the atoms,
 as TLUSTY has it where particle conservation is not solved (`INPC = 0`, the Rybicki scheme).
 [`react!`](@ref) brings one depth, or all depths of a model, into equilibrium.
@@ -18,18 +18,18 @@ struct Composition{A<:Abundances}
 end
 
 Composition(abund::Abundances; conserve::Bool = true) =
-    Composition(abund.molecules > 0 ? copy(abund) : abund, fill(Neutrals(), length(abund.wmm)),
+    Composition(abund.molecules ? copy(abund) : abund, fill(Neutrals(), length(abund.wmm)),
                 zeros(EQUILIBRIUM_ELEMENTS), conserve)
 
 Base.copy(s::Composition) =
-    Composition(s.abund.molecules > 0 ? copy(s.abund) : s.abund, copy(s.neutrals), copy(s.pressures), s.conserve)
+    Composition(s.abund.molecules ? copy(s.abund) : s.abund, copy(s.neutrals), copy(s.pressures), s.conserve)
 
 # whether the mean mass follows the molecules: TLUSTY leaves that of the atoms with the Rybicki scheme (`ifryb > 0`)
 conserves(::Corrected, rybicki::Integer) = true
 conserves(::Tlusty208, rybicki::Integer) = rybicki == 0
 
 # the neutrals that the opacity of the iterations takes: without molecules it takes none
-scatterers(s::Composition) = s.abund.molecules > 0 ? s.neutrals : nothing
+scatterers(s::Composition) = s.abund.molecules ? s.neutrals : nothing
 
 """
     react!(composition, atoms, id, T, N, anerel = 0) -> (; ne, anerel, ρ)

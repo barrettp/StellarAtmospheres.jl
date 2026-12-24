@@ -12,12 +12,14 @@ intervals share their end points.
 - `intervals`: the points of each interval
 - `members`: the lines of each interval, as indices into `lines`
 - `lines`: the [`SelectedLine`](@ref)s
+- `spacing`: the spacing that the points were set with, Å
 """
 struct SpectralGrid{T<:Real} <: AbstractVector{T}
     λ::Vector{T}
     intervals::Vector{UnitRange{Int}}
     members::Vector{Vector{Int}}
     lines::Vector{SelectedLine{T}}
+    spacing::T
 end
 
 Base.size(g::SpectralGrid) = size(g.λ)
@@ -36,6 +38,13 @@ const NEAREST_WIDTH = degrade(0.15)                 # the same in Doppler widths
 
 # the thermal velocity of an atom of mass 12 with the turbulent velocity vturb (km/s), cm/s
 thermal(T::Real, vturb::Real) = sqrt(THERMAL_SPEED2 * T + (vturb * 1.0e5)^2)
+
+# the spacing (Å) of a spectrum of the middle wavelength `middle`, as a frequency at the wavelength `start` (both nm),
+# by which `INISET` widens the reach of a line
+function margin(spacing::Real, start::Real, middle::Real)
+    space = spacing / 10 * start / middle
+    INTERVAL_SPACING / start^2 * space
+end
 
 """
     sample(lines, model, (first, last); spacing, cutoff = 10, depth, vturb = 2, nfreqs = 120) -> SpectralGrid
@@ -80,7 +89,7 @@ function tile(::Behaviour, lines::AbstractVector{SelectedLine{R}}, first::R, las
         first < center < last && center - λ[end] >= NEAREST_CENTER * spacing && subdivide!(λ, center, spacing)
     end
     last - λ[end] >= NEAREST_CENTER * spacing || length(λ) == 1 ? subdivide!(λ, last, spacing) : (λ[end] = last)
-    SpectralGrid{R}(λ, [eachindex(λ)], [collect(eachindex(lines))], lines)
+    SpectralGrid{R}(λ, [eachindex(λ)], [collect(eachindex(lines))], lines, spacing)
 end
 
 # `INISET`, in its units: wavelengths in nm and frequencies in Hz. An interval starts with the lines of the one before
@@ -104,7 +113,7 @@ function tile(::Tlusty208, lines::AbstractVector{SelectedLine{R}}, first::R, las
         push!(ν, begins)
         space = spacing / 10 * start / middle
         doppler = 1.0e7 / start * speed
-        spaced = INTERVAL_SPACING / start^2 * space
+        spaced = margin(spacing, start, middle)
         apart = NEAREST_CENTER * spaced
         center = begins                                      # of the line before
         reached = begins                                     # the lowest frequency a line reaches
@@ -175,5 +184,5 @@ function tile(::Tlusty208, lines::AbstractVector{SelectedLine{R}}, first::R, las
         start = cnm / ν[end]
     end
     λ[end] = last
-    SpectralGrid{R}(λ, intervals, members, lines)
+    SpectralGrid{R}(λ, intervals, members, lines, spacing)
 end

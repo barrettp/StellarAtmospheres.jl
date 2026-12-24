@@ -128,7 +128,7 @@ function Slab(dm, dens, zd, nlevel::Integer, anerel::Real)
 end
 
 # what the state of the gas at one depth needs
-struct Gas{A<:Atoms,B<:Abundances,C<:CrossSections,S<:NamedTuple}
+struct Medium{A<:Atoms,B<:Abundances,C<:CrossSections,S<:NamedTuple}
     atoms::A
     abund::B
     table::C
@@ -137,13 +137,13 @@ struct Gas{A<:Atoms,B<:Abundances,C<:CrossSections,S<:NamedTuple}
     popzero::Float64
 end
 
-function populate!(s::Slab, gas::Gas, id::Integer)
+function populate!(s::Slab, gas::Medium, id::Integer)
     s.popul[:, id] = populate(gas.atoms, gas.abund, id, s.elec[id], s.temp[id], s.dens[id] / gas.abund.wmm[id];
                               bergfc = gas.sources.bergfc, popzer = gas.popzero)
 end
 
 # the Rosseland and Planck opacities per gram of one depth from its populations (OPACF0 and MEANOP)
-function average(gas::Gas, s::Slab, id::Integer)
+function average(gas::Medium, s::Slab, id::Integer)
     T, ne = s.temp[id], s.elec[id]
     wop, wn = weigh(gas.atoms, ne, T; bergfc = gas.sources.bergfc)
     sbf, _, g = balance(gas.atoms, ne, T, wn)
@@ -162,7 +162,7 @@ end
 
 # the temperature of depth id, the state of the gas there and its optical depths (TEMPER). In the first two passes the
 # temperature is iterated together with the opacities; later it is the one of the last temperature correction
-function temper!(s::Slab, a::Annulus, gas::Gas, id::Integer, τ::Real, pass::Integer; ntemp, Tdisk, κPmin, vturb)
+function temper!(s::Slab, a::Annulus, gas::Medium, id::Integer, τ::Real, pass::Integer; ntemp, Tdisk, κPmin, vturb)
     K = constants()
     T4 = a.teff^4
     Δm = id == 1 ? s.dm[1] / 2 : s.dm[id] - s.dm[id-1]
@@ -214,7 +214,7 @@ end
 
 # the pressure and height of hydrostatic equilibrium with the present sound speeds, by Newton's method on the two-point
 # difference equations (HESOLV), and then, unless h2pluscons < 0, the electron density at fixed density
-function settle!(s::Slab, a::Annulus, gas::Gas; h2pluscons::Integer)
+function settle!(s::Slab, a::Annulus, gas::Medium; h2pluscons::Integer)
     nd = length(s.dm)
     Q, dm, zd = a.gravity, s.dm, s.zd
     P = copy(s.ptotal)
@@ -287,7 +287,7 @@ end
 # the moments of the radiation field of the slab integrated over frequency, per cm³ (RADTOT): J, H (at the midpoints,
 # stored at the deeper point), K and the integral of the absorption times J. Also sets the mean opacities and the
 # Rosseland depth
-function survey!(s::Slab, gas::Gas, angles::Angles, boundary::Boundary)
+function survey!(s::Slab, gas::Medium, angles::Angles, boundary::Boundary)
     nd = length(s.dm)
     model = Model(s.dm, s.temp, s.elec, s.dens; popul = s.popul)
     χ, η, σ = opacify(gas.atoms, gas.table, model; gas.sources...)
@@ -396,7 +396,7 @@ function solve(spec::Spec{T,<:Disk}, atoms::Atoms, abund::Abundances, freq::Freq
                ξ::Real = 0.0, turbpressure::Integer = 1, table::Integer = 0, Trad::Real = 0.0, nμ::Integer = 3,
                popzero::Real = 1e-20, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
                heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, kw...) where {T}
-    abund.molecules == 0 || throw(ArgumentError("molecules are implemented in the LTE-grey model of a star only"))
+    !abund.molecules || throw(ArgumentError("molecules are implemented in the LTE-grey model of a star only"))
     table == 0 || throw(ArgumentError("opacity tables (ioptab ≠ 0) are not implemented"))
     Trad == 0 && Wdil == 0 || throw(ArgumentError("external irradiation of a disk is not implemented"))
     depthmode == 0 || throw(ArgumentError("only the depth scale of depthmode = 0 is implemented for disks"))
@@ -413,7 +413,7 @@ function solve(spec::Spec{T,<:Disk}, atoms::Atoms, abund::Abundances, freq::Freq
     a = accrete(spec.object; kw...)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     boundary = bound(spec.object; kw...)
-    gas = Gas(atoms, abund, tabulate(atoms, freq.ν), freq.w, sources, Float64(popzero))
+    gas = Medium(atoms, abund, tabulate(atoms, freq.ν), freq.w, sources, Float64(popzero))
     hold(behaviour(), Tdisk) && (ntemp = 0)
 
     velocity = stir(ξ)

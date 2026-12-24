@@ -156,7 +156,7 @@ The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `
 `solve(spec, atoms, abund, freq; keywords...)` can be called with all the keywords of a keyword file. An explicit H⁻ ion
 in `spec` switches `hminus` off.
 
-With `molecules > 0` (`ifmol`) the gas below `Tmolecules` is in the equilibrium of [`associate`](@ref): the mean mass
+With `molecules = true` (`ifmol`) the gas below `Tmolecules` is in the equilibrium of [`associate`](@ref): the mean mass
 per particle and the abundances of the explicit atoms then change with depth, and `rayleighH2`, `h2minus`, `ch`, `oh`,
 `ciah2h2`, `ciah2he`, `ciah2h` and `ciahhe` switch on the sources of cool atmospheres (not above `Teff = 15000`). The
 model then carries the total particle density. The abundances of `abund` are not changed.
@@ -446,7 +446,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     # LTE populations at the final points
     popul = zeros(length(atoms.levels), nd0)
     for id in 1:nd0
-        work.molecules > 0 && settle!(behaviour(), composition, id, temp[id], dens[id], elec, totn, resolves(freq))
+        work.molecules && settle!(behaviour(), composition, id, temp[id], dens[id], elec, totn, resolves(freq))
         popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
                                    bergfc = bergfc, popzer = popzero)
     end

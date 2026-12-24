@@ -58,11 +58,17 @@ the program; see [Design](design.md).
 | in an atom with lumped levels, a level group that is left out of the rate equations but still holds atoms is not pinned to them (`RATMAT`): its linearized equation is nearly singular, and the first iteration of a carbon model at 20000 K changes such a group by a factor of 257000 before the change is limited | pinned to its population |
 | a line with inverted populations has a negative opacity until the 100th iteration (`itlas`, after which `LASER` drops the line). Where the total opacity of a depth then comes close to zero, the source function there is meaningless and the iterations jump (`OPACFD`, `OPACF1`) | it neither absorbs nor amplifies, and keeps its spontaneous emission |
 | the charge balance of the molecular equilibrium leaves out the positive molecular ions, which it sums and does not use, and counts a doubly ionized atom as one charge (`RUSSEL`): 7×10⁻⁵ in the electron density at 3500 K | both counted |
+| the Irwin table's VO has the partition function of CrO, the row below its own (`MPARTF`): three times too large at 3000 K. Synspec takes the right row | its own row |
+| Synspec adds the positive molecular ions to the electron balance of its molecular equilibrium without the electron pressure that the others have (`RUSSEL`): 0.2% in the electron density at the surface of the 3500 K model | with it |
+| Synspec takes all particles but the electrons, over those of all elements per hydrogen nucleus, for the hydrogen atoms of the absorption induced by H₂-H and H-He collisions | the neutral atoms |
+| above 2500 K, Synspec takes the absorption induced by H₂-H collisions at the highest temperature of its table | zero, as in the structure |
+| Synspec chooses the lines of a list by their wavelength in it, in air beyond 2000 Å, against the limits of the spectrum in vacuum, so that lines near one end of the window are left out and others beyond the other taken | not reproduced, also with `Tlusty208()`: by the vacuum wavelength |
 | the doubly ionized atoms are not among the particles and nuclei of the molecular equilibrium: `MOLEQ` computes them and nothing reads them (`ANION2`), though they are most of some elements at 8000 K (`associate`) | counted |
 | the entropy of the molecular equilibrium multiplies d ln u / d ln T of each species by k T² (`MOLEQ`) | d ln u / d ln T |
 | the electron takes the mass of uranium in the partition function from which molecules without Irwin data take theirs (`MOLEQ`), which changes their entropy | the mass of the electron |
 | the molecular equilibrium takes the abundances of its first call, and the helium of the first depth, for every depth | those of the depth |
-| the CH opacity is always zero: `SBFCH` assigns the cross section to a variable of another name | the cross section, without which the column mass of a model of 3500 K is off by several percent |
+| the CH opacity is always zero: `SBFCH` assigns the cross section to a variable of another name | the cross section |
+| the OH opacity is the cross section times the partition function of OH times the number of OH molecules (`SBFOH`, `OPADD`): the function is that of ATLAS9, which has the number of molecules over the partition function. The opacity is some hundred to some thousand times too large | the cross section times the number of molecules, for CH too |
 | the H₂⁻ free-free absorption below 3505 Å reads past the end of its table (`h2minus`), up to a thousand times the absorption at the edge | zero outside the table |
 | above 2500 K the H₂-H collision-induced absorption returns without setting its result (`cia_h2h`), so that the H₂-He absorption is added again | zero |
 | above the highest temperature and wavenumber of a collision-induced absorption table the value is read from past its end (the `cia_` routines) | negligible |
@@ -110,13 +116,22 @@ Out of LTE with molecules, TLUSTY takes the temperature derivative of the emissi
 (`OPACTR`). With the derivative of the displaced populations the iterations diverge, or with an opacity table converge in
 30 iterations in place of 8, so `Corrected()` keeps the Planck function too.
 
+With the CODATA constants the Rybicki scheme of the 5000 K model with molecules does not reach a relative change of
+1e-3: the change stays a little above it, at the depth where the temperature jumps. With TLUSTY's constants it
+converges in 14 iterations.
+
 ## Cool models without convection
 
 A radiative model of a cool star jumps in temperature by a factor of 4 within a few depth points, where hydrogen starts
 to ionize. Its place depends on the model that the iterations start from, with or without molecules and in both
-behaviours. With `Corrected()` the 3500 K models from the grey model and from TLUSTY's converged one differ by 0.6% in
-the upper layers and by a factor of up to 6 in the jump, and each carries the flux of the star to 0.3%. Such layers are unstable to convection, with which and with molecules the Rybicki scheme
+behaviours. With `Corrected()` the 3500 K models from the grey model and from TLUSTY's converged one differ by 0.2% in
+the upper layers and by a factor of up to 1.6 in the jump, and each carries the flux of the star to 0.3%. Such layers are unstable to convection, with which and with molecules the Rybicki scheme
 diverges, here as in TLUSTY.
+
+## Cool models in a spectrum
+
+Without `molecules = true`, the lines of a spectrum of a model cooler than 3000 K fail: the partition functions of Fe IV to
+IX do not reach there.
 
 ## Not yet ported
 
@@ -138,4 +153,4 @@ diverges, here as in TLUSTY.
 | Rybicki scheme | the extended scheme (`ifryb` 2 and 3), microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
 | Iterations | the acceleration of the lambda iterations in complete linearization (`iacpp`, which the default of two lambda iterations does not reach), and repeated acceleration (`iacdp`) |
-| Spectrum synthesis | everything but the spectrum of a star from a model with populations, with its continuum, the lines of hydrogen and He II, and metal lines in LTE: the special profiles of He I lines and of the He II lines of the list, the satellites of the Lyman and Balmer lines and the Lyα wing with helium, the Stark tables of Gomez and, for hydrogen, of Schoening and Butler, the lines of hydrogen beyond 50 µm that have a list of their own, lines in non-LTE, lines of the elements above zinc, the partition functions that Synspec has for the highest ions of carbon, nitrogen and oxygen, molecules, disks, Kurucz models and models without populations, spectra at air wavelengths, angle-dependent intensities and the convolution with rotation and an instrumental profile (`rotin`) |
+| Spectrum synthesis | everything but the spectrum of a star from a model with populations, with its continuum, the lines of hydrogen and He II, and metal lines in LTE: the special profiles of He I lines and of the He II lines of the list, the satellites of the Lyman and Balmer lines and the Lyα wing with helium, the Stark tables of Gomez and, for hydrogen, of Schoening and Butler, the lines of hydrogen beyond 50 µm that have a list of their own, lines in non-LTE, lines of the elements above zinc, the partition functions that Synspec has for the highest ions of carbon, nitrogen and oxygen, binary molecular line lists, disks, Kurucz models and models without populations, spectra at air wavelengths, angle-dependent intensities and the convolution with rotation and an instrumental profile (`rotin`) |
