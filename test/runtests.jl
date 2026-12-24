@@ -3781,6 +3781,30 @@ end
     end
 end
 
+# An isothermal atmosphere, deep enough to be semi-infinite, has J = B √λ / (1 + √λ) at its surface, where λ is the part
+# of the extinction that is not scattering, and without scattering H = B/4
+@testset "Formal solvers of the spectrum" begin
+    S = StellarAtmospheres
+    angles, ν, nd = Angles(3), 2.0e15, 100
+    m = [exp10(x) for x in range(-8, 3; length = nd)]
+    T, ρ, χ = fill(2.0e4, nd), ones(nd), ones(nd)
+    B = S.planck(ν, T[1])
+    for λ in (1.0, 0.5, 0.01)
+        σ = (1 - λ) .* χ
+        J = solve(Hermite(), angles, ν, m, T, ρ, χ, λ * B .* χ, σ)
+        @test J isa Vector && length(J) == nd
+        @test J[1] ≈ B * sqrt(λ) / (1 + sqrt(λ)) rtol = 1e-3
+        @test J[end] ≈ B rtol = 1e-3
+    end
+    @test solve(Discontinuous(), angles, ν, m, T, ρ, χ, fill(B, nd)) ≈ B / 4 rtol = 1e-6
+
+    short = [1.0, 2.0]
+    @test_throws ArgumentError solve(Hermite(), angles, ν, short, short, short, short, short, short)
+    @test_throws ArgumentError solve(Discontinuous(), angles, ν, short, short, short, short, short)
+    @test_throws DimensionMismatch solve(Hermite(), angles, ν, m, T, ρ, χ, χ, short)
+    @test_throws DimensionMismatch solve(Discontinuous(), angles, ν, m, T, ρ, χ, short)
+end
+
 # The continuum that Synspec computes for the model hhe35nl of the tests
 @testset "Continuum spectrum against Synspec" begin
     spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
@@ -3804,10 +3828,81 @@ end
         @test all(isapprox.(fixed.H, theirs; rtol = 0.01))
     end
 
+    @testset "without Rayleigh scattering" begin
+        none = synthesize(spec, atoms, model, λ; kw..., rayleighH = 0)        # that of the protons too
+        @test all(1.15 .< none.H ./ H .< 1.19)
+    end
+
     @testset "what does not take such a spectrum" begin
         @test_throws ArgumentError synthesize(spec, atoms, model, [-1.0])
         @test_throws "molecules" synthesize(spec, atoms, model, λ; molecules = 1)
         dwarf = read(joinpath(REF, "cwd", "t100g80l.7"), Model)             # with the populations of other levels
         @test_throws "populations" synthesize(spec, atoms, dwarf, λ)
     end
+end
+
+@testset "Line list of Synspec" begin
+    records = """
+        140.0000 26.01 -2.000  100000.000 1.5  -20000.000 2.5   9.00  -6.00  -7.00 0
+        140.1000  6.00-17.194   21648.010 0.0   90883.84461.0   0.00   0.00   0.00 0
+        140.2000 12.02 -1.000   10000.000 0.5   80000.000 1.5   0.00   0.00   0.00 1
+           1.0 2.0 3.0 4.0 0 0 0
+        140.3000  2.01 -1.000   10000.000 0.5   80000.000 1.5   0.00   0.00   0.00 0  1  0  0  2  0  0
+        140.9000 26.01 -2.000  100000.000 1.5
+        141.0000 28.03  0.500   10000.000 0.5   80000.000 1.5   0.00   0.00   0.00 0
+        """
+    list = read(IOBuffer(records), LineList)
+    # neither the record that does not parse nor the one that is too short
+    @test [(l.atom, l.stage) for l in list] == [(26, 2), (12, 3), (2, 2), (28, 4)]
+    @test list[1].λ ≈ 1400
+    @test list[1].E == (20000.0, 100000.0) && list[1].J == (2.5, 1.5)                 # the lower level first
+    @test list[1].γ == (9.0, -6.0, -7.0)
+    @test length(read(IOBuffer(records), LineList; λ = (1401, 1405))) == 2
+    @test sprint(show, list) == "LineList(4 lines)"
+end
+
+# The lines that Synspec selects for the model hhe35nl of the tests between 1400 and 1410 Å, with their parameters
+@testset "Line selection against Synspec" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nl.7"), Model)
+    list = read(joinpath(REF, "hhe", "hhe35nl.list"), LineList)
+    rows = [parse.(Float64, split(line)) for line in eachline(joinpath(REF, "hhe", "hhe35nl.lines"))]
+    filter!(row -> row[1] < 3100, rows)                        # not the line of gallium, above zinc
+    λ = [1400.0, 1410.0]
+    chosen = @test_logs (:warn, r"elements above zinc") select(list, spec, atoms, model, λ; depth = 50, kw...)
+
+    @test length(chosen) == length(rows)
+    @test all(c -> isbits(c), chosen)
+    @test [100 * c.line.atom + c.line.stage for c in chosen] == first.(rows)
+    column(k) = getindex.(rows, k)
+    @test [c.ν for c in chosen] ≈ column(2) rtol = 1e-14
+    close(f, k, rtol) = all(isapprox.(f.(chosen), column(k); rtol))
+    @test close(c -> c.χ[1], 3, 2e-7)                          # Synspec keeps these in single precision
+    @test close(c -> c.χ[2], 4, 2e-7)
+    @test close(c -> c.gf, 5, 2e-7)
+    @test close(c -> c.γ[1], 6, 2e-7)
+    @test close(c -> c.γ[2], 7, 2e-7)
+    @test close(c -> c.γ[3], 8, 2e-7)
+    # Synspec has other partition functions for the highest ions of nitrogen
+    @test all(isapprox(c.reach, row[9]; rtol = c.line.atom == 7 ? 2e-4 : 3e-6) for (c, row) in zip(chosen, rows))
+
+    quiet(; kw2...) = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+        select(list, spec, atoms, model, λ; kw..., kw2...)
+    end
+    @test length(quiet(depth = 50, strength = 1.0)) < length(chosen)
+    @test all(c -> 1395 <= c.line.λ <= 1415, quiet(depth = 50, cutoff = 5))
+    corrected = behaviour(Corrected()) do
+        quiet(depth = 50)
+    end
+    @test length(corrected) == length(chosen)                  # the window is narrow
+
+    @test_throws ArgumentError quiet(depth = 71)
+    @test_throws ArgumentError quiet(strength = 0)
+    @test_throws ArgumentError quiet(molecules = 1)
+    @test_throws ArgumentError StellarAtmospheres.ionize(1, 10, 1e4, 1e12)
+    fraction = StellarAtmospheres.ionize(26, 9, model.temp[50], model.elec[50])
+    u = [StellarAtmospheres.partition(26, j, model.temp[50], model.elec[50], 100.0)[1] for j in 1:9]
+    @test all(>=(0), fraction)
+    @test sum(fraction .* u) ≈ 1 rtol = 1e-2
 end

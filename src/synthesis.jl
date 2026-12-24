@@ -163,8 +163,33 @@ function solve(::Discontinuous, angles::Angles, ν::Real, m::AbstractVector, T::
     H / 2
 end
 
-# Synspec takes the Rayleigh cross-section of hydrogen times all the hydrogen, not only the neutral atoms, and counts
-# every element up to the last one of its table in the density of hydrogen that it finds from the mass density
+# The abundance of element i relative to hydrogen as Synspec has it: the elements after the last one of the input are
+# there with their solar abundance, from its table, which has no lost minus sign, unlike TLUSTY's.
+function abundance(spec::Spec, c::Abundances, i::Integer, id::Integer)
+    i <= length(c) && return c.mode[i] == 0 ? 0.0 : Float64(c.nominal[i, id])
+    spec.iabset == 0 ? cite(ELEMENTS[i], Corrected()) : Float64(c.solar[i])
+end
+
+# the number of hydrogen nuclei per cm³ that Synspec finds from the mass density, with every element of its table
+function hydrogen(spec::Spec, c::Abundances, model::Model, id::Integer)
+    others = sum(i -> abundance(spec, c, i, id) * ELEMENTS[i].weight, length(c)+1:length(c.solar); init = 0.0)
+    model.dens[id] / (constants().HMASS * (c.wmy[id] + others))
+end
+
+# the extinction, thermal emissivity and scattering coefficient of the continuum of the model, as Synspec has them
+function absorb(spec::Spec, atoms::Atoms, table::CrossSections, model::Model; ifmoff::Integer = 1, bergfc::Real = 1.0,
+                hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
+                h2plus::Integer = 1, molecules::Integer = 0, kw...)
+    molecules == 0 || throw(ArgumentError("molecules are not yet implemented in the spectrum"))
+    size(model.popul) == (length(atoms.levels), length(model.dm)) ||
+        throw(ArgumentError("the model needs the populations of the $(length(atoms.levels)) levels of the atoms"))
+    sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
+    χ, η, σ = opacify(atoms, table, model; sources...)
+    overcount!(χ, σ, behaviour(), spec, atoms, table, model; rayleighH, kw...)
+    χ, η, σ
+end
+
+# Synspec takes the Rayleigh cross-section of hydrogen times all the hydrogen, not only the neutral atoms
 overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Behaviour, spec, atoms, table, model; kw...) = nothing
 
 function overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Tlusty208, spec::Spec, atoms::Atoms, table::CrossSections,
@@ -173,15 +198,11 @@ function overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Tlusty208, spec::S
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ih === nothing && return nothing
     composed = abund === nothing ? compose(spec; kw..., nd = length(model.dm), irwin = 0) : abund
-    # Synspec's table has no lost minus sign, unlike TLUSTY's
-    others = sum(length(composed)+1:length(composed.solar); init = 0.0) do i
-        (spec.iabset == 0 ? cite(ELEMENTS[i], Corrected()) : composed.solar[i]) * ELEMENTS[i].weight
-    end
     ground = atoms.ions[ih].nfirst
     for id in eachindex(model.dm)
-        hydrogen = model.dens[id] / (constants().HMASS * (composed.wmy[id] + others))
+        nuclei = hydrogen(spec, composed, model, id)
         for ij in eachindex(table.ν)
-            extra = (hydrogen - model.popul[ground, id]) * table.rayleigh[ij, 1]
+            extra = (nuclei - model.popul[ground, id]) * table.rayleigh[ij, 1]
             χ[ij, id] += extra
             σ[ij, id] += extra
         end
@@ -202,23 +223,14 @@ it). The other keywords of the opacity are those of `NSTPAR`: `nμ`, `bergfc`, `
 counts the protons too, as Synspec does.
 """
 function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::AbstractVector{<:Real}; nμ::Integer = 3,
-                    ifmoff::Integer = 1, bergfc::Real = 1.0, hminus::Integer = 1, heminus::Integer = 1,
-                    rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, molecules::Integer = 0,
                     kw...) where {T}
-    molecules == 0 || throw(ArgumentError("molecules are not yet implemented in the spectrum"))
-    nd = length(model.dm)
-    size(model.popul) == (length(atoms.levels), nd) ||
-        throw(ArgumentError("the model needs the populations of the $(length(atoms.levels)) levels of the atoms"))
     all(>(0), λ) || throw(ArgumentError("wavelengths must be positive"))
     light = constants().LIGHT
     ν = light ./ λ
-    table = tabulate(atoms, ν)
-    sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
-    χ, η, σ = opacify(atoms, table, model; sources...)
-    overcount!(χ, σ, behaviour(), spec, atoms, table, model; rayleighH, kw...)
+    χ, η, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw...)
 
     H = similar(ν)
-    emerge!(H, Val(nd), Angles(nμ), ν, model, χ, η, σ)
+    emerge!(H, Val(length(model.dm)), Angles(nμ), ν, model, χ, η, σ)
     Spectrum(collect(float.(λ)), H)
 end
 

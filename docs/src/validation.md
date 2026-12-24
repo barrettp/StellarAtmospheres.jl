@@ -78,6 +78,11 @@ does; it then agrees with TLUSTY's formal solution of the same model to 0.6%.
 The reference is a build of Synspec without optimization: with `-O1` or `-O2`, gfortran's program writes NaN for the
 spectrum with lines, from an overflow in its hydrogen lines.
 
+Of the lines of `linelist.test` between 1390 and 1420 Å, `select` with `Tlusty208()` keeps the 1054 that Synspec keeps
+for `hhe35nl`, in the same order, all but one line of gallium, which is above zinc. Their parameters agree to 6e-8, the
+single precision in which Synspec keeps them, and the reach of their profiles to 1.3e-6, except for nitrogen (1e-4),
+for whose highest ions Synspec has other partition functions.
+
 ## Models and radiation
 
 | Part | Agreement |

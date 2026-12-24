@@ -63,6 +63,7 @@ include("statistics.jl")
 include("selection.jl")
 include("superlevels.jl")
 include("synthesis.jl")
+include("lines.jl")
 
 export Annulus, accrete, emit
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model
@@ -87,7 +88,7 @@ export BlockTridiagonal, Linearization, Correction
 export Iteration, Convergence, converge
 export Rates, collide, irradiate
 export ionize, evaluate, differentiate, mix, energize
-export Hermite, Discontinuous, Spectrum, synthesize
+export Hermite, Discontinuous, Spectrum, synthesize, SpectralLine, LineList, SelectedLine
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!
 export Behaviour, Tlusty208, Corrected, behaviour, behaviour!
