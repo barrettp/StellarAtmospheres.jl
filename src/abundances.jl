@@ -69,6 +69,13 @@ end
 
 const TRACE_ABUNDANCE = degrade(1.0e-10)      # of an element that the input does not name, or leaves out
 
+# The abundance of an element relative to hydrogen in the default table. TLUSTY 208 has 9.99 where it means -9.99 for
+# actinium, a lost minus sign; Synspec 54 has -9.99.
+cite(e::Element, ::Behaviour) = 10.0^(e.gs98 - 12)
+cite(e::Element, ::Tlusty208) = 10.0^((e.Z == ACTINIUM ? -e.gs98 : e.gs98) - 12)
+
+const ACTINIUM = 89
+
 """
     compose(spec) -> Abundances
 
@@ -88,7 +95,7 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
     teff = emit(spec.object)
     solar = spec.iabset == 1 ? [10.0^(e.alternate - 12) for e in ELEMENTS] :
             spec.iabset == 2 ? [e.standard for e in ELEMENTS] :
-            [10.0^(e.gs98 - 12) for e in ELEMENTS]
+            [cite(e, behaviour()) for e in ELEMENTS]
 
     mode = zeros(Int, natoms)
     stage = zeros(Int, natoms)

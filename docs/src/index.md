@@ -1,6 +1,6 @@
 # StellarAtmospheres
 
-A Julia implementation of the non-LTE model-atmosphere program TLUSTY (Hubeny and Lanz), to be extended with the
+A Julia implementation of the non-LTE model-atmosphere program TLUSTY (Hubeny and Lanz), with the beginnings of its
 spectrum-synthesis program Synspec.
 
 ## Status
@@ -14,7 +14,7 @@ spectrum-synthesis program Synspec.
 | Complete linearization to a converged model, LTE and non-LTE with continua and lines, without convection | works |
 | Non-LTE lines: opacity, line selection, radiative rates, statistical equilibrium, and the linearized equations and their solution | works |
 | Accretion disks: an annulus from the grey model to a converged model, LTE and non-LTE with continua and lines, without convection | works |
-| Spectrum synthesis | not implemented |
+| Spectrum synthesis | the continuum only |
 
 The linearized equations include the opacity of the lines on the grid and its derivatives.
 
