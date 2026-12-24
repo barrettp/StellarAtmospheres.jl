@@ -3848,10 +3848,12 @@ end
         140.2000 12.02 -1.000   10000.000 0.5   80000.000 1.5   0.00   0.00   0.00 1
            1.0 2.0 3.0 4.0 0 0 0
         140.3000  2.01 -1.000   10000.000 0.5   80000.000 1.5   0.00   0.00   0.00 0  1  0  0  2  0  0
+        140.9000 26.01 -2.000  100000.000 1.5
         141.0000 28.03  0.500   10000.000 0.5   80000.000 1.5   0.00   0.00   0.00 0
         """
     list = read(IOBuffer(records), LineList)
-    @test [(l.atom, l.stage) for l in list] == [(26, 2), (12, 3), (2, 2), (28, 4)]   # not the record that does not parse
+    # neither the record that does not parse nor the one that is too short
+    @test [(l.atom, l.stage) for l in list] == [(26, 2), (12, 3), (2, 2), (28, 4)]
     @test list[1].λ ≈ 1400
     @test list[1].E == (20000.0, 100000.0) && list[1].J == (2.5, 1.5)                 # the lower level first
     @test list[1].γ == (9.0, -6.0, -7.0)
