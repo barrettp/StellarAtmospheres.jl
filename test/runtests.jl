@@ -3906,3 +3906,128 @@ end
     @test all(>=(0), fraction)
     @test sum(fraction .* u) ≈ 1 rtol = 1e-2
 end
+
+# The spectrum with lines that Synspec computes for the model hhe35nl of the tests between 1400 and 1410 Å. Synspec has
+# other partition functions for the highest ions of carbon, nitrogen and oxygen, so their lines are left out.
+@testset "Spectrum with lines against Synspec" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    atoms = assemble(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nl.7"), Model)
+    all_lines = read(joinpath(REF, "hhe", "hhe35nl.list"), LineList)
+    list = LineList(filter(l -> !(l.atom in 6:8), all_lines))
+    rows = [parse.(Float64, split(line)) for line in eachline(joinpath(REF, "hhe", "hhe35nl.spec"))
+            if !startswith(line, "#")]
+    theirs = [filter(row -> row[1] == k, rows) for k in 1:11]
+    flux = [row[5] for row in rows if row[5] != 0]
+    λ = [1400.0, 1410.0]
+    quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+    chosen = quiet(() -> select(list, spec, atoms, model, λ; depth = 50, kw...))
+    grid = sample(chosen, model, (1400, 1410); spacing = 0.01, depth = 50, kw...)
+
+    @test length(grid) == length(flux) == 1199
+    @test issorted(grid) && extrema(grid) == (1400, 1410)
+    @test length(grid.intervals) == 11 && length.(grid.members) == [Int(t[1][2]) for t in theirs]
+    @test all(first(b) == last(a) for (a, b) in zip(grid.intervals, grid.intervals[2:end]))
+    @test sprint(show, grid) == "SpectralGrid(1199 wavelengths, $(length(chosen)) lines)"
+    @test repr("text/plain", grid) == sprint(show, grid)
+    ν = constants().LIGHT ./ grid
+    for (points, t) in zip(grid.intervals, theirs)
+        @test ν[points] ≈ getindex.(t, 3) rtol = 1e-14
+    end
+
+    # the line opacity of each interval at depth 50
+    n, broadening = StellarAtmospheres.perturbers(spec, atoms, model; kw...)
+    for (points, members, t) in zip(grid.intervals, grid.members, theirs)
+        ends = [ν[first(points)], ν[last(points)]]
+        χ, _, _ = StellarAtmospheres.absorb(spec, atoms, StellarAtmospheres.tabulate(atoms, ends), model; kw...)
+        κ = zeros(length(points))
+        StellarAtmospheres.blend!(κ, ν[points], sum(ends) / 2, grid.lines, members, model.temp[50], model.elec[50],
+                                  broadening[50], n[50], 1e-4 * (χ[1, 50] + χ[2, 50]) / 2, 2.0)
+        @test κ ≈ getindex.(t, 4) rtol = 2e-6
+    end
+
+    s = synthesize(spec, atoms, model, grid; kw...)
+    @test s.λ == grid
+    @test all(isapprox.(s.H, flux; rtol = 5e-6))              # the file has six figures
+    whole = quiet(() -> synthesize(spec, atoms, model, (1400, 1410), list; spacing = 0.01, depth = 50, kw...))
+    @test whole.H == s.H
+
+    # a list that ends before the spectrum does, and no lines at all
+    early = filter(l -> l.line.λ < 1403, chosen)
+    for lines in (early, empty(chosen))
+        short = sample(lines, model, (1400, 1410); spacing = 0.01, depth = 50, kw...)
+        @test issorted(short) && extrema(short) == (1400, 1410) && maximum(diff(short)) < 0.011
+        @test all(isfinite, synthesize(spec, atoms, model, short; kw...).H)
+    end
+
+    @testset "corrected behaviour" begin
+        behaviour(Corrected()) do
+            fine = sample(chosen, model, (1400, 1410); depth = 50, kw...)
+            @test issorted(fine) && extrema(fine) == (1400, 1410) && length(fine.intervals) == 1
+            spacing = 4.3e-8 * sqrt(model.temp[50]) * 1405            # the default
+            @test maximum(diff(fine)) <= spacing
+            centers = [c.line.λ for c in chosen if 1400 < c.line.λ < 1410]
+            @test all(c -> minimum(abs.(fine .- c)) <= 0.14 * spacing, centers)
+
+            with = synthesize(spec, atoms, model, fine; kw...)
+            without = synthesize(spec, atoms, model, fine.λ; kw...)
+            @test all(with.H .< without.H) && minimum(with.H ./ without.H) < 0.5
+            @test synthesize(spec, atoms, model, fine.λ, empty(chosen); kw...).H == without.H
+            # each wavelength is on its own; the lines chosen with Tlusty208 differ by the Doppler widths of the choice
+            some = [1, 100, length(fine)]
+            @test synthesize(spec, atoms, model, fine[some], chosen; kw...).H == with.H[some]
+            @test quiet(() -> synthesize(spec, atoms, model, fine[some], list; depth = 50, kw...)).H ≈ with.H[some] rtol = 1e-3
+        end
+        # the same wavelengths without a grid, as Synspec computes the lines
+        t = synthesize(spec, atoms, model, grid.λ, chosen; kw...)
+        @test t.H ≈ s.H rtol = 0.05
+    end
+
+    @testset "one line" begin
+        behaviour(Corrected()) do
+            line = first(c for c in chosen if 1404 < c.line.λ < 1406)
+            x = collect(range(line.line.λ - 3, line.line.λ + 3; length = 60001))
+            χ, η = zeros(length(x), length(model.dm)), zeros(length(x), length(model.dm))
+            # a continuum so weak that the line is counted over the whole range
+            χ .= 1e-30
+            absorb!(χ, η, x, [line], spec, atoms, model; kw...)
+            ν = constants().LIGHT ./ x
+            id = 50
+            κ = χ[:, id] .- 1e-30
+            total = sum(i -> (κ[i] + κ[i+1]) / 2 * (ν[i] - ν[i+1]), 1:length(x)-1)
+            T = model.temp[id]
+            N, _ = StellarAtmospheres.perturbers(spec, atoms, model; kw...)
+            strength = exp(line.gf - line.χ[1] / T) * N[id][line.line.atom][line.line.stage]
+            # the integral of the profile over frequency, less what the wings lose beyond the range
+            @test total ≈ sqrt(π) * strength * (1 - exp(-constants().HK * line.ν / T)) rtol = 1e-2
+            # in local thermodynamic equilibrium the emission is the absorption times the Planck function
+            B = constants().BN .* (ν .* 1e-15) .^ 3 ./ expm1.(constants().HK .* ν ./ T)
+            @test η[:, id] ≈ κ .* B rtol = 1e-10
+        end
+    end
+
+    @testset "Voigt function of Kurucz" begin
+        # the branches: small damping near and far from the center, middling damping, and large damping
+        # Kurucz is within 2% of the function that TLUSTY has, which is exact to rounding
+        for (v, a) in ((0.0, 0.01), (2.5, 0.1), (12.0, 0.01), (0.5, 0.5), (3.0, 0.5), (1.0, 2.0))
+            @test StellarAtmospheres.convolve(Tlusty208(), v, a) ≈
+                  StellarAtmospheres.convolve(Corrected(), v, a) rtol = 2e-2
+        end
+    end
+
+    helium = StellarAtmospheres.SelectedLine(SpectralLine(1405.0, 2, 1, -1.0, (0.0, 71000.0), (0.0, 1.0),
+                                                          (0.0, 0.0, 0.0)),
+                                             constants().LIGHT / 1405, -6.0, (0.0, 1.0e5), (1.0e8, 1.0e-6, 1.0e-8),
+                                             1.0e11)
+    @test_logs (:warn, r"helium") synthesize(spec, atoms, model, [1405.0], [helium]; kw...)
+    @test_logs (:warn, r"helium") synthesize(spec, atoms, model,
+                                             sample([helium], model, (1404, 1406); kw...); kw...)
+
+    @test_throws ArgumentError synthesize(spec, atoms, model, [1401.0, 1400.0], chosen; kw...)
+    @test_throws ArgumentError synthesize(spec, atoms, model, [-1.0], chosen; kw...)
+    @test_throws DimensionMismatch absorb!(zeros(2, 2), zeros(2, 2), [1400.0, 1401.0], chosen, spec, atoms, model; kw...)
+    @test_throws ArgumentError sample(chosen, model, (1410, 1400))
+    @test_throws ArgumentError sample(chosen, model, (1400, 1410); spacing = 0)
+    @test_throws ArgumentError sample(chosen, model, (1400, 1410); depth = 71)
+    @test_throws ArgumentError sample(chosen, model, (1400, 1410); nfreqs = 4)
+end

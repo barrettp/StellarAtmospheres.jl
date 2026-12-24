@@ -1,6 +1,6 @@
-# The emergent spectrum of a model atmosphere, after Synspec 54. So far only the continuum: the opacity of the model
-# (`OPAC`), the mean intensity of the fourth-order Feautrier method (`RTECD`), and the emergent flux of the short
-# characteristics that take the scattering from that mean intensity (`RTEDFE`).
+# The emergent spectrum of a model atmosphere, after Synspec 54: the opacity of the continuum (`OPAC`), the mean
+# intensity of the fourth-order Feautrier method (`RTECD`), and the emergent flux of the short characteristics that take
+# the scattering from that mean intensity (`RTEDFE`). The lines are in blend.jl.
 
 """
     Hermite()
@@ -214,8 +214,8 @@ end
     synthesize(spec, atoms, model, λ) -> Spectrum
 
 The emergent continuum of the `model` of a star at the vacuum wavelengths `λ` (Å), as Synspec computes it. The `atoms`
-are those of the `model`, whose populations give the opacity; lines are not yet included. At each wavelength the mean
-intensity is found with [`Hermite`](@ref) and the emergent flux with [`Discontinuous`](@ref).
+are those of the `model`, whose populations give the opacity; other methods of `synthesize` add lines. At each
+wavelength the mean intensity is found with [`Hermite`](@ref) and the emergent flux with [`Discontinuous`](@ref).
 
 The free-free absorption takes the levels above the explicit ones of each ion with it (`ifmoff = 1`, as Synspec has
 it). The other keywords of the opacity are those of `NSTPAR`: `nμ`, `bergfc`, `hminus`, `heminus`, `rayleighH`,

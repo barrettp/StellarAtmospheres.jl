@@ -190,7 +190,7 @@ function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, mod
     composed = compose(spec; kw..., nd, irwin = 0)
     n = inventory(spec, composed, model, depth)
     T = model.temp[depth]
-    speed = sqrt(THERMAL_SPEED2 * T + (vturb * 1.0e5)^2)
+    speed = thermal(T, vturb)
 
     chosen = SelectedLine{R}[]
     heavy = 0
