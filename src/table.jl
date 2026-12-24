@@ -193,13 +193,15 @@ mute(::Tlusty208, density) = zero(density)
 
 An opacity table at the frequencies of a model, with those frequencies `ν`, their weights `w` of the trapezoidal rule and
 the Rayleigh scattering cross-sections there: `rayleigh[ij, 1]`, `rayleigh[ij, 2]` and `rayleigh[ij, 3]` are those of H I, He I and
-H₂ (cm²). [`tabulate`](@ref) computes it.
+H₂ (cm²). `limit` is the highest frequency of the table that they were interpolated from. [`tabulate`](@ref) computes
+it.
 """
 struct TableSections{R<:Real}
     table::OpacityTable{R}
     ν::Vector{Float64}
     w::Vector{Float64}
     rayleigh::Matrix{Float64}
+    limit::Float64
 end
 
 Base.show(io::IO, s::TableSections) = print(io, "TableSections(", s.table, ")")
@@ -218,7 +220,7 @@ function tabulate(table::OpacityTable, ν::AbstractVector{<:Real} = table.ν)
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] =
             scatter(1, f, c), scatter(2, f, c), scatter(MolecularHydrogen(), f, c)
     end
-    TableSections(at, at.ν, trapezoid(at.ν), rayleigh)
+    TableSections(at, at.ν, trapezoid(at.ν), rayleigh, maximum(table.ν))
 end
 
 """
@@ -286,6 +288,20 @@ function shroud!(χ::AbstractMatrix, η::AbstractMatrix, s::TableSections, model
     end
 end
 
+# TLUSTY's complete linearization (OPACFD) adds the Rayleigh scattering of a table's gas (OPCTAB) to the scattering
+# coefficient and not to the extinction, below the highest frequency of the table. Its formal solutions, and the
+# iterations that reuse a matrix (OPACF1), add neither.
+stray!(σ::AbstractMatrix, ::Behaviour, background, neutrals, model; kw...) = σ
+
+function stray!(σ::AbstractMatrix, ::Tlusty208, s::TableSections, neutrals::AbstractVector{Neutrals}, model;
+                rayleigh::Integer = 1)
+    rayleigh > 0 || return σ
+    for id in eachindex(model.dm), ij in eachindex(s.ν)
+        s.ν[ij] < s.limit && (σ[ij, id] += neutrals[id].hydrogen * s.rayleigh[ij, 1])
+    end
+    σ
+end
+
 # the sources of opacity besides the table, without those that the table has (CHCTAB)
 withhold(::Nothing, sources) = sources
 withhold(s::TableSections, sources) = merge(NamedTuple(sources), NamedTuple(source => 0 for source in s.table.included))
@@ -294,4 +310,5 @@ withhold(s::TableSections, sources) = merge(NamedTuple(sources), NamedTuple(sour
 subset(::Nothing, points) = nothing
 subset(s::TableSections, points) = TableSections(OpacityTable(s.table.lnT, s.table.lnρ, s.ν[points],
                                                               s.table.lnκ[:, :, points], s.table.included),
-                                                 s.ν[points], s.w[points], s.rayleigh[points, :])
+                                                 s.ν[points], s.w[points], s.rayleigh[points, :],
+                                                 s.limit)

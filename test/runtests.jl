@@ -1599,6 +1599,14 @@ end
         @test scattering.J[end] ≈ B rtol = 1e-6
         @test_throws DimensionMismatch solve(Feautrier(), Angles(), ν, m, temp, ρ, ones(nd - 1), fill(B, nd), zeros(nd))
     end
+    @testset "flux from above the first point" begin
+        # u₀ is the change of q₀ with the optical depth above the first point, χ₁ m₁ / 2ρ₁
+        nd = 20
+        m, temp, ρ = exp10.(range(-1, 2, nd)), fill(1e4, nd), ones(nd)
+        field(χ₁) = solve(Feautrier(), Angles(), 1e15, m, temp, ρ, [χ₁; ones(nd - 1)], ones(nd), zeros(nd))
+        δ = 1e-5
+        @test field(1.0).u₀ ≈ (field(1 + δ).q₀ - field(1 - δ).q₀) / (2δ * m[1] / 2) rtol = 1e-6
+    end
     @testset "against TLUSTY" begin
         lines = filter(l -> !startswith(l, "#"), readlines(joinpath(REF, "hhe", "transfer.txt")))
         rows(tag) = [parse.(Float64, split(l)[2:end]) for l in lines if startswith(l, tag * " ")]
@@ -3650,6 +3658,11 @@ end
         @test all(in(freq.ν[1:freq.continuum]), StellarAtmospheres.sample(table; nfreqtable = kw.nfreqtable).ν)
         kept = StellarAtmospheres.sample(spec, atoms, table; kw..., keepopacity = 1)
         @test isempty(kept.treatment.background.table.included) && kept.ν == freq.ν
+        # the cross-sections at some of the frequencies take the opacity of the table at those
+        cross = StellarAtmospheres.tabulate(atoms, freq)
+        points = 1:7:length(freq)
+        χ = first(StellarAtmospheres.opacify(atoms, cross, theirs))
+        @test first(StellarAtmospheres.opacify(atoms, cross[points], theirs)) ≈ χ[points, :] rtol = 1e-12
     end
 
     @testset "against TLUSTY" begin
@@ -3703,6 +3716,67 @@ end
             @test maximum(abs.(c.model.elec ./ r.elec .- 1)) < 2e-4
             floor = 1e-6 .* maximum(r.popul; dims = 1)
             @test all(isapprox.(c.model.popul, r.popul; rtol = 1e-3, atol = 0) .| (abs.(c.model.popul .- r.popul) .< floor))
+        end
+    end
+end
+
+@testset "Complete linearization with an opacity table and a held structure" begin
+    S = StellarAtmospheres
+    case = joinpath(REF, "optab")
+    spec, kw = read(joinpath(case, "hnres.5"), Spec)                    # H⁻ and H explicit, the rest in the table
+    table = read(joinpath(case, "hmc.dat"), OpacityTable)
+    abund = compose(spec; dir = REF, kw...)
+    atoms = assemble(spec; dir = REF, kw...)
+    freq = S.sample(spec, atoms, table; kw...)
+    start = read(joinpath(case, "rybicki.7"), Model)
+    theirs = read(joinpath(case, "hnres.7"), Model)
+    solveit(; kwargs...) = converge(Feautrier(), spec, atoms, abund, start, freq; kw..., kwargs...)
+    held(m) = all(f -> isapprox(getfield(m, f), getfield(start, f); rtol = 1e-12), (:temp, :elec, :dens))
+    floor = 1e-10 .* maximum(theirs.popul; dims = 1)
+    agrees(m, rtol) = all(isapprox.(m.popul, theirs.popul; rtol, atol = 0) .| (theirs.popul .< floor))
+
+    @testset "against TLUSTY" begin
+        @test kw.fixmodel == 1 && kw.table == 1 && kw.molecules == 1
+        c = solveit()
+        @test c.converged && length(c.history) <= 12
+        @test all(isapprox(h.change, x; rtol = 6e-2) for (h, x) in zip(c.history, [0.107, 0.0374, 0.0142, 0.00548]))
+        @test held(c.model) && agrees(c.model, 1e-3)
+    end
+
+    @testset "corrected behaviour" begin
+        fixed = behaviour(() -> solveit(), Corrected())
+        @test fixed.converged && length(fixed.history) <= 10
+        @test held(fixed.model)
+    end
+
+    @testset "what does not take such a model" begin
+        @test_throws ArgumentError solveit(; fixmodel = 0)                  # the structure is not solved for
+        plain = compose(spec; dir = REF, kw..., molecules = 0)              # nor for levels in LTE
+        grid = S.sample(spec, atoms; kw..., table = 0)
+        @test_throws "in LTE" converge(Feautrier(), spec, atoms, plain, start, grid; kw..., fixmodel = 0, table = 0)
+        disk = first(read(joinpath(REF, "disk", "d1nl.5"), Spec))
+        @test_throws "disk" converge(Feautrier(), disk, atoms, abund, start, freq; kw...)
+    end
+
+    # TLUSTY's test case g55nres, with Mg and Ca explicit too: it takes the table of 115 MB and the data of TLUSTY
+    if haskey(ENV, "TLUSTY_FULL") && haskey(ENV, "TLUSTY_DATA")
+        @testset "test case g55nres of TLUSTY (TLUSTY_FULL)" begin
+            root = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
+            full, fkw = read(joinpath(case, "g55nres.5"), Spec)
+            opacities = read(joinpath(root, "data", "optab11_7hmc.dat"), OpacityTable)
+            composition = compose(full; dir = root, fkw...)
+            levels = assemble(full; dir = root, fkw...)
+            grid = S.sample(full, levels, opacities; fkw...)
+            initial = read(joinpath(case, "g55l.7"), Model)
+            c = converge(Feautrier(), full, levels, composition, initial, grid; fkw...)
+            r = read(joinpath(case, "g55nres.7"), Model)
+            @test c.converged && length(c.history) == 28
+            @test c.model.temp ≈ r.temp rtol = 1e-12
+            @test c.model.elec ≈ r.elec rtol = 1e-12
+            @test c.model.dens ≈ r.dens rtol = 1e-12
+            small = 1e-10 .* maximum(r.popul; dims = 1)
+            # all but Ca III at the surface
+            @test count(.!(isapprox.(c.model.popul, r.popul; rtol = 1e-3, atol = 0) .| (r.popul .< small))) <= 1
         end
     end
 end

@@ -47,11 +47,12 @@ linearize(atoms::Atoms) = sort!(unique!(Int[n for ion in atoms.ions for n in (io
 The groups of levels whose total populations are the linearization variables of a non-LTE model (`LEVSET` with
 `iflev = 0`): the levels of an ion that have the same group code in the data file (`IMODL < -100`) form one group, and
 every other level is a group of its own. Within a group the ratios of the populations stay fixed while the equations
-are linearized. Levels that are in LTE or follow another level are not implemented.
+are linearized. Levels that follow another level are not implemented, nor are levels in LTE that share their group.
 """
 function lump(atoms::Atoms)
-    any(l -> l.lte || !(l.group == 0 || l.group < SHARED_GROUP), atoms.levels) &&
-        throw(ArgumentError("the linearization of levels in LTE or following other levels is not implemented"))
+    any(l -> !(l.group == 0 || (l.group < SHARED_GROUP && !l.lte)), atoms.levels) &&
+        throw(ArgumentError(
+            "the linearization of levels that follow others, or in LTE within a group, is not implemented"))
     groups = Vector{Int}[]
     shared = Dict{Tuple{Int,Int},Int}()             # the group of an ion with a group code
     for (n, level) in enumerate(atoms.levels)

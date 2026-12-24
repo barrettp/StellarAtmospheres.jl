@@ -174,7 +174,12 @@ groups below this fraction of the atoms of their element do not count in the con
 after its absolute value; zero: never), `ngstart` and `ngstep` (the first iteration with Ng extrapolation, at least 4 or
 0 for none, and the interval to the next ones), `popzero` and, for the grey model, those of `solve(spec, …)`. Out of LTE
 also those of [`irradiate`](@ref) and [`populate`](@ref) and `zeroiter` (the iterations that choose the negligible
-levels). `ksng`, `ncorrection` and `ngformal` must keep their default behaviour. With [`Tlusty208`](@ref) no iteration after the 18th is
+levels). `ksng`, `ncorrection` and `ngformal` must keep their default behaviour.
+
+With `fixmodel > 0` (`ifixmo`) the total particle density, the temperature and the electron density stay those of the
+`model`, and only the radiation and the populations are iterated. Only then are molecules and an opacity table taken
+(`freq` as [`sample`](@ref)`(spec, atoms, table)` gives it, with its `table` keyword): the gas is composed once, from
+the `model`, and keeps that composition. With [`Tlusty208`](@ref) no iteration after the 18th is
 complete because of the extrapolation schedule.
 """
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model{T},
@@ -184,8 +189,10 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   limitglobal::Real = 10.0, limittemp::Real = 1.25, limitdensity::Real = 10.0, popzero::Real = 1e-20,
                   popzch::Real = 1e-15, zeroiter::Integer = 1, nλ::Integer = 2, Δmaxtemp::Real = 0.01,
                   nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0,
-                  profiles::Union{Nothing,LineProfiles} = nothing, kw...) where {T}
-    admit(abund, model.temp)
+                  profiles::Union{Nothing,LineProfiles} = nothing, fixmodel::Integer = 0, table::Integer = 0,
+                  kw...) where {T}
+    vet(freq, atoms, table)
+    hold(spec, atoms, abund, model, freq; fixmodel)
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
     ksng == 0 || throw(ArgumentError("only the extrapolation of all variables (ksng = 0) is implemented"))
@@ -196,7 +203,14 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ, nλtemp = $nλtemp"))
     spec.lte || ngformal <= 0 || max(nλ, nλtemp) < ngformal ||
         throw(ArgumentError("the acceleration of the Λ iterations (iacpp) is not implemented"))
-    exclude(freq)
+    # With the structure held, TLUSTY composes the gas with molecules once, from the model that the iterations start
+    # from, and keeps that composition (INPMOD; MOLEQ stores no later one).
+    composition = abund.molecules == 0 ? nothing :
+                  acquire(behaviour(), track(spec, T), abund, atoms, model; conserve = conserves(behaviour(), 1))
+    composition === nothing || (abund = composition.abund)
+    # a model without populations starts from those of LTE, as TLUSTY reads it (INPMOD)
+    size(model.popul, 1) == length(atoms.levels) ||
+        (model = strand(behaviour(), track(spec, T), atoms, occupy(atoms, abund, model; bergfc, popzero)))
     grid, held, iron = arrange(profiles, method, spec, atoms, abund, model, freq; bergfc, kw...)
     iron = Ref{Any}(iron)               # the cross-sections of the iron lines, held between renewals
     b = behaviour()
@@ -215,13 +229,13 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                (; reused, kept = !reused && (ngstart == 0 || i < ngstart), zeroing = i <= zeroiter))
     relax(model, p, loops) =
         relax!(s, method, spec, atoms, abund, model, grid; kw..., profiles = held, iron = iron[], loops, p..., popzero,
-               bergfc)
+               bergfc, composition)
     # reused: TLUSTY then takes the opacities of the formal solutions, whose electron scattering is Thomson's, and not
     # those of the derivatives (ALISK2 in place of ALIST2)
     left = (;)                          # what the last linearization leaves for the next
     linear(model, p, reused, i) =
         linearize(method, spec, atoms, abund, model, grid; kw..., left..., profiles = held, iron = iron[], bergfc, forms, reused,
-                  iteration = i, scattering = reused ? Corrected() : b,
+                  iteration = i, scattering = reused ? Corrected() : b, fixmodel, composition,
                   configure(s; p.kept, p.zeroing, popzero)...)
     remake(model, ψ, l) = rebuild(s, model, atoms, abund, ψ, length(l.equilibrium.points) + 1, groups;
                                   zd = elevate(spec.object, model, ψ), limitdensity, bergfc, popzero)
@@ -230,7 +244,8 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         p = plan(i)
         extrapolated = isaccelerated(i; ngstart, ngstep) && length(past) >= 3
         model = relax(model, p, loops)
-        i == 1 && (forms = divide(s, method, spec, atoms, abund, grid; kw..., profiles = held, iron = iron[], bergfc))
+        i == 1 && (forms = divide(s, method, spec, atoms, abund, grid; kw..., profiles = held, iron = iron[], bergfc,
+                                  composition))
         if extrapolated
             # TLUSTY extrapolates from the variables of the formal solutions, before it forms the sums
             l = linear(model, p, true, i)
@@ -281,7 +296,8 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         model = settle(spec.object, model, () -> linear(model, plan(next), true, next))
     end
 
-    radiation = solve(method, spec, atoms, model, grid; kw..., profiles = held, iron = iron[], abund, bergfc)
+    radiation = solve(method, spec, atoms, model, grid; kw..., profiles = held, iron = iron[], abund, bergfc,
+                      composition)
     Convergence(model, radiation, history, converged)
 end
 

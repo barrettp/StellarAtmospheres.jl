@@ -273,5 +273,18 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
             b[row, d] = -sum(n -> pop[n], members)
         end
     end
+
+    # A level that its data file keeps in LTE has its Saha ratio to the ground level of the next ion for its equation,
+    # which neither the rates nor the radiation enter. The derivatives of the ratio by T and nₑ are not formed, so the
+    # structure must be held (`fixmodel`).
+    for ion in atoms.ions, n in ion.nfirst:ion.nlast
+        (atoms.levels[n].lte && !s.replaced[n, d] && !s.zeroed[n, d] && !empty[index[n]]) || continue
+        row = column(index[n])
+        ratio = ne * sbf[n] * wop[n]
+        M.B[row, :, d] .= 0
+        M.B[row, row, d] = 1
+        M.B[row, column(index[ion.nnext]), d] = -ratio * share(ion.nnext)
+        b[row, d] = ratio * held[ion.nnext] - held[n]
+    end
     nothing
 end

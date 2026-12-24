@@ -70,6 +70,7 @@ vectors.
 - `fH`, `fHlower`: the factors H/J at the surface and at the lower boundary (`FH`, `FHD`)
 - `H`: Eddington flux at the surface (`FLUX`)
 - `q₀`: flux weight of the radiation that leaves above the first point, H = fH J₁ - q₀ S₁ (`Q0`)
+- `u₀`: the change of `q₀` with the optical depth above the first point (`U0`)
 """
 struct Radiation{A<:AbstractArray,B}
     J::A
@@ -79,6 +80,7 @@ struct Radiation{A<:AbstractArray,B}
     fHlower::B
     H::B
     q₀::B
+    u₀::B
 end
 
 Base.show(io::IO, r::Radiation{<:AbstractVector}) = print(io, "Radiation(", length(r.J), " depths)")
@@ -175,7 +177,7 @@ function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::Abst
     all(v -> length(v) == nd, (T, ρ, χ, η, σ)) || throw(DimensionMismatch("all depth columns must have $nd points"))
     R = float(promote_type(eltype(χ), eltype(η), eltype(σ), eltype(m), eltype(T), eltype(ρ)))
     r = march(Val(nd), R, angles, ν, m, T, ρ, χ, η, σ, boundary)
-    Radiation(Vector(r.J), Vector(r.fK), Vector(r.Λ), r.fH, r.fHlower, r.H, r.q₀)
+    Radiation(Vector(r.J), Vector(r.fK), Vector(r.Λ), r.fH, r.fHlower, r.H, r.q₀, r.u₀)
 end
 
 # the depth columns as static vectors, whose length the compiler then knows
@@ -184,8 +186,8 @@ function march(::Val{ND}, ::Type{R}, angles::Angles, ν, m, T, ρ, χ, η, σ, b
     march(angles, ν, column(m), column(T), column(ρ), column(χ), column(η), column(σ), boundary)
 end
 
-# The solution at one frequency, without allocating: J, fK and Λ, static vectors over the depths, and fH, fHlower, H
-# and q₀
+# The solution at one frequency, without allocating: J, fK and Λ, static vectors over the depths, and fH, fHlower, H,
+# q₀ and u₀
 function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, ρ::SVector{ND,R}, χ::SVector{ND,R},
                η::SVector{ND,R}, σ::SVector{ND,R}, boundary::Boundary) where {N,ND,R}
     μ, w = angles.μ, angles.w
@@ -207,6 +209,7 @@ function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, 
     half = Δτ[1] / 2
     P = 1 .- exp.(-τ₀ ./ μ)
     q₀ = sum(P .* μ .* w)                       # flux weight of the radiation that leaves above the first point
+    u₀ = sum((1 .- P) .* w)
     c = half ./ μ .+ P
     B = (-ε[1] .* w') .* c .+ zero(unit) + Diagonal(μ ./ Δτ[1] .+ 1 .+ half ./ μ)
     F = lu(B)
@@ -272,7 +275,7 @@ function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, 
         e = a[id] / (b[id] - c′[id] * e)
     end
     H = fH * J[1] - source[1] * q₀
-    (; J = SVector(J), fK = SVector(fK), Λ = SVector(Λ), fH, fHlower, H, q₀)
+    (; J = SVector(J), fK = SVector(fK), Λ = SVector(Λ), fH, fHlower, H, q₀, u₀)
 end
 
 """
@@ -288,7 +291,7 @@ function solve(::Feautrier, angles::Angles, ν::AbstractVector, m::AbstractVecto
     length(T) == length(ρ) == nd || throw(DimensionMismatch("all depth columns must have $nd points"))
     size(χ) == size(η) == size(σ) == (nν, nd) || throw(DimensionMismatch("expected $nν frequencies at $nd depths"))
     J, fK, Λ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
-    r = Radiation(J, fK, Λ, zeros(nν), zeros(nν), zeros(nν), zeros(nν))
+    r = Radiation(J, fK, Λ, zeros(nν), zeros(nν), zeros(nν), zeros(nν), zeros(nν))
     R = float(promote_type(eltype(χ), eltype(η), eltype(σ), eltype(m), eltype(T), eltype(ρ)))
     march!(r, Val(nd), R, angles, ν, m, T, ρ, χ, η, σ, boundary)
 end
@@ -315,7 +318,7 @@ function march!(r::Radiation, points::AbstractUnitRange{<:Integer}, angles::Angl
         for id in 1:ND
             r.J[ij, id], r.fK[ij, id], r.Λ[ij, id] = f.J[id], f.fK[id], f.Λ[id]
         end
-        r.fH[ij], r.fHlower[ij], r.H[ij], r.q₀[ij] = f.fH, f.fHlower, f.H, f.q₀
+        r.fH[ij], r.fHlower[ij], r.H[ij], r.q₀[ij], r.u₀[ij] = f.fH, f.fHlower, f.H, f.q₀, f.u₀
     end
     r
 end
@@ -366,23 +369,36 @@ function supply(::Nothing, spec::Spec, atoms::Atoms, model::Model, freq::Frequen
     tabulate(spec, atoms, composed, model, freq; kw...)
 end
 
+# The sources of the opacity of a model, with those of cool gas if its `abund`ances have molecules, and the neutrals that
+# these take at each depth (nothing without molecules).
+supplement(::Nothing, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...) = sources, nothing
+
+function supplement(abund::Abundances, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...)
+    abund.molecules > 0 || return sources, nothing
+    composition = react!(Composition(abund; conserve = conserves(behaviour(), rybicki)), atoms, model)
+    supplement(composition, spec, atoms, model, sources; kw...)
+end
+
+# a composition that is held is taken as it is, whatever the model
+function supplement(c::Composition, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...)
+    c.abund.molecules > 0 || return sources, nothing
+    (; sources..., enable(spec.object; kw..., induced = c.abund.induced)...), c.neutrals
+end
+
 # the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with
 function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections, model::Model; nμ::Integer = 3,
                scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3, ali::Integer = 5, Trad::Real = 0.0,
                bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1,
                rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
                profiles::Union{Nothing,LineProfiles} = nothing, abund::Union{Nothing,Abundances} = nothing,
-               rybicki::Integer = 0, kw...)
+               rybicki::Integer = 0, composition::Union{Nothing,Composition} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
-    if abund !== nothing && abund.molecules > 0     # the molecules of the model take part in the opacity
-        composition = react!(Composition(abund; conserve = conserves(behaviour(), rybicki)), atoms, model)
-        sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...,
-                   neutrals = composition.neutrals)
-    end
+    gas = composition === nothing ? abund : composition
+    sources, neutrals = supplement(gas, spec, atoms, model, sources; rybicki, kw...)
 
     iron = spec.lte || profiles === nothing ? nothing : profiles.iron
-    χ, η, σ = opacify(atoms, table, model; profiles, iron, sources...)
+    χ, η, σ = opacify(atoms, table, model; profiles, iron, neutrals, sources...)
     boundary = bound(spec.object; kw...)
     solve(method, Angles(nμ), table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary), χ
 end

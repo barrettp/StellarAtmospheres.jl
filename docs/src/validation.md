@@ -59,6 +59,15 @@ table, takes 9 iterations as TLUSTY and agrees to 6e-6 in temperature. With `Cor
 in temperature at the surface, and the smaller one by 14%: its excerpt ends at 10 µm, beyond which TLUSTY takes an
 opacity of 1 cm²/g.
 
+With the structure held, the test case `g55nres` (the same atoms and table, `IFIXMO=1`) converges in 28 iterations as
+TLUSTY does. The structure is that of the starting model, and all but one of the 1585 populations above 1e-10 of the
+largest at their depth agree to 1e-3; the one is Ca III at the surface, by 1.1%. The largest changes of the first six
+iterations are TLUSTY's to 3 figures; the paths differ from the seventh on, after its first extrapolation. In TLUSTY the
+excited levels of hydrogen deep in the model keep an offset of 4e-4 through its complete iterations, which the port does
+not have and whose cause is not known, and the extrapolation takes it up. A smaller case in the tests, with H⁻ and H alone
+and the excerpt of the table, converges to the same populations within 6e-4, in 9 iterations in place of TLUSTY's 20.
+With `Corrected()` the full case converges in 16 iterations and its populations differ from TLUSTY's by up to 10%.
+
 ## Models and radiation
 
 | Part | Agreement |
