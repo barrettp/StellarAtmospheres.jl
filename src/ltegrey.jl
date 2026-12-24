@@ -85,7 +85,7 @@ end
 # frequencies of `freq` (OPACF0 and MEANOP). TLUSTY takes their occupation probabilities at the electron density of the
 # equation of state
 function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Real, popzero::Real, ffedge::Bool, cold,
-                  irsct::Integer, irsche::Integer, iophmi::Integer, iophem::Integer, ioph2p::Integer, kw...)
+                  irsct::Bool, irsche::Bool, iophmi::Bool, iophem::Bool, ioph2p::Bool, kw...)
     crosssections = tabulate(atoms, freq.ν)     # the same at all depths
     # the points of the mean. TLUSTY computes the profiles of the lines that have points there, but not their
     # populations, so that its grey model has no line opacity (OPACF0)
@@ -102,7 +102,8 @@ function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Rea
 end
 
 # that of an opacity table, over all its frequencies (MEANOPT)
-function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayleigh::Integer, rayleighHe::Integer,
+function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayleigh::Union{Nothing,Symbol},
+                  rayleighHe::Bool,
                   cold, kw...)
     c = Continuum(length(sections.table.ν))
     rayleighH2 = get(cold, :rayleighH2, 0)      # hot stars have no molecular sources
@@ -114,14 +115,14 @@ function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayle
 end
 
 # whether the opacities that are given go with `table` (IOPTAB)
-vet(freq::Frequencies, atoms::Atoms, table::Integer) = vet(freq.treatment, table)
-vet(::Treatment, table::Integer) = table == 0 || throw(ArgumentError(
-    "a model with an opacity table (ioptab ≠ 0) takes its TableSections, or frequencies from sample(spec, atoms, table)"))
-vet(::Explicit{<:TableSections}, table::Integer) = table >= 0 ||
-    throw(ArgumentError("frequencies with a table beside explicit levels take ioptab > 0"))
-function vet(::TableSections, atoms::Atoms, table::Integer)
-    table <= 0 ||
-        throw(ArgumentError("a table beside explicit levels (ioptab > 0) goes with sample(spec, atoms, table)"))
+vet(freq::Frequencies, atoms::Atoms, table) = vet(freq.treatment, table)
+vet(::Treatment, table) = table === nothing || throw(ArgumentError(
+    "a model with an opacity table (`table`) takes its TableSections, or frequencies from sample(spec, atoms, table)"))
+vet(::Explicit{<:TableSections}, table) = table === nothing || table === :hybrid ||
+    throw(ArgumentError("frequencies with a table beside explicit levels take table = :hybrid"))
+function vet(::TableSections, atoms::Atoms, table)
+    table !== :hybrid ||
+        throw(ArgumentError("a table beside explicit levels (table = :hybrid) goes with sample(spec, atoms, table)"))
     isempty(atoms.levels) || throw(ArgumentError("a model with a full opacity table has no explicit levels"))
 end
 
@@ -151,7 +152,8 @@ With `hmix0 > 0` the temperature of the convectively unstable layers is correcte
 
 The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `nd`, `greynd`, `τ₁`, `τₙ`, `depthmode`,
 `hmix`, `turbpressure`, `ξ`, `table`, `Trad`, `albedo`, `ionization0`, `radiationpressure`, `κR₀`, `nconv`, `logderivatives`,
-`entropy`, `δTderiv`, `δP`, `fixmass`, `popzero`, `bergfc`, `ifmoff`, `hminus`, `heminus`, `rayleighH`, `rayleighHe`, `h2plus`,
+`entropy`, `δTderiv`, `δP`, `updatemass`, `popzero`, `bergfc`, `ifmoff`, `hminus`, `heminus`, `rayleighH`,
+`rayleighHe`, `h2plus`,
 `topdepth`, `Tsurf`, `mltype`, `rybicki` and, with an opacity table, `rayleigh`. Other keywords are ignored, so
 `solve(spec, atoms, abund, freq; keywords...)` can be called with all the keywords of a keyword file. An explicit H⁻ ion
 in `spec` switches `hminus` off.
@@ -168,25 +170,30 @@ Not implemented: the depth scale `idgrey = 3`, external irradiation, models cool
 the limits of [`neutralize`](@ref) and [`absorb`](@ref), and opacity tables with explicit levels (`ioptab > 0`).
 """
 function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Union{Frequencies,TableSections};
-                 nd::Integer = 70, greynd::Integer = 0, τ₁::Real = 1e-7, τₙ::Real = 316.0, depthmode::Integer = 0,
-                 hmix::Real = -1.0, turbpressure::Integer = 1, ξ::Real = 0.0, table::Integer = 0, Trad::Real = 0.0,
-                 albedo::Real = 0.0, ionization0::Real = 1.0, radiationpressure::Integer = 1, κR₀::Real = 0.4,
-                 nconv::Integer = 0, logderivatives::Integer = 0, entropy::Integer = 1, δTderiv::Real = 0.01,
-                 δP::Real = 0.01, fixmass::Integer = 1, popzero::Real = 1e-20, bergfc::Real = 1.0, ifmoff::Integer = 0,
-                 hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
-                 h2plus::Integer = 1, rayleighH2::Integer = 1, h2minus::Integer = 1, ch::Integer = 1, oh::Integer = 1,
-                 ciah2h2::Integer = 1, ciah2he::Integer = 1, ciah2h::Integer = 1, ciahhe::Integer = 1,
-                 rybicki::Integer = 0, topdepth::Integer = 31, Tsurf::Real = 0.0, mltype::Integer = 1, rayleigh::Integer = 1,
+                 nd::Integer = 70, greynd::Integer = 0, τ₁::Real = 1e-7, τₙ::Real = 316.0,
+                 depthmode::Symbol = :rosseland,
+                 hmix::Real = -1.0, turbpressure::Bool = true, ξ::Real = 0.0, table::Union{Nothing,Symbol} = nothing,
+                 Trad::Real = 0.0,
+                 albedo::Real = 0.0, ionization0::Real = 1.0, radiationpressure::Bool = true, κR₀::Real = 0.4,
+                 nconv::Integer = 0, logderivatives::Bool = false, entropy::Bool = true, δTderiv::Real = 0.01,
+                 δP::Real = 0.01, updatemass::Bool = true, popzero::Real = 1e-20, bergfc::Real = 1.0,
+                 ifmoff::Bool = false,
+                 hminus::Bool = true, heminus::Bool = true, rayleighH::Bool = true, rayleighHe::Bool = true,
+                 h2plus::Bool = true, rayleighH2::Bool = true, h2minus::Bool = true, ch::Bool = true, oh::Bool = true,
+                 ciah2h2::Bool = true, ciah2he::Bool = true, ciah2h::Bool = true, ciahhe::Bool = true,
+                 rybicki::Union{Nothing,Symbol} = nothing, topdepth::Integer = 31, Tsurf::Real = 0.0,
+                 mltype::Symbol = :ml1, rayleigh::Union{Nothing,Symbol} = :analytic,
                  kw...) where {T}
     star = spec.object
-    hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
+    hasanion(spec) && (hminus = false)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
     aconml, bconml, cconml = mix(mltype)
     vturb = stir(ξ, turbpressure)              # of the turbulent pressure, which only the convective layers count
+    admit(:table, table); admit(:rayleigh, rayleigh); admit(:rybicki, rybicki); admit(:depthmode, depthmode)
     vet(freq, atoms, table)
     exclude(freq)
     Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
     idepth = depthmode
-    idepth == 3 && throw(ArgumentError("a given mass-depth scale (idgrey = 3) is not implemented"))
+    idepth === :columnmass && throw(ArgumentError("a given mass-depth scale (depthmode = :columnmass) is not implemented"))
 
     nd0 = nd
     nd = greynd == 0 ? nd0 : greynd
@@ -208,7 +215,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     tau0 = [dml0 + (i - 1) * dlgm for i in 1:nd]
     tau = exp.(tau0)
 
-    dprad = radiationpressure == 0 ? 0.0 : K.RADCON * t4
+    dprad = !radiationpressure ? 0.0 : K.RADCON * t4
     prad0 = dprad / EDDINGTON_FACTOR
     abros = κR₀
 
@@ -227,8 +234,8 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     warm = star.teff > NO_MOLECULES_TEFF
     cold = enable(star; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced = work.induced)
 
-    rosseland = appraise(freq, atoms, work; bergfc, popzero, ffedge = ifmoff > 0, cold, irsct = rayleighH,
-                         irsche = rayleighHe, iophmi = hminus, iophem = heminus, ioph2p = warm ? 0 : h2plus,
+    rosseland = appraise(freq, atoms, work; bergfc, popzero, ffedge = ifmoff, cold, irsct = rayleighH,
+                         irsche = rayleighHe, iophmi = hminus, iophem = heminus, ioph2p = !warm && h2plus,
                          rayleigh, rayleighHe)
 
     # The gas of one depth point at temperature Tm and total particle density N (ELDENS): the electron density `ne` of
@@ -306,7 +313,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
         flxto0 = K.SIG4P * t4
         deltr = zeros(nd)
         for id in 2:nd
-            deltr[id] = logderivatives == 0 ?
+            deltr[id] = !logderivatives ?
                 (temp[id] - temp[id-1]) / (ptotal[id] - ptotal[id-1]) * (ptotal[id] + ptotal[id-1]) / (temp[id] + temp[id-1]) :
                 log(temp[id] / temp[id-1]) / log(ptotal[id] / ptotal[id-1])
         end
@@ -334,12 +341,12 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
                     tm = temp[id-1]
                     Tk < 0 && (Tk = tm)
                     ptotm = ptotal[id-1]
-                    pt0 = logderivatives == 0 ? 0.5 * (ptot + ptotm) : sqrt(ptot * ptotm)
+                    pt0 = !logderivatives ? 0.5 * (ptot + ptotm) : sqrt(ptot * ptotm)
                     delr = deltr[id]
                     while true
                         j += 1
                         told = Tk
-                        if logderivatives == 0
+                        if !logderivatives
                             t0 = 0.5 * (Tk + tm)
                             pg0 = 0.5 * (pgas + pgm)
                             pr0 = 0.5 * (prad + pradm)
@@ -362,7 +369,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
                         prad = pradm + (tau[id] - tau[id-1]) * dprad * reff
                         pradt[id] = prad
                         pgas = ptot - prad - pturb
-                        if logderivatives == 0
+                        if !logderivatives
                             fac = delta0 * (ptot - ptotm) / (ptot + ptotm)
                             Tk = tm * (1 + fac) / (1 - fac)
                             Tk < tm && (Tk = tm)
@@ -395,7 +402,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
                     dens[id] = s.rho
                     abros = rosseland(id, Tk, s)
                     ptold = ptotal[id]
-                    if fixmass > 0
+                    if updatemass
                         dm[id] = id == 1 ? tau[1] / abros : dm[id-1] + (tau[id] - tau[id-1]) / 0.5 / (abrosd[id-1] + abros)
                         ptotal[id] = dm[id] * grav + prad0
                         pgs[id] = ptotal[id] - pradt[id] - dens[id] * vturb^2 / 2
@@ -419,11 +426,11 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     # part 3: interpolation to the depth scale of the following calculation
     tauf, taul, tau2 = τ₁, τₙ, τₙ - 1
     g = spec.grid
-    if idepth == 1
+    if idepth === :limits
         (g === nothing || g.mode != 1) && throw(ArgumentError("idgrey = 1 needs the depth record of the input file"))
         tauf, tau2, taul = g.values[1], g.values[2], g.values[3]
     end
-    if idepth <= 1
+    if idepth === :rosseland || idepth === :limits
         dml0 = log(tauf)
         if taul > 0
             dlgm = (log(tau2) - dml0) / (nd0 - 2)

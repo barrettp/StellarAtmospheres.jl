@@ -89,7 +89,7 @@ neutral(::Corrected, gas::Gas, id::Integer, protons::Real) = gas.hydrogen[id]
 # hydrogen atoms that broaden as much as all the neutral perturbers do (`VDWC`)
 function perturbers(spec::Spec, atoms::Atoms, model::Model; gas::Union{Nothing,Gas} = nothing, kw...)
     nd = length(model.dm)
-    composed = compose(spec; kw..., nd, irwin = 0)
+    composed = compose(spec; kw..., nd, irwin = false)
     n = gas === nothing ? [inventory(spec, composed, model, id) for id in 1:nd] : gas.atoms
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     broadening = map(1:nd) do id

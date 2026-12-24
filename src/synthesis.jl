@@ -177,9 +177,9 @@ function hydrogen(spec::Spec, c::Abundances, model::Model, id::Integer)
 end
 
 # the extinction, thermal emissivity and scattering coefficient of the continuum of the model, as Synspec has them
-function absorb(spec::Spec, atoms::Atoms, table::CrossSections, model::Model; ifmoff::Integer = 1, bergfc::Real = 1.0,
-                hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
-                h2plus::Integer = 1, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...)
+function absorb(spec::Spec, atoms::Atoms, table::CrossSections, model::Model; ifmoff::Bool = true, bergfc::Real = 1.0,
+                hminus::Bool = true, heminus::Bool = true, rayleighH::Bool = true, rayleighHe::Bool = true,
+                h2plus::Bool = true, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...)
     size(model.popul) == (length(atoms.levels), length(model.dm)) ||
         throw(ArgumentError("the model needs the populations of the $(length(atoms.levels)) levels of the atoms"))
     gas = equilibrate(spec, model; molecules, gas, kw...)
@@ -215,11 +215,11 @@ collide(::Corrected, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) 
 molecular!(χ, η, σ, ::Nothing, atoms, table, model; kw...) = nothing
 
 function molecular!(χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix, gas::Gas, atoms::Atoms,
-                    table::CrossSections, model::Model; rayleighH2::Integer = 1, h2minus::Integer = 1,
-                    ch::Integer = 1, oh::Integer = 1, ciah2h2::Integer = 1, ciah2he::Integer = 1,
-                    ciah2h::Integer = 1, ciahhe::Integer = 1, heminus::Integer = 1, rayleighHe::Integer = 1, kw...)
+                    table::CrossSections, model::Model; rayleighH2::Bool = true, h2minus::Bool = true,
+                    ch::Bool = true, oh::Bool = true, ciah2h2::Bool = true, ciah2he::Bool = true,
+                    ciah2h::Bool = true, ciahhe::Bool = true, heminus::Bool = true, rayleighHe::Bool = true, kw...)
     induced = gas.induced
-    induced === nothing && ciah2h2 + ciah2he + ciah2h + ciahhe > 0 &&
+    induced === nothing && (ciah2h2 || ciah2he || ciah2h || ciahhe) &&
         throw(ArgumentError("collision-induced absorption needs the tables: give `dir` with data/CIA_*.dat, or switch it off"))
     b = behaviour()::Union{Corrected,Tlusty208}
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
@@ -232,15 +232,15 @@ function molecular!(χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix, 
             # the cross sections of CH and OH as they are: Synspec leaves out the partition functions of ATLAS9
             emitted = ch * absorb(Corrected(), Methylidyne(), ν, T) * gas.ch[id] +
                       oh * absorb(Corrected(), Hydroxyl(), ν, T) * gas.oh[id]
-            heminus > 0 && more != 0 && (emitted += absorb(HeliumAnion(), ν, T, ne, more))
+            heminus && more != 0 && (emitted += absorb(HeliumAnion(), ν, T, ne, more))
             κ = emitted * stimulated(ν, T)
-            h2minus > 0 && (κ += absorb(MolecularAnion(), ν, T, ne, h2))
-            ciah2h2 > 0 && (κ += absorb(induced.h2h2, ν, T, h2, h2))
-            ciah2he > 0 && (κ += absorb(induced.h2he, ν, T, h2, He))
-            ciah2h > 0 && (κ += collide(b, induced.h2h, ν, T, h2, H))
-            ciahhe > 0 && (κ += absorb(induced.hhe, ν, T, H, He))
+            h2minus && (κ += absorb(MolecularAnion(), ν, T, ne, h2))
+            ciah2h2 && (κ += absorb(induced.h2h2, ν, T, h2, h2))
+            ciah2he && (κ += absorb(induced.h2he, ν, T, h2, He))
+            ciah2h && (κ += collide(b, induced.h2h, ν, T, h2, H))
+            ciahhe && (κ += absorb(induced.hhe, ν, T, H, He))
             scattered = rayleighH2 * h2 * table.rayleigh[ij, 3]
-            rayleighHe > 0 && (scattered += more * table.rayleigh[ij, 2])
+            rayleighHe && (scattered += more * table.rayleigh[ij, 2])
             χ[ij, id] += κ + scattered
             η[ij, id] += κ * thermalemission(ν, T)
             σ[ij, id] += scattered
@@ -253,13 +253,13 @@ end
 overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Behaviour, spec, atoms, table, model; kw...) = nothing
 
 function overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Tlusty208, spec::Spec, atoms::Atoms, table::CrossSections,
-                    model::Model; rayleighH::Integer = 1, abund::Union{Nothing,Abundances} = nothing,
+                    model::Model; rayleighH::Bool = true, abund::Union{Nothing,Abundances} = nothing,
                     gas::Union{Nothing,Gas} = nothing, kw...)
-    rayleighH > 0 || return nothing
+    rayleighH || return nothing
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ih === nothing && return nothing
     composed = gas !== nothing ? nothing :
-               abund === nothing ? compose(spec; kw..., nd = length(model.dm), irwin = 0) : abund
+               abund === nothing ? compose(spec; kw..., nd = length(model.dm), irwin = false) : abund
     ground = atoms.ions[ih].nfirst
     for id in eachindex(model.dm)
         nuclei = gas === nothing ? hydrogen(spec, composed, model, id) : gas.nuclei[id]
@@ -279,7 +279,7 @@ The emergent continuum of the `model` of a star at the vacuum wavelengths `λ` (
 are those of the `model`, whose populations give the opacity; other methods of `synthesize` add lines. At each
 wavelength the mean intensity is found with [`Hermite`](@ref) and the emergent flux with [`Discontinuous`](@ref).
 
-The free-free absorption takes the levels above the explicit ones of each ion with it (`ifmoff = 1`, as Synspec has
+The free-free absorption takes the levels above the explicit ones of each ion with it (`ifmoff = true`, as Synspec has
 it). The other keywords of the opacity are those of `NSTPAR`: `nμ`, `bergfc`, `hminus`, `heminus`, `rayleighH`,
 `rayleighHe` and `h2plus`; other keywords are ignored. With [`Tlusty208`](@ref) the Rayleigh scattering of hydrogen
 counts the protons too, as Synspec does.

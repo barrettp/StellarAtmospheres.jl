@@ -97,7 +97,7 @@ struct Atoms{T<:Real}
     levels::Vector{Level{T}}
     transitions::Vector{Transition{T}}
     ihydpr::Int
-    irwin::Int                                 # IIRWIN
+    irwin::Bool                                # IIRWIN
     irwintable::Union{Nothing,IrwinTable}      # the Irwin table, if its data file was found
     iron::Dict{Int,IronData{T}}
 end
@@ -142,8 +142,8 @@ function fuse(nlow::Integer, njm1::Integer)
 end
 
 # The profile of an active classical line after the keywords have been applied (second half of RDATA).
-function resample(p::Sampling{I,T}, profile::Profile, exact::Bool, local_lower::Integer, ioptab::Integer,
-                  hydrogen::Bool) where {I,T}
+function resample(p::Sampling{I,T}, profile::Profile, exact::Bool, local_lower::Integer,
+                  table::Union{Nothing,Symbol}, hydrogen::Bool) where {I,T}
     varying, scheme, nν, xmax = p.varying, p.scheme, p.nν, p.xmax
     if profile isa Voigt && profile.damping !== nothing
         g = profile.damping
@@ -152,11 +152,11 @@ function resample(p::Sampling{I,T}, profile::Profile, exact::Bool, local_lower::
         s₁ = g.stark[1] < 0 ? exp(ln10 * g.stark[1]) : g.stark[1]
         profile = Voigt(Damping(Γnat, (s₁, g.stark[2], g.stark[3]), g.ΓvdW))
     end
-    if ioptab > 0 && profile isa Voigt && !exact
+    if table === :hybrid && profile isa Voigt && !exact
         nν = max(nν, 25)
         xmax < 4000 && (xmax = T(4000))
     end
-    if ioptab > 0 && profile isa Doppler && !hydrogen
+    if table === :hybrid && profile isa Doppler && !hydrogen
         profile = Voigt(Damping(zero(T), zero(T), zero(T), zero(T), one(T)))
         varying = true
         scheme = 3
@@ -186,7 +186,7 @@ end
 Build the explicit atomic model of `spec`: read the data file of every explicit ion (paths in the ion table are
 relative to `dir`), number the levels and transitions, and apply the option-dependent rules of `RDATA`: the
 level energy units and defaults, the frequency window (`frlmin`, `frlmax`) and the lowest line level (`ilvlin`)
-that switch lines off, the hydrogen-line profile modes (`ihydpr`), the opacity-table treatment (`ioptab`),
+that switch lines off, the hydrogen-line profile modes (`ihydpr`), the opacity-table treatment (`table`),
 the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the hydrogen continua.
 
 `hydrogenprofile = :lemke` gives the lines of hydrogen from the levels 1 to 4 the tabulated profiles of Lemke, and
@@ -195,10 +195,13 @@ each line keeps the profile of its data file.
 
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, the `Teff` of its annulus.
 """
-function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Integer = 0, sampling::Integer = 0,
-               hydrogenprofile::Union{Nothing,Symbol} = nothing, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
-               νlmin::Real = 1e13, νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Integer = 1, irwintable::Integer = 1, kw...)
-    sampling = spec.ltgrey ? 0 : sampling                     # NSTPAR: no opacity sampling for the LTE-grey model
+function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Union{Nothing,Symbol} = nothing,
+                  sampling::Union{Nothing,Symbol} = nothing,
+                  hydrogenprofile::Union{Nothing,Symbol} = nothing, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
+               νlmin::Real = 1e13, νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Bool = true,
+               irwintable::Symbol = :improved, kw...)
+    admit(:table, table); admit(:sampling, sampling)
+    sampling = spec.ltgrey ? nothing : sampling                     # NSTPAR: no opacity sampling for the LTE-grey model
     frlmin = scale(νlmin, FREQUENCY_UNIT_LINE)
     frlmax = scale(νlmax, FREQUENCY_UNIT_CONTINUUM)
     frlmax == 0 && (frlmax = max(FREQUENCY_UNIT_TEFF * νlinemax * foresee(behaviour(), spec.object), FREQUENCY_LYMAN))
@@ -247,7 +250,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 throw(ArgumentError("$(ion.file) has pre-calculated cross-sections (IBF 50 to 99) and needs a file of them"))
             ad = attach(ad, joinpath(dir, ion.extra.bfcs))
         end
-        if sampling >= 1 && ion.extra isa ODFSpec && ion.ilvlin < ion.nlevels      # the ions of IROSET
+        if sampling !== nothing && ion.extra isa ODFSpec && ion.ilvlin < ion.nlevels      # the ions of IROSET
             ad.bands === nothing && throw(ArgumentError("$(ion.file) has no energy bands of the iron superlevels"))
             iron[k] = read(joinpath(dir, ion.extra.file1), joinpath(dir, ion.extra.file2), IronData; bands = ad.bands)
         end
@@ -259,7 +262,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
             l.mode isa MergedLevel && j != ion.nlevels &&
                 throw(ArgumentError("level $j of $(ion.file) is merged but is not the last level"))
             n, lte = quantize(l, j)
-            mode = sampling == 0 && l.mode isa Superlevel ? nothing : l.mode
+            mode = sampling === nothing && l.mode isa Superlevel ? nothing : l.mode
             e = measure(LevelData(l.E, l.g, l.n, l.label, mode, l.group), j, il.iz)
             group, guide = l.group, 0
             if group > 100
@@ -356,7 +359,7 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
                 off && (mode = 0)
             elseif abs(mode) == 3 || abs(mode) == 4
                 # without opacity sampling these lines have the points of the ODF files of the ion (`ODFSET`), if it has any
-                bare = sampling == 0 && !(ion.extra isa ODFSpec && ion.extra.inodf1 > 0)
+                bare = sampling === nothing && !(ion.extra isa ODFSpec && ion.extra.inodf1 > 0)
                 (off || bare) && (mode = 0)
             else
                 p = ld.sampling::Sampling{Int,Float64}
@@ -415,5 +418,5 @@ function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table
 
     ihydpr = ihydp0 == 1 ? 21 : ihydpr == 2 ? 22 : ihydpr
     Atoms{Float64}(ions, [l === nothing ? error("level of an ion is missing") : l for l in levs], transitions, ihydpr,
-                   irwin, irwin > 0 ? select(dir, irwintable) : nothing, iron)
+                   irwin, irwin ? select(dir, irwintable) : nothing, iron)
 end

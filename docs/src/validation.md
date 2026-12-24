@@ -226,7 +226,7 @@ linearization diverges with molecules at both temperatures. With `Corrected()` t
 the star to 0.3% and differs from TLUSTY's by up to 0.5% in the temperature of the upper 30 depths, and by up to 80% in
 their density, which has the mean mass of the molecules.
 
-The LTE model of the B star with the sampled lines of iron (`ispodf = 1`) takes 21 iterations as TLUSTY, with the same
+The LTE model of the B star with the sampled lines of iron (`sampling = :opacity`) takes 21 iterations as TLUSTY, with the same
 change at each, among them the rises after the cross-sections are made again (TLUSTY does this after iterations 7, 11 and
 15 if the temperature changed by more than `Δmaxtemp` since the last time), and agrees to 4e-7 in temperature, densities
 and mass, and 3e-6 in the populations. The made-up Fe III takes 23 iterations and agrees to 4e-7.

@@ -127,15 +127,17 @@ function partition(t::IrwinTable, atom::Integer, stage::Integer, T::Real)
 end
 
 const IRWIN_CACHE = Dict{String,IrwinTable}()
+const IRWIN_FILES = (original = "irwin_orig.dat", improved = "irwin_bc.dat")
 
 """
     select(dir, irwtab) -> Union{IrwinTable,Nothing}
 
-The Irwin table of the data file `data/irwin_orig.dat` (`irwtab == 0`) or `data/irwin_bc.dat` in the directory
+The Irwin table of the data file `data/irwin_orig.dat` (`irwtab = :original`) or `data/irwin_bc.dat` (`:improved`) in
+the directory
 `dir`, or `nothing` if the file does not exist. Tables are cached by path.
 """
-function select(dir::AbstractString, irwtab::Integer)
-    path = abspath(joinpath(dir, "data", irwtab == 0 ? "irwin_orig.dat" : "irwin_bc.dat"))
+function select(dir::AbstractString, irwtab::Symbol)
+    path = abspath(joinpath(dir, "data", IRWIN_FILES[admit(:irwintable, irwtab)]))
     isfile(path) || return nothing
     get!(() -> read(path, IrwinTable), IRWIN_CACHE, path)
 end

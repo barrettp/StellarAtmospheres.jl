@@ -98,7 +98,8 @@ end
 The radiative rates of all transitions at all depths of the `model`, matrices (transition, depth), in the radiation
 field that its populations give (subroutine `RATSP1`). The rates are preconditioned with the diagonal approximate
 lambda operator `Λ*` (Rybicki and Hummer 1991): the part of the radiation that a level's own populations emit on the
-spot is taken out of both directions, which speeds up the iteration with [`populate`](@ref). `precond = 0` gives the
+spot is taken out of both directions, which speeds up the iteration with [`populate`](@ref). `precond = nothing` gives
+the
 rates of the radiation field as it is (`RATES1`).
 
 The continua of the explicit atoms have rates, and the lines that have points on the grid. Lines without points are in
@@ -113,11 +114,13 @@ The keywords are those of [`solve`](@ref)`(Feautrier(), spec, …)`, `previous`,
 The extinction of the preconditioning includes electron scattering, as TLUSTY requires with `ilmcor = 3`, whatever
 its `ilpsct` says. Other keywords are ignored.
 """
-function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; precond::Integer = 1,
-                   bergfc::Real = 1.0, previous::Union{Nothing,Rates} = nothing, bfinterp::Integer = 1,
+function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model,
+                   freq::Frequencies; precond::Union{Nothing,Symbol} = :diagonal,
+                   bergfc::Real = 1.0, previous::Union{Nothing,Rates} = nothing, bfinterp::Bool = true,
                    profiles::Union{Nothing,LineProfiles} = nothing, popzero2::Real = 1e-20,
                    zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, kw...)
-    precond in (0, 1) || throw(ArgumentError("preconditioning ifprec = $precond is not implemented"))
+    precond === nothing || precond === :diagonal ||
+        throw(ArgumentError("preconditioning precond = :$precond is not implemented"))
 
     shapes = supply(profiles, spec, atoms, model, freq; bergfc, kw...)     # not reassigned: the tasks take it
     table = tabulate(atoms, freq; bfinterp)
@@ -137,7 +140,7 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, fr
         hkt1 = hk * (1 / T)
         for ij in eachindex(ν)
             x[ij] = exp(-hkt1 * ν[ij])
-            Λ[ij] = precond == 0 ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
+            Λ[ij] = precond === nothing ? 0.0 : radiation.Λ[ij, id] / χ[ij, id]
         end
         gather!(view(up, :, id), view(down, :, id), atoms, table, shapes, id, d, view(radiation.J, :, id), Λ, B, x,
                 w₀; bergfc)

@@ -1,4 +1,4 @@
-# Opacity sampling (ispodf ≥ 1): one frequency grid, fine around the lines and coarse elsewhere, at whose points the
+# Opacity sampling (`sampling`): one frequency grid, fine around the lines and coarse elsewhere, at whose points the
 # opacities of all the lines that reach them are added (subroutine INIFRS of TLUSTY).
 
 const SAMPLING_CORE = 0.375          # the spacing near a line, in Doppler widths of its element
@@ -148,7 +148,7 @@ end
 
 # The points at which the continuum cross-sections are evaluated (IFREQB): those of the high-frequency tail, points
 # around each edge and, between the edges, points no farther apart than the coarse spacing. Also sets `level`, the point
-# just above the edge of each level. With `sampling > 1` every point that is not `covered` by a line is one too.
+# just above the edge of each level. With `sampling = :dense` every point that is not `covered` by a line is one too.
 function thin!(level::AbstractVector{<:Integer}, ν::AbstractVector, covered::AbstractVector{Bool}, edges::AbstractVector,
                ens::AbstractVector{<:Integer}, tail::Integer, step::AbstractVector, natom::Integer, νstart::Real,
                νcoarse::Real, νmin::Real)
@@ -230,7 +230,7 @@ end
 
 """
     sample(Sampled, atoms, teff; νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, ξ = 0, tsnu = 0, vtnu = 0,
-           νlinemax = 4.5, νsamplemin = 3, Δνsample = 0.75, ielnu = 0, sampling = 1)
+           νlinemax = 4.5, νsamplemin = 3, Δνsample = 0.75, ielnu = 0, sampling = :opacity)
 
 The frequency grid of opacity sampling (`INIFRS`): a single set of points, on which all lines are sampled. Above the
 frequency `νlinemax * 1e11 * tsnu` (`tsnu = 0` means `teff`) it has Simpson's points around the edges. Below, the points
@@ -238,7 +238,8 @@ are equally spaced in `log ν` between the edges and the lines, at 0.375 Doppler
 24 such spacings from its centre, 20 times as far apart beyond that, and 50 Doppler widths of hydrogen apart where there
 is no line; below `3.28805e15 / νsamplemin²` the spacings near lines double and reach half as many spacings, and that
 between lines is five times as wide. The Doppler widths are those at `tsnu` with the velocity `vtnu` (0 means `ξ`). With
-`sampling = 1` and `Δνsample > 0`, lines of the last explicit element, or of element `ielnu`, set no spacing wider than
+`sampling = :opacity` and `Δνsample > 0`, lines of the last explicit element, or of element `ielnu`, set no spacing
+wider than
 `Δνsample` of their Doppler widths anywhere below `3.28805e15 / νsamplemin²`.
 
 A line reaches as far as its own points would in an explicit treatment, and not below the edge of its lower level; a
@@ -249,7 +250,7 @@ the files of Kurucz over the points of this grid.
 function sample(::Type{Sampled}, atoms::Atoms{T}, teff::Real; νmax::Real = 0.0, νmin::Real = 1e12, cνmax::Real = 2.0,
                 ntail::Integer = 21, Δνtail::Real = 0.25, ξ::Real = 0.0, tsnu::Real = 0.0, vtnu::Real = 0.0,
                 νlinemax::Real = 4.5, νsamplemin::Real = 3.0, Δνsample::Real = 0.75, ielnu::Integer = 0,
-                sampling::Integer = 1) where {T}
+                sampling::Union{Nothing,Symbol} = :opacity) where {T}
     levels, transitions = atoms.levels, atoms.transitions
     K = constants()
     elements = unique(i.atom for i in atoms.ions)
@@ -266,7 +267,7 @@ function sample(::Type{Sampled}, atoms::Atoms{T}, teff::Real; νmax::Real = 0.0,
     step = [narrow; SAMPLING_WING .* narrow; width(SAMPLING_SPACING, 1)]
     push!(step, SAMPLING_COARSE * step[end])
     floor = [fill(log(νstart), 2natom); log(νcoarse); log(νmin)]
-    if sampling == 1 && Δνsample > 0
+    if sampling === :opacity && Δνsample > 0
         push!(step, width(Δνsample, ielnu > 0 ? ielnu : elements[end]))
         push!(floor, log(νcoarse))
     else
@@ -290,7 +291,7 @@ function sample(::Type{Sampled}, atoms::Atoms{T}, teff::Real; νmax::Real = 0.0,
     level = zeros(Int, nlevel)
     n = length(ν)
     covered = trues(n)
-    if sampling > 1
+    if sampling === :dense
         fill!(covered, false)
         for (k, t) in enumerate(transitions)
             isline(t) && t.mode != 0 && top[k] > 0 && (covered[top[k]:stop[k]] .= true)

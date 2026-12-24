@@ -176,7 +176,7 @@ after its absolute value; zero: never), `ngstart` and `ngstep` (the first iterat
 also those of [`irradiate`](@ref) and [`populate`](@ref) and `zeroiter` (the iterations that choose the negligible
 levels). `ksng`, `ncorrection` and `ngformal` must keep their default behaviour.
 
-With `fixmodel > 0` (`ifixmo`) the total particle density, the temperature and the electron density stay those of the
+With `fixmodel = true` (`ifixmo`) the total particle density, the temperature and the electron density stay those of the
 `model`, and only the radiation and the populations are iterated. Only then are molecules and an opacity table taken
 (`freq` as [`sample`](@ref)`(spec, atoms, table)` gives it, with its `table` keyword): the gas is composed once, from
 the `model`, and keeps that composition. With [`Tlusty208`](@ref) no iteration after the 18th is
@@ -189,7 +189,8 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   limitglobal::Real = 10.0, limittemp::Real = 1.25, limitdensity::Real = 10.0, popzero::Real = 1e-20,
                   popzch::Real = 1e-15, zeroiter::Integer = 1, nλ::Integer = 2, Δmaxtemp::Real = 0.01,
                   nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0,
-                  profiles::Union{Nothing,LineProfiles} = nothing, fixmodel::Integer = 0, table::Integer = 0,
+                  profiles::Union{Nothing,LineProfiles} = nothing, fixmodel::Bool = false,
+                  table::Union{Nothing,Symbol} = nothing,
                   kw...) where {T}
     vet(freq, atoms, table)
     hold(spec, atoms, abund, model, freq; fixmodel)
@@ -303,7 +304,8 @@ end
 
 # The grid of the LTE model that starts a chain: TLUSTY has no opacity sampling for its LTE-grey run (NSTPAR)
 classical(freq::Frequencies{<:Real,<:Explicit}, spec::Spec, atoms::Atoms; kw...) = freq
-classical(::Frequencies{<:Real,Sampled}, spec::Spec, atoms::Atoms; kw...) = sample(spec, atoms; kw..., sampling = 0)
+classical(::Frequencies{<:Real,Sampled}, spec::Spec, atoms::Atoms; kw...) = sample(spec, atoms; kw...,
+    sampling = nothing)
 
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, freq::Frequencies; kw...)
     spec.lte || spec.ltgrey || isbalanced(atoms) ||

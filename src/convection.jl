@@ -87,16 +87,16 @@ displace(::Corrected, dift::Real, difp::Real) = difp
 displace(::Tlusty208, dift::Real, difp::Real) = dift
 
 """
-    differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = 1, anerel = 0)
+    differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = true, anerel = 0)
 
 The thermodynamic derivatives that the convective flux needs, by finite differences of [`evaluate`](@ref)
 (`TRMDER`): returns `(; heatcp, dlrdlt, grdadb, rho, anerel)`, the specific heat at constant pressure,
-`∂ln ρ/∂ln T` at constant total pressure, the adiabatic gradient and the density. `ifentr > 0` takes the
-adiabatic gradient from the entropy and `ifentr ≤ 0` from the internal energy. With the behaviour
+`∂ln ρ/∂ln T` at constant total pressure, the adiabatic gradient and the density. `ifentr = true` takes the
+adiabatic gradient from the entropy and `ifentr = false` from the internal energy. With the behaviour
 [`Tlusty208`](@ref) the lower pressure point of the difference quotient is displaced by `dift`, not by `difp`.
 """
 function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
-                   difp::Real = 0.01, ifentr::Integer = 1, anerel::Real = 0.0, pressures = nothing)
+                   difp::Real = 0.01, ifentr::Bool = true, anerel::Real = 0.0, pressures = nothing)
     molecules = molecular(c, T)         # at all the points of the difference quotients, as at T
     P = pg
     tt = (T * (1 + dift), T * (1 - dift), T, T, T)
@@ -120,7 +120,7 @@ function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real
     dpdt = tau < 50 ? 4 * prad / T * (1 - exp(-tau)) : 0.0
     dlrdlt = T / rho * (drdt - drdpg * dpdt)
     ptot = pg + prad
-    if ifentr <= 0
+    if !ifentr
         dedt = (ener[1] - ener[2]) / (2 * T * dift)
         dedpg = (ener[3] - ener[4]) / (2 * P * difp)
         heatcp = dedt - dedpg * dpdt - ptot / rho / rho * (drdt - drdpg * dpdt)

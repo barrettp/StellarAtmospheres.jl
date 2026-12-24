@@ -88,7 +88,7 @@ end
 """
     absorb(::Anion, ν, T, ne, ah) -> κ
 
-The H⁻ bound-free and free-free absorption coefficient (OPADD with `iophmi > 0`) for `ah` neutral hydrogen atoms
+The H⁻ bound-free and free-free absorption coefficient (OPADD with `iophmi`) for `ah` neutral hydrogen atoms
 per cm³, electron density `ne` and temperature `T` below 20000 K: the bound-free part follows from the
 Saha equation of the ion, `ne ah 1.0353e-16 T^-3/2 exp(8762.9 / T) σ`.
 """
@@ -100,7 +100,7 @@ end
 """
     absorb(::MolecularIon, ν, T, ah, ahp) -> κ
 
-The H₂⁺ bound-free and free-free absorption coefficient (`ioph2p > 0` in OPADD) for `ah` hydrogen atoms and `ahp`
+The H₂⁺ bound-free and free-free absorption coefficient (`ioph2p` in OPADD) for `ah` hydrogen atoms and `ahp`
 protons per cm³, with the fits of Bates (1951) after Kurucz. It only acts below 9000 K and 3.28e15 Hz.
 """
 function absorb(::MolecularIon, ν::Real, T::Real, ah::Real, ahp::Real)

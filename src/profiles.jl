@@ -398,21 +398,22 @@ function renew!(p::LineProfiles, spec::Spec, atoms::Atoms, abund::Abundances, mo
 end
 
 """
-    tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = 0, bergfc = 1) -> LineProfiles
+    tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = false, bergfc = 1) -> LineProfiles
 
 The profiles of the explicit lines of `model` at the points of `freq`, each at its own points and, interpolated in
 frequency, at the points of others within it. TLUSTY computes those of the classical lines once, from the model that the
 iterations start with, and those of the merged superlines again as the temperature changes. `ξ` is the microturbulent
 velocity, as in [`sample`](@ref), and `bergfc` that of the occupation probabilities. The classical profiles are those of
 Doppler, Voigt, the approximate Stark broadening and, for hydrogen, the tables of Lemke and of Tremblay & Bergeron
-([`StarkTable`](@ref)); quasi-molecular satellites (`quasi > 0`) are not implemented. The merged superlines of hydrogen have opacity distribution functions, which are zero
+([`StarkTable`](@ref)); quasi-molecular satellites (`quasi = true`) are not implemented. The merged superlines of
+hydrogen have opacity distribution functions, which are zero
 under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
 (`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
 temperature has changed. The lines of the iron-peak ions are those of `iron`, as [`blanket`](@ref) makes them.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
-                  quasi::Integer = 0, bergfc::Real = 1.0, iron = nothing, kw...)
-    quasi == 0 || throw(ArgumentError("quasi-molecular satellites (iquasi > 0) are not implemented"))
+                  quasi::Bool = false, bergfc::Real = 1.0, iron = nothing, kw...)
+    !quasi || throw(ArgumentError("quasi-molecular satellites (quasi = true) are not implemented"))
     run = prepare(spec, abund, model; ξ, bergfc)
     iron === nothing && (iron = blanket(spec, atoms, model, freq; ξ, kw...))       # the cross-sections of this model
     lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k])]
@@ -434,15 +435,15 @@ function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, fre
 end
 
 """
-    tabulate(atoms, freq; bfinterp = 1) -> CrossSections
+    tabulate(atoms, freq; bfinterp = true) -> CrossSections
 
 The cross-sections of the continua at the points of a frequency grid. At the points of lines TLUSTY does not evaluate them
-but interpolates linearly in frequency between the two neighbouring continuum points (`bfinterp > 0`, the keyword
+but interpolates linearly in frequency between the two neighbouring continuum points (`bfinterp = true`, the keyword
 `IBFINT`).
 """
-function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Integer = 1)
+function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Bool = true)
     table = shroud(tabulate(atoms, freq.ν), background(freq))
-    bfinterp > 0 || return table
+    bfinterp || return table
     at = nodes(freq)
     ν = view(freq.ν, at)
     for ij in 1:length(freq)

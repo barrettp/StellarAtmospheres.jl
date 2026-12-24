@@ -509,7 +509,7 @@ bound-free (with the dissolved fraction of the pseudo-continua and the merged le
 of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
 H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) and `iophmi` (H⁻ bound-free and
 free-free, `absorb(Anion(), …)`, below 20000 K only), `ioph2p` (H₂⁺, `absorb(MolecularIon(), …)`, below 9000 K). `ffedge = true` is
-`ifmoff > 0`. `lines = view(profiles, id)` adds the opacity of the lines of [`LineProfiles`](@ref) at the depth `id`, for a
+`ifmoff`. `lines = view(profiles, id)` adds the opacity of the lines of [`LineProfiles`](@ref) at the depth `id`, for a
 `table` of the same frequency grid.
 
 With the `neutrals` of an equilibrium with molecules, `rayleighH2` (`irsch2`, scattering by H₂), `h2minus`, `ch`, `oh`
@@ -536,10 +536,11 @@ stimulate!(::Nothing, ij, args...) = nothing
 # The opacity and emissivity of the layer at the frequencies `points` of the table, into the first elements of `c`.
 # The tally counts the frequencies from the first of `points`.
 function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::Layer,
-                points::AbstractUnitRange{<:Integer}; ffedge::Bool = false, bergfc::Real = 1.0, irsct::Integer = 1,
-                irsche::Integer = 0, iophmi::Integer = 0, iophem::Integer = 0, ioph2p::Integer = 0, rayleighH2::Integer = 0,
-                h2minus::Integer = 0, ch::Integer = 0, oh::Integer = 0, ciah2h2::Integer = 0, ciah2he::Integer = 0,
-                ciah2h::Integer = 0, ciahhe::Integer = 0, neutrals::Neutrals = Neutrals(),
+                points::AbstractUnitRange{<:Integer}; ffedge::Bool = false, bergfc::Real = 1.0, irsct::Bool = true,
+                irsche::Bool = false, iophmi::Bool = false, iophem::Bool = false, ioph2p::Bool = false,
+                rayleighH2::Bool = false,
+                h2minus::Bool = false, ch::Bool = false, oh::Bool = false, ciah2h2::Bool = false, ciah2he::Bool = false,
+                ciah2h::Bool = false, ciahhe::Bool = false, neutrals::Neutrals = Neutrals(),
                 induced::Union{Nothing,Collisions} = nothing)
     K = constants()
     hk, thomson = K.HK, K.THOMSON
@@ -572,9 +573,9 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
         fr = table.ν[ij]
         xkf = exp(-hkt1 * fr)
         ab0 = 0.0                                  # additional opacity that is also emitted (AB0 of OPADD)
-        iophmi > 0 && T < 20000 && (ab0 = absorb(Anion(), fr, T, ne, ah))
-        ioph2p > 0 && (ab0 += absorb(MolecularIon(), fr, T, ah, ahp))
-        if iophem > 0 && ahe != 0
+        iophmi && T < 20000 && (ab0 = absorb(Anion(), fr, T, ne, ah))
+        ioph2p && (ab0 += absorb(MolecularIon(), fr, T, ah, ahp))
+        if iophem && ahe != 0
             # He⁻ free-free, added to both absorption and emission (OPADD)
             fa, fb, fc = map(x -> x[1] + (x[2] + x[3] / fr) / fr, HEMINUS_FF)
             ab0 += (store(b, fa) * T + store(b, fb) + store(b, fc) / T) * ne * ahe
@@ -586,13 +587,13 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
             ab1 /= 1 - xkf
         end
         a, e = emit(tally, atoms, lines, populations, ij, i, abso[i] + ab0 + ab1, emis[i] + ab0 + ab1, fr, xkf, b)
-        if irsct != 0 && ah != 0
+        if irsct && ah != 0
             scat[i] = ah * table.rayleigh[ij, 1] + scat[i]
         end
-        if irsche != 0 && ahe != 0
+        if irsche && ahe != 0
             scat[i] += ahe * table.rayleigh[ij, 2]
         end
-        if rayleighH2 != 0 && neutrals.molecular
+        if rayleighH2 && neutrals.molecular
             scat[i] += neutrals.h2 * table.rayleigh[ij, 3]
         end
         abso[i] = a - e * xkf

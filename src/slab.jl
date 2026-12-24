@@ -213,8 +213,8 @@ function temper!(s::Slab, a::Annulus, gas::Medium, id::Integer, τ::Real, pass::
 end
 
 # the pressure and height of hydrostatic equilibrium with the present sound speeds, by Newton's method on the two-point
-# difference equations (HESOLV), and then, unless h2pluscons < 0, the electron density at fixed density
-function settle!(s::Slab, a::Annulus, gas::Medium; h2pluscons::Integer)
+# difference equations (HESOLV), and then, unless `h2pluscons = false`, the electron density at fixed density
+function settle!(s::Slab, a::Annulus, gas::Medium; h2pluscons::Bool)
     nd = length(s.dm)
     Q, dm, zd = a.gravity, s.dm, s.zd
     P = copy(s.ptotal)
@@ -274,7 +274,7 @@ function settle!(s::Slab, a::Annulus, gas::Medium; h2pluscons::Integer)
     end
     s.pgs .= s.pgs ./ s.ptotal .* P
     s.ptotal .= P
-    if h2pluscons >= 0
+    if h2pluscons
         s.anerel = s.elec[1] / (s.dens[1] / gas.abund.wmm[1] + s.elec[1])
         for id in 1:nd
             _, s.elec[id], s.anerel = neutralize(gas.abund, id, s.temp[id], Density(s.dens[id]), s.anerel)
@@ -386,21 +386,26 @@ The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): t
 `greynd`, `dm1`, `κR₀`, `κP₀`, `κPmin`, `ionization0`, `ntemp`, `Tdisk`, `h2pluscons`, `ξ`, `turbpressure`, `nμ`,
 `zsymmetry`, `popzero` and those of the opacity sources. Other keywords are ignored.
 
-Not implemented: convection, `dmfix ≠ 1`, `nnewd ≠ 0`, `nconv < 0`, depth scales other than `depthmode = 0`,
+Not implemented: convection, `dmfix = :surface`, `nnewd ≠ 0`, `nconv < 0`, depth scales other than `depthmode =
+:rosseland`,
 `dm1 ≤ 0`, external radiation and opacity tables. Line opacity does not enter the grey model.
 """
 function solve(spec::Spec{T,<:Disk}, atoms::Atoms, abund::Abundances, freq::Frequencies; nd::Integer = 70,
-               greynd::Integer = 0, depthmode::Integer = 0, dm1::Real = 1e-3, κR₀::Real = 0.4, κP₀::Real = 0.3,
-               κPmin::Real = 1e-5, ionization0::Real = 1.0, dmfix::Integer = 1, ntemp::Integer = 10, nnewd::Integer = 0,
-               nconv::Integer = 0, hmix::Real = -1.0, Tdisk::Real = 0.0, Wdil::Real = 0.0, h2pluscons::Integer = 0,
-               ξ::Real = 0.0, turbpressure::Integer = 1, table::Integer = 0, Trad::Real = 0.0, nμ::Integer = 3,
-               popzero::Real = 1e-20, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
-               heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1, kw...) where {T}
+               greynd::Integer = 0, depthmode::Symbol = :rosseland, dm1::Real = 1e-3, κR₀::Real = 0.4, κP₀::Real = 0.3,
+               κPmin::Real = 1e-5, ionization0::Real = 1.0, dmfix::Symbol = :effective, ntemp::Integer = 10,
+               nnewd::Integer = 0,
+               nconv::Integer = 0, hmix::Real = -1.0, Tdisk::Real = 0.0, Wdil::Real = 0.0, h2pluscons::Bool = true,
+               ξ::Real = 0.0, turbpressure::Bool = true, table::Union{Nothing,Symbol} = nothing, Trad::Real = 0.0,
+               nμ::Integer = 3,
+               popzero::Real = 1e-20, bergfc::Real = 1.0, ifmoff::Bool = false, hminus::Bool = true,
+               heminus::Bool = true, rayleighH::Bool = true, rayleighHe::Bool = true, h2plus::Bool = true,
+               kw...) where {T}
     !abund.molecules || throw(ArgumentError("molecules are implemented in the LTE-grey model of a star only"))
-    table == 0 || throw(ArgumentError("opacity tables (ioptab ≠ 0) are not implemented"))
+    table === nothing || throw(ArgumentError("opacity tables (`table`) are not implemented"))
     Trad == 0 && Wdil == 0 || throw(ArgumentError("external irradiation of a disk is not implemented"))
-    depthmode == 0 || throw(ArgumentError("only the depth scale of depthmode = 0 is implemented for disks"))
-    dmfix == 1 || throw(ArgumentError("only dmfix = 1, a given effective temperature, is implemented for disks"))
+    depthmode === :rosseland || throw(ArgumentError("only the depth scale of depthmode = :rosseland is implemented for disks"))
+    dmfix === :effective || throw(ArgumentError("only dmfix = :effective, a given effective temperature,
+        is implemented for disks"))
     dm1 > 0 || throw(ArgumentError("dm1 ≤ 0 is not implemented"))
     nnewd == 0 || throw(ArgumentError("nnewd ≠ 0 is not implemented"))
     nconv >= 0 || throw(ArgumentError("nconv < 0 is not implemented"))

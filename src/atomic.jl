@@ -523,14 +523,16 @@ function penetrate!(recs::Records, jup::Integer)
 end
 
 """
-    read(path_or_io, AtomicData; nlevels = nothing, ispodf = 0)
+    read(path_or_io, AtomicData; nlevels = nothing, ispodf = nothing)
 
 Read an ion data file. With `nlevels` only the first `nlevels` levels and the transitions among them are kept
 (the file may describe more levels than a run uses); records of other transitions are skipped, together with
-their continuation records. `ispodf >= 1` drops repeated ODF line records (|`mode`| 3 or 4) of the same level pair,
+their continuation records. Opacity sampling (`ispodf`) drops repeated ODF line records (|`mode`| 3 or 4) of the same
+level pair,
 as TLUSTY does when ODFs are used.
 """
-function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} = nothing, ispodf::Integer = 0)
+function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} = nothing,
+    ispodf::Union{Nothing,Symbol} = nothing)
     recs = Records(io; comments = false)
     recs.pos = 2                                   # the first record is a label
 
@@ -602,7 +604,7 @@ function Base.read(io::IO, ::Type{AtomicData}; nlevels::Union{Nothing,Integer} =
         t === nothing && break
         recs.pos += 1
         ii, jj, mode = t.ii, t.jj, t.mode
-        if ispodf >= 1
+        if ispodf !== nothing
             repeated = ii == iip && jj == jjp
             if repeated && abs(mode) in (3, 4)
                 collide!(recs, t.ncol)

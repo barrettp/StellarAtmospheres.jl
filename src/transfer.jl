@@ -167,7 +167,8 @@ on the surface. With `boundary = Semiinfinite()` the intensity at the bottom is 
 with [`Midplane`](@ref) the last point is the central plane of a disk.
 
 A first solution for the intensities at each of the `angles` gives the Eddington factors. A second one, for the mean
-intensity with these factors, has the scattered part of the first mean intensity in its source function (`ilmcor = 3`),
+intensity with these factors, has the scattered part of the first mean intensity in its source function (`λcorrection =
+:scattering`),
 and gives the approximate lambda operator.
 """
 function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::AbstractVector, ρ::AbstractVector,
@@ -325,18 +326,19 @@ end
 
 # the settings of the formal solution for which only one value is implemented
 function restrict(spec::Spec; scheme, lowerbc, λcorrection, ali, Trad)
-    scheme == 0 || throw(ArgumentError("only the Feautrier method (isplin = 0) is implemented"))
-    0 < lowerbc < 4 || throw(ArgumentError("lower boundary condition ibc = $lowerbc is not implemented"))
-    λcorrection == 3 || throw(ArgumentError("Λ* correction ilmcor = $λcorrection is not implemented"))
-    ali <= 5 || throw(ArgumentError("the tridiagonal approximate lambda operator (ifali ≥ 6) is not implemented"))
+    scheme === :feautrier || throw(ArgumentError("only the Feautrier method (scheme = :feautrier) is implemented"))
+    lowerbc in (:firstorder, :secondorder, :exact) ||
+        throw(ArgumentError("lower boundary condition lowerbc = :$lowerbc is not implemented"))
+    λcorrection === :scattering || throw(ArgumentError("Λ* correction λcorrection = :$λcorrection is not implemented"))
+    ali === :diagonal || throw(ArgumentError("only the diagonal approximate lambda operator (ali = :diagonal) is implemented"))
     Trad == 0 || throw(ArgumentError("external irradiation (trad ≠ 0) is not implemented"))
 end
 
 # the keywords of `absorb` for the model of `spec`
 function choose(spec::Spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
-    hasanion(spec) && (hminus = 0)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
-    (; ffedge = ifmoff > 0, bergfc, irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
-     ioph2p = foresee(behaviour(), spec.object) > 15000 ? 0 : h2plus)
+    hasanion(spec) && (hminus = false)             # an explicit H⁻ ion switches off the additional H⁻ opacity (INITIA)
+    (; ffedge = ifmoff, bergfc, irsct = rayleighH, irsche = rayleighHe, iophmi = hminus, iophem = heminus,
+     ioph2p = foresee(behaviour(), spec.object) <= 15000 && h2plus)
 end
 
 """
@@ -348,10 +350,12 @@ The matrices `J`, `fK` and `Λ` have a row for each frequency and a column for e
 
 The keywords are those of `NSTPAR`, by their Julia names ([`KEYWORDS`](@ref)): `nμ`, `scheme`, `lowerbc`,
 `λcorrection`, `ali`, `Trad`, `bergfc`, `ifmoff`, `hminus`, `heminus`, `rayleighH`, `rayleighHe`, `h2plus`, `bfinterp` and
-those of [`tabulate`](@ref) for the line profiles. Other keywords are ignored. Only the values of TLUSTY's formal solution by default are implemented: `scheme = 0`,
-`lowerbc` 1, 2 or 3, `λcorrection = 3`, a diagonal operator (`ali ≤ 5`) and no external radiation (`Trad = 0`).
+those of [`tabulate`](@ref) for the line profiles. Other keywords are ignored. Only the values of TLUSTY's formal
+solution by default are implemented: `scheme = :feautrier`,
+`lowerbc` `:firstorder`, `:secondorder` or `:exact`, `λcorrection = :scattering`, a diagonal operator (`ali =
+:diagonal`) and no external radiation (`Trad = 0`).
 """
-function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; bfinterp::Integer = 1,
+function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; bfinterp::Bool = true,
                profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     profiles = supply(profiles, spec, atoms, model, freq; kw...)
     first(trace(method, spec, atoms, tabulate(atoms, freq; bfinterp), model; profiles, kw...))
@@ -371,27 +375,31 @@ end
 
 # The sources of the opacity of a model, with those of cool gas if its `abund`ances have molecules, and the neutrals that
 # these take at each depth (nothing without molecules).
-supplement(::Nothing, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...) = sources, nothing
+supplement(::Nothing, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Union{Nothing,Symbol} = nothing,
+    kw...) = sources, nothing
 
-function supplement(abund::Abundances, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...)
+function supplement(abund::Abundances, spec::Spec, atoms::Atoms, model::Model,
+    sources; rybicki::Union{Nothing,Symbol} = nothing, kw...)
     abund.molecules || return sources, nothing
     composition = react!(Composition(abund; conserve = conserves(behaviour(), rybicki)), atoms, model)
     supplement(composition, spec, atoms, model, sources; kw...)
 end
 
 # a composition that is held is taken as it is, whatever the model
-function supplement(c::Composition, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...)
+function supplement(c::Composition, spec::Spec, atoms::Atoms, model::Model,
+    sources; rybicki::Union{Nothing,Symbol} = nothing, kw...)
     c.abund.molecules || return sources, nothing
     (; sources..., enable(spec.object; kw..., induced = c.abund.induced)...), c.neutrals
 end
 
 # the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with
 function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections, model::Model; nμ::Integer = 3,
-               scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3, ali::Integer = 5, Trad::Real = 0.0,
-               bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1,
-               rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
+               scheme::Symbol = :feautrier, lowerbc::Symbol = :exact, λcorrection::Union{Nothing,Symbol} = :scattering,
+               ali::Union{Nothing,Symbol} = :diagonal, Trad::Real = 0.0,
+               bergfc::Real = 1.0, ifmoff::Bool = false, hminus::Bool = true, heminus::Bool = true,
+               rayleighH::Bool = true, rayleighHe::Bool = true, h2plus::Bool = true,
                profiles::Union{Nothing,LineProfiles} = nothing, abund::Union{Nothing,Abundances} = nothing,
-               rybicki::Integer = 0, composition::Union{Nothing,Composition} = nothing, kw...)
+               rybicki::Union{Nothing,Symbol} = nothing, composition::Union{Nothing,Composition} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     gas = composition === nothing ? abund : composition

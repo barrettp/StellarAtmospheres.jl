@@ -112,7 +112,7 @@ function ionize(atom::Integer, stages::Integer, T::Real, ne::Real; table::Union{
     tln = log(T) * 1.5
     lowering = K.EH / (xmx * xmx) / (K.BOLTZMANN * T)
     u = MVector{SPECTRAL_STAGES,Float64}(undef)
-    irwin = table === nothing ? 0 : 1
+    irwin = table !== nothing
     u[1] = partition(atom, 1, T, ne, xmx; irwin, table)[1]
     ffi = zeros(MVector{SPECTRAL_STAGES,Float64})               # the ratio of the atoms of a stage and the one below
     dominant = 1

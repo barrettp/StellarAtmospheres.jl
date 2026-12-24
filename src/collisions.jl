@@ -255,7 +255,7 @@ function collide!(q, ::NegativeHydrogen, atoms::Atoms, ion::IonLevels, T, table;
 end
 
 function collide!(q, ::NeutralHydrogen, atoms::Atoms, ion::IonLevels, T, table; wnhint, hcollisions, kw...)
-    hcollisions == 0 ||
+    hcollisions === nothing ||
         throw(ArgumentError("hydrogen collision option $hcollisions is not ported: only 0, by the data file's codes"))
     T > HYDROGEN_HOT && throw(ArgumentError("hydrogen collisions above $HYDROGEN_HOT K are not ported"))
     K = constants()
@@ -462,7 +462,7 @@ function classify(ion::IonLevels)
 end
 
 """
-    collide(atoms, ne, T; bergfc = 1.0, hcollisions = 0, wnhint) -> Rates
+    collide(atoms, ne, T; bergfc = 1.0, hcollisions = nothing, wnhint) -> Rates
 
 Collisional rates of all transitions of the explicit atoms at electron density `ne` and temperature `T`: subroutine
 `COLIS`. H⁻, H I, He I and He II have formulas of their own. The ions of heavier elements take the general formula
@@ -473,7 +473,7 @@ rates and the hydrogen options `hcollisions` = 1 and 2 throw an `ArgumentError`.
 superlevels of the iron-peak ions (code 9) are those of the `iron` sections that [`blanket`](@ref) makes.
 `wnhint` are the occupation probabilities ([`occupy`](@ref)) of the merged levels.
 """
-function collide(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, hcollisions::Integer = 0,
+function collide(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, hcollisions::Union{Nothing,Symbol} = nothing,
                  wnhint::AbstractVector = first(occupy(ne, T; bergfc)), iron = nothing)
     table = Dict((t.lower, t.upper) => k for (k, t) in enumerate(atoms.transitions))
     q = zeros(length(atoms.transitions))

@@ -72,7 +72,7 @@ end
         @test length(KEYWORDS) == 236 && length(unique(k[2] for k in KEYWORDS)) == 236
         @test all(k -> k[4] isa k[3] && Base.isidentifier(string(k[2])), KEYWORDS)
         kw = parse(Keywords, "IFRYB=1,IFMOL=1,IHYDPR=2\nIPRINT=3, ITEK=40 IACC=40\nTAUDIV=1.e-2 CHMAX=1.D-5")
-        @test kw == (rybicki = 1, molecules = true, hydrogenprofile = :tremblay, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
+        @test kw == (rybicki = :simple, molecules = true, hydrogenprofile = :tremblay, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
         @test parse(Keywords, "") == (;) && parse(Keywords, "IPRINT=3") == (;)         # IPRINT is not a keyword; it is skipped with its value
         @test parse(Keywords, "ND=50 ND=60") == (nd = 60,)                      # the last value counts
         @test parse(Keywords, "TAUF=1e-9 ND") == (τ₁ = 1e-9,)                    # a word matches the leading characters of a keyword
@@ -84,10 +84,27 @@ end
         @test StellarAtmospheres.KEYWORD_INDEX[:ifryb] == StellarAtmospheres.KEYWORD_INDEX[:rybicki]
     end
 
+    @testset "Names for the numbers of a keyword file" begin
+        S = StellarAtmospheres
+        kw = parse(Keywords, "IOPTAB=-2, MLTYPE=2, ISPLIN=5, IOPHMI=0, IOPCH=2, ISPODF=3, IH2P=-1, IFRAYL=-1, IWINBL=2, ICHANG=-1")
+        @test kw == (table = :tabulated, mltype = :ml2, scheme = :dfe, hminus = false, ch = true, sampling = :dense,
+                     h2pluscons = false, rayleigh = :table, windblanketing = :irradiation, change = :detailed)
+        @test_throws ArgumentError parse(Keywords, "ISPLIN=4")
+        @test_throws ArgumentError parse(Keywords, "MODREF=-1")
+        @test_throws "rayleigh = :analytical is none of" S.admit(:rayleigh, :analytical)     # not taken for another name
+        @test_throws TypeError S.partition(1, 1, 12000.0, 1e14, 50.0; irwin = 1)           # nor a number for a switch
+        for name in (keys(S.KEYWORD_NAMES)..., keys(S.KEYWORD_NUMBERS)...)                  # each default is a name
+            @test S.KEYWORD_DEFAULTS[name] in S.choices(name)
+        end
+        for name in (S.KEYWORD_POSITIVE..., S.KEYWORD_NONZERO..., S.KEYWORD_UNSIGNED...)    # and each switch a Bool
+            @test S.KEYWORD_DEFAULTS[name] isa Bool
+        end
+    end
+
     @testset "Rules of NSTPAR" begin
         scale = StellarAtmospheres.scale
         @test scale(2.0, 1e15) == 2e15 && scale(3.0e15, 1e15) == 3e15 && scale(0.0, 1e15) == 0.0
-        @test StellarAtmospheres.mix(2) == (1.0, 2.0, 16.0) && StellarAtmospheres.mix(1) == (1 / 8, 1 / 2, 16.0)
+        @test StellarAtmospheres.mix(:ml2) == (1.0, 2.0, 16.0) && StellarAtmospheres.mix(:ml1) == (1 / 8, 1 / 2, 16.0)
     end
 
     @testset "Spec: hhe35 (H-He O star)" begin
@@ -115,8 +132,8 @@ end
         s, kw = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
         @test s.object == Star(10000.0, 8.0) && s.nfread == 200
         @test s.keywordfile == "cwd.flag"
-        @test (kw.rybicki, kw.molecules, kw.hydrogenprofile, kw.kantorovich, kw.ngstart) == (1, 1, :tremblay, 40, 40)
-        @test kw.hmix == 0.6 && kw.mltype == 2 && kw.τdiv == 1e-2
+        @test (kw.rybicki, kw.molecules, kw.hydrogenprofile, kw.kantorovich, kw.ngstart) == (:simple, true, :tremblay, 40, 40)
+        @test kw.hmix == 0.6 && kw.mltype === :ml2 && kw.τdiv == 1e-2
         @test [(l.nfirst, l.nlast, l.nnext) for l in tabulate(s)] == [(1, 16, 17)]
         @test_throws ArgumentError read(joinpath(REF, "cwd", "t100g80l.5"), Spec; dir = REF)  # keyword file not found
     end
@@ -135,7 +152,7 @@ end
         odf = [i for i in s.ions if i.extra isa ODFSpec]
         @test [i.label for i in odf] == ["Fe 2", "Fe 3", "Fe 4", "Fe 5"]
         @test odf[1].extra == ODFSpec(0, 0, "data/gf2601.gam", "data/gf2601.lin", "data/fe2p_14+11lev.rap")
-        @test (kw.nd, kw.sampling, kw.niter, kw.nλ) == (50, 1, 0, 3)
+        @test (kw.nd, kw.sampling, kw.niter, kw.nλ) == (50, :opacity, 0, 3)
     end
 
     @testset "Model files" begin
@@ -240,7 +257,7 @@ end
     all_ = read(IOBuffer(synthetic), AtomicData)
     @test (length(all_.levels), length(all_.continuum), length(all_.lines)) == (4, 4, 9)
     # repeated ODF line records are dropped when ODFs are used
-    @test length(read(IOBuffer(synthetic), AtomicData; nlevels = 3, ispodf = 1).lines) == 6
+    @test length(read(IOBuffer(synthetic), AtomicData; nlevels = 3, ispodf = :opacity).lines) == 6
 
     # level conventions
     @test measure(LevelData(0.0, 0.0, 0, "", nothing, 0), 2, 1) ≈ constants().EH / 4
@@ -289,7 +306,7 @@ end
     tab() = Tabular([0.0, 1.0], [0.5, 0.2])
     @test hash(tab()) == hash(tab()) && haskey(Dict(tab() => 1), tab())
     @test Peach(1.0, 2.0, 3.0, 0.0) != Henry(1.0, 2.0, 3.0, 0.0) && hash(Peach(1.0, 2.0, 3.0, 0.0)) != hash(Henry(1.0, 2.0, 3.0, 0.0))
-    m() = StellarAtmospheres.DepthGrid(1, [1.0, 2.0])
+    m() = StellarAtmospheres.DepthGrid(:limits, [1.0, 2.0])
     @test hash(m()) == hash(m()) && length(Set([m(), m()])) == 1
 end
 
@@ -362,24 +379,24 @@ end
 
         # wind blanketing
         s = input(star, "IWINBL=3", "0.1 0.2 0.3\n 2\n 1 5 0.9\n 7 8 0.8\n")
-        @test s.blanketing == WindBlanketing(3, Float64[], (0.1, 0.2, 0.3), [(1, 5, 0.9), (7, 8, 0.8)])
+        @test s.blanketing == WindBlanketing(:constants, Float64[], (0.1, 0.2, 0.3), [(1, 5, 0.9), (7, 8, 0.8)])
         @test_throws ArgumentError input(star, "IWINBL=1", "0.5 0.5 0.5\n")      # the number of frequencies is needed
         s = read(IOBuffer(replace(star, "''" => "'k'") * "0.5 0.6\n0.7\n"), Spec; dir = (write(joinpath(tmp, "k"), "IWINBL=2"); tmp), nfreq = 3).spec
-        @test s.blanketing == WindBlanketing(2, [0.5, 0.6, 0.7], (0.0, 0.0, 0.0), Tuple{Int,Int,Float64}[])
+        @test s.blanketing == WindBlanketing(:irradiation, [0.5, 0.6, 0.7], (0.0, 0.0, 0.0), Tuple{Int,Int,Float64}[])
         @test input(star, "IWINBL=3 TRAD=20000.", "0.1 0.2 0.3\n 0\n").blanketing === nothing   # irradiation turns it off
 
         # depth grid of the LTE-grey model
-        @test input(star, "IDGREY=1", "0.001 1000. 100.\n"; ltgrey = " T  T").grid == DepthGrid(1, [0.001, 1000.0, 100.0])
+        @test input(star, "IDGREY=1", "0.001 1000. 100.\n"; ltgrey = " T  T").grid == DepthGrid(:limits, [0.001, 1000.0, 100.0])
         s = input(star, "ND=4 IDGREY=2", "1e-3 1e-1 1. 10.\n"; ltgrey = " T  T")
-        @test s.grid == DepthGrid(2, [1e-3, 1e-1, 1.0, 10.0])
+        @test s.grid == DepthGrid(:depths, [1e-3, 1e-1, 1.0, 10.0])
         @test input(star, "IDGREY=3", ""; ltgrey = " T  T").grid === nothing
         @test input(star, "IDGREY=1", "0.001 1000. 100.\n").grid === nothing       # only LTGREY reads it
-        @test input(disk, "IDGREY=4", "1e-2\n").grid == DepthGrid(4, [1e-2])
-        @test input(disk, "IDGREY=6", "1e-3 5.\n").grid == DepthGrid(6, [1e-3, 5.0])
+        @test input(disk, "IDGREY=4", "1e-2\n").grid == DepthGrid(:bottom, [1e-2])
+        @test input(disk, "IDGREY=6", "1e-3 5.\n").grid == DepthGrid(:range, [1e-3, 5.0])
         @test input(disk, "IDGREY=1", "").grid === nothing
         # records are consumed in the order CHANGE, albedos, grid (the last needs LTGREY, the first does not)
         s = input(disk, "IWINBL=3 IDGREY=2", "0.1 0.2 0.3\n 1\n 1 2 0.5\n 1e-2\n")
-        @test s.blanketing.ranges == [(1, 2, 0.5)] && s.grid == DepthGrid(2, [1e-2])
+        @test s.blanketing.ranges == [(1, 2, 0.5)] && s.grid == DepthGrid(:depths, [1e-2])
     end
 
     # an explicit H- ion switches off the additional H- opacity
@@ -535,7 +552,7 @@ end
         @test partition(6, 8, 3e4, 1e14, 50.0) == (1.0, 0.0, 0.0)                # stage above the atomic number
         @test partition(8, 6, 15000.0, 1e14, 50.0)[1] == 2.0                     # O VI below 18000 K
         @test partition(26, 5, 3e4, 1e14, 50.0)[1] ≈ partition(Iron(), 5, 3e4, 1e14)[1]          # Fe V from the tables of Fischel and Sparks
-        @test_throws ArgumentError partition(1, 1, 12000.0, 1e14, 50.0; irwin = 1)
+        @test_throws ArgumentError partition(1, 1, 12000.0, 1e14, 50.0; irwin = true)
         @test_throws ArgumentError partition(40, 1, 3e4, 1e14, 50.0)
     end
     @testset "electron density against TLUSTY" begin
@@ -653,7 +670,7 @@ end
     @testset "errors" begin
         spec, kw = read(joinpath(dir, "cool.5"), Spec)
         @test_throws ArgumentError associate(compose(spec; dir = REF, kw..., molecules = false), 1, 5000.0, 1e15, 1e11)
-        @test_throws ArgumentError compose(spec; dir = REF, kw..., moltable = 0)
+        @test_throws ArgumentError compose(spec; dir = REF, kw..., moltable = :original)
         @test_throws DimensionMismatch associate(abund, 1, 5000.0, 1e15, 1e11; pressures = zeros(3))
     end
 end
@@ -677,7 +694,7 @@ end
             ν, T, ne, ah, ahe, h2, oh, ch, ray, h2m, sch, soh, h2h2, h2he, h2h, hhe = parse.(Float64, row)
             same(x, y) = isapprox(x, y; rtol = 1e-10, atol = 0)
             neutrals = Neutrals(0.0, 0.0, h2, oh, ch, true)
-            ab0, ab1 = StellarAtmospheres.cool(behaviour(), ν, T, ne, ah, ahe, neutrals, tables, 1, 1, 1, 1, 1, 1, 1)
+            ab0, ab1 = StellarAtmospheres.cool(behaviour(), ν, T, ne, ah, ahe, neutrals, tables, true, true, true, true, true, true, true)
             all((same(h2 * StellarAtmospheres.store(behaviour(), StellarAtmospheres.scatter(MolecularHydrogen(), ν)), ray),
                  same(absorb(MolecularAnion(), ν, T, ne, h2), h2m),
                  same(absorb(Methylidyne(), ν, T) * ch, sch),
@@ -722,7 +739,7 @@ end
             @test absorb(tables.h2h2, 1e14, 500.0, 1e15, 1e15) == 0
         end
         @test_throws ArgumentError StellarAtmospheres.cool(behaviour(), 1e14, 3000.0, 1e10, 1e15, 1e14,
-                                                           Neutrals(0, 0, 1e12, 0, 0, true), nothing, 1, 1, 1, 1, 1, 1, 1)
+                                                           Neutrals(0, 0, 1e12, 0, 0, true), nothing, true, true, true, true, true, true, true)
     end
 
     @testset "LTE-grey model against TLUSTY: $name" for (name, extra) in runs
@@ -778,7 +795,7 @@ end
     dir = joinpath(REF, "molecules")
     function iterate_to(input; extra = (;), options...)
         spec, kw = read(joinpath(dir, input), Spec)
-        k = (; kw..., rybicki = 1, extra...)
+        k = (; kw..., rybicki = :simple, extra...)
         abund = compose(spec; dir = REF, k...)
         atoms = assemble(spec; dir = REF, k...)
         freq = sample(spec, atoms; k...)
@@ -924,7 +941,7 @@ end
             wop, wn = weigh(a, ne, T)
             sbf, _, g = balance(a, ne, T, wn)
             pop = populate(a, abund, id, ne, T, rho / abund.wmm[id])
-            c = absorb(a, ν, T, ne, pop, wop, wn, g, sbf; irsct = 1, irsche = 1, iophem = 1)
+            c = absorb(a, ν, T, ne, pop, wop, wn, g, sbf; irsct = true, irsche = true, iophem = true)
             @test c.abso ≈ ref['A'] rtol = 1e-9
             @test c.emis ≈ ref['E'] rtol = 1e-9
             @test c.scat ≈ ref['C'] rtol = 1e-9
@@ -975,12 +992,12 @@ end
         pop = populate(a, abund, 1, 1e12, 15000.0, 1e13)
         ν = [3e14, 1e15, 3e15]
         base = absorb(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf)
-        withhm = absorb(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1)
+        withhm = absorb(a, ν, 15000.0, 1e12, pop, wop, wn, g, sbf; iophmi = true)
         ah = pop[a.ions[findfirst(i -> i.atom == 1 && i.iz == 1, a.ions)].nfirst]
         @test withhm.abso - base.abso ≈ [absorb(Anion(), f, 15000.0, 1e12, ah) * (1 - exp(-constants().HK * f / 15000.0)) for f in ν] rtol = 1e-9
         @test withhm.scat == base.scat
         # the H⁻ opacity is ignored above 20000 K
-        @test absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = 1).abso == absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
+        @test absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf; iophmi = true).abso == absorb(a, ν, 25000.0, 1e12, pop, wop, wn, g, sbf).abso
     end
     @testset "cross-section table" begin
         ν = [3e14, 1e15, 3e15, 6e15, 2e16]
@@ -1037,7 +1054,7 @@ end
         @test all(isline(t) == isempty(f.range[k]) for (k, t) in enumerate(a.transitions))
         @test sample(a, 35000.0; nfread = 50).ν == f.ν
         @test_throws ArgumentError sample(a, 35000.0; nfread = 0)
-        for kw in ((ntail = -1,), (ntail = -41, Δνtail = 0.25), (icompt = 1,))
+        for kw in ((ntail = -1,), (ntail = -41, Δνtail = 0.25), (icompt = true,))
             h = sample(a, 35000.0; nfread = 50, kw...)
             @test issorted(h.ν; rev = true)
             @test h.ν[1] == 8e11 * 35000 && length(h) > 40
@@ -1092,7 +1109,7 @@ end
         # the microturbulent velocity widens the lines, in km/s below 1000 and in cm/s above
         v = sample(nl, b; ξ = 10.0)
         @test v.ν == sample(nl, b; ξ = 1.0e6).ν && v.ν[v.continuum+1] > h.ν[h.continuum+1]
-        @test_throws ArgumentError sample(nl, b; scattering = 1)
+        @test_throws ArgumentError sample(nl, b; scattering = true)
         @test_throws ArgumentError sample(nl, b; νcmax = 1.0, cνmax = 1.0)     # lines above the continuum grid
         behaviour(Corrected()) do
             c = sample(nl, b)
@@ -1125,8 +1142,8 @@ end
         @test length(P) == 804
         @test all(isapprox(profiles.σ[entry(profiles, Int(k), Int(ij)), Int(id)], φ; rtol = 2e-7, atol = 1e-37)
                   for (k, ij, id, φ) in P)
-        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1,
-                                            rayleighHe = 1, h2plus = 1)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = false, hminus = true, heminus = true, rayleighH = true,
+                                            rayleighHe = true, h2plus = true)
         χ, η, _ = StellarAtmospheres.opacify(a, tabulate(a, freq), model; profiles, sources...)
         J = solve(Feautrier(), spec, a, model, freq; kw...).J
         O = row("O")
@@ -1142,7 +1159,7 @@ end
         @test maximum(acting) == 8 && all(iszero, acting[1:1])
     end
     @testset "interpolated continua" begin
-        table, exact = tabulate(a, freq), tabulate(a, freq; bfinterp = 0)
+        table, exact = tabulate(a, freq), tabulate(a, freq; bfinterp = false)
         c = freq.continuum
         @test table.σ[1:c, :] == exact.σ[1:c, :] && table.rayleigh[1:c, :] == exact.rayleigh[1:c, :]
         @test table.σ[c+1:end, :] != exact.σ[c+1:end, :]
@@ -1188,8 +1205,8 @@ end
         @test all(isapprox(selected.w[ij], get(changed, ij, freq.w[ij]); rtol = 1e-12) for ij in eachindex(freq.w))
         @test count(==(0), selected.w) == 48
         @test sum(diff(kept.start)) == sum(length(selected.span[k]) for k in kept.transitions) == length(kept.line)
-        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1,
-                                            rayleighHe = 1, h2plus = 1)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = false, hminus = true, heminus = true, rayleighH = true,
+                                            rayleighHe = true, h2plus = true)
         χ, _, _ = StellarAtmospheres.opacify(a, tabulate(a, selected), model; profiles = kept, sources...)
         J = solve(Feautrier(), spec, a, model, selected; profiles = kept, kw...).J
         O = values("O")
@@ -1205,7 +1222,7 @@ end
         @test count(==(0), selected.w) == zeros_
     end
     @testset "unsupported cases" begin
-        @test_throws ArgumentError tabulate(spec, a, abund, model, freq; quasi = 1)
+        @test_throws ArgumentError tabulate(spec, a, abund, model, freq; quasi = true)
     end
 end
 
@@ -1277,7 +1294,7 @@ end
         cc = compose(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec).spec; dir = REF)
         g = differentiate(cc, 52, 12000.0, 5e3, 1e-3)
         @test 0.0 < g.grdadb < 0.4 && g.heatcp > 0 && g.dlrdlt < 0 && g.rho > 0
-        @test differentiate(cc, 52, 12000.0, 5e3, 1e-3; ifentr = 0).grdadb ≈ g.grdadb rtol = 5e-2      # the energy and entropy routes agree
+        @test differentiate(cc, 52, 12000.0, 5e3, 1e-3; ifentr = false).grdadb ≈ g.grdadb rtol = 5e-2      # the energy and entropy routes agree
         mixl(delta; hmix = 1.0) = mix(cc, 52, 12000.0, 5e3, 5e3, 1e-3, 100.0, delta; hmix, grav = 1e4, flux = 1e10, aconml = 1 / 8, bconml = 1 / 2, cconml = 16.0)
         @test mixl(0.1).flxcnv == 0 == mixl(0.1; hmix = -1.0).flxcnv                                   # stable layers carry no convective flux
         @test mixl(0.9).flxcnv > 0 && mixl(0.9).vconv > 0
@@ -1312,7 +1329,7 @@ end
         @test hm.temp ≈ col(3) rtol = 1e-12
         @test hm.elec ≈ col(4) rtol = 1e-9
         @test hm.dens ≈ col(5) rtol = 1e-9
-        nohm = grey(hs, hkw; hminus = 0)
+        nohm = grey(hs, hkw; hminus = false)
         @test maximum(abs.(nohm.dm ./ hm.dm .- 1)) > 1e-3                 # the H⁻ opacity matters, a little at 9300 K to 20000 K
     end
     @testset "cool atmosphere" begin
@@ -1332,9 +1349,9 @@ end
         end
     end
     @testset "unsupported cases" begin
-        @test_throws ArgumentError solve(spec, a, abund, f; depthmode = 3)
-        @test_throws ArgumentError solve(spec, a, abund, f; depthmode = 1)       # needs the depth record
-        @test_throws ArgumentError solve(spec, a, abund, f; table = 1)
+        @test_throws ArgumentError solve(spec, a, abund, f; depthmode = :columnmass)
+        @test_throws ArgumentError solve(spec, a, abund, f; depthmode = :limits)  # needs the depth record
+        @test_throws ArgumentError solve(spec, a, abund, f; table = :hybrid)
         @test_throws ArgumentError solve(spec, a, abund, f; Trad = 2e4)
     end
 end
@@ -1489,7 +1506,7 @@ end
         early = linearize(Feautrier(), spec, a, abund, m, f; kw...).ψ[end, :]
         @test early ≈ m.zd rtol = 0.05
         @test maximum(abs, linearize(Feautrier(), spec, a, abund, m, f; kw..., zsymmetry = 0).ψ[end, :] .- z) == 0
-        @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, m, f; kw..., hydrocorr = 1)
+        @test_throws ArgumentError linearize(Feautrier(), spec, a, abund, m, f; kw..., hydrocorr = true)
         @test StellarAtmospheres.divert(Corrected(), [40, 30, 20]) == 40
         @test StellarAtmospheres.divert(Tlusty208(), [40, 30, 20]) == 31
         @test StellarAtmospheres.divert(Tlusty208(), [40]) == 1
@@ -1498,8 +1515,8 @@ end
     @testset "corrected behaviour" begin
         @test StellarAtmospheres.foresee(Tlusty208(), spec.object) == 0
         @test StellarAtmospheres.foresee(Corrected(), spec.object) == d.teff
-        options = (; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1, rayleighHe = 1, h2plus = 1)
-        @test StellarAtmospheres.choose(spec; options...).ioph2p == 1
+        options = (; bergfc = 1.0, ifmoff = false, hminus = true, heminus = true, rayleighH = true, rayleighHe = true, h2plus = true)
+        @test StellarAtmospheres.choose(spec; options...).ioph2p === true
         @test behaviour(() -> StellarAtmospheres.choose(spec; options...).ioph2p, Corrected()) == 0
         m2 = constants(Constants()) do
             behaviour(() -> solve(spec, a, abund, f; kw...), Corrected())
@@ -1508,7 +1525,7 @@ end
         @test m2.dm ≈ m.dm rtol = 2e-3
     end
     @testset "unsupported cases" begin
-        for bad in ((; hmix = 1.0), (; depthmode = 2), (; dmfix = 2), (; dm1 = -1.0), (; table = 1), (; Trad = 2e4),
+        for bad in ((; hmix = 1.0), (; depthmode = :depths), (; dmfix = :surface), (; dm1 = -1.0), (; table = :hybrid), (; Trad = 2e4),
                     (; nnewd = 1), (; nconv = -1))
             @test_throws ArgumentError solve(spec, a, abund, f; kw..., bad...)
         end
@@ -1644,7 +1661,7 @@ end
             @test freq.ν[ij] == f[2]
             @test matches(r.J[ij, :], r.fK[ij, :], r.Λ[ij, :], r.fH[ij], r.H[ij], k)
         end
-        for bad in ((; scheme = 5), (; lowerbc = 0), (; λcorrection = 1), (; ali = 6), (; Trad = 1e4))
+        for bad in ((; scheme = :dfe), (; lowerbc = :approximate), (; λcorrection = :thermal), (; ali = :tridiagonal), (; Trad = 1e4))
             @test_throws ArgumentError solve(Feautrier(), spec, a, model, freq; bad...)
         end
     end
@@ -1697,8 +1714,8 @@ end
         table = tabulate(a, freq.ν)
         wop, wn = weigh(a, n, T)                                        # held fixed, as the derivatives have them
         sbf, _, g = StellarAtmospheres.balance(a, n, T, wn)
-        c, grad = differentiate(a, table, T, n, pop[:, id], wop, wn, g, sbf; irsct = 0)
-        plain = absorb(a, table, T, n, pop[:, id], wop, wn, g, sbf; irsct = 0)
+        c, grad = differentiate(a, table, T, n, pop[:, id], wop, wn, g, sbf; irsct = false)
+        plain = absorb(a, table, T, n, pop[:, id], wop, wn, g, sbf; irsct = false)
         χ(c, n) = c.abso .+ c.scat .- n * constants().THOMSON
         @test c.emis == plain.emis
         @test size(grad.χ) == size(grad.η) == (7, length(freq))
@@ -1707,8 +1724,8 @@ end
         up, down = copy(pop[:, id]), copy(pop[:, id])
         up[25] += h
         down[25] -= h
-        hi = absorb(a, table, T, n, up, wop, wn, g, sbf; irsct = 0)
-        lo = absorb(a, table, T, n, down, wop, wn, g, sbf; irsct = 0)
+        hi = absorb(a, table, T, n, up, wop, wn, g, sbf; irsct = false)
+        lo = absorb(a, table, T, n, down, wop, wn, g, sbf; irsct = false)
         ij = argmax(abs.(grad.χ[6, :] .* pop[25, id] ./ χ(plain, n)))
         @test grad.χ[6, ij] ≈ (χ(hi, n)[ij] - χ(lo, n)[ij]) / 2h rtol = 1e-6
     end
@@ -1721,7 +1738,7 @@ end
             wop, wn = weigh(a, ne[id], temp[id])
             sbf, _, g = StellarAtmospheres.balance(a, ne[id], temp[id], wn)
             _, grad = differentiate(a, table, temp[id], ne[id], pop[:, id], wop, wn, g, sbf;
-                                    irsche = 1, iophmi = 1, iophem = 1)
+                                    irsche = true, iophmi = true, iophem = true)
             @test all(close.(grad.χ[:, ij], d[2:8])) && all(close.(grad.η[:, ij], d[9:15]))
         end
 
@@ -1743,7 +1760,7 @@ end
             @test compare("E", id -> [e.reint[id], e.redif[id], e.τ[id]])
         end
 
-        for bad in ((; scheme = 5), (; ndre = 2), (; refmode = 2), (; lowerboundary = 0), (; radiationpressure = 0))
+        for bad in ((; scheme = :dfe), (; ndre = true), (; refmode = :second), (; lowerboundary = 0), (; radiationpressure = false))
             @test_throws ArgumentError integrate(Feautrier(), spec, a, abund, model, freq; bad...)
         end
     end
@@ -1799,7 +1816,7 @@ end
     @testset "against TLUSTY" begin
         @test size(l.rhs) == (17, nd)
         @test deviation(l, "1") < 1e-8
-        other = linearize(Feautrier(), spec, a, abund, model, freq; kw..., τdiv = 1e-30, lowerbc = 1, radzero = 1e-3)
+        other = linearize(Feautrier(), spec, a, abund, model, freq; kw..., τdiv = 1e-30, lowerbc = :firstorder, radzero = 1e-3)
         @test deviation(other, "2") < 1e-8
 
         # the system is ill conditioned at small optical depths, where the two sets of blocks, which differ by 1e-9,
@@ -1818,7 +1835,7 @@ end
         turb, ρ = 5e5^2 / 2, model.dens
         @test stirred.rhs[10, 1] - l.rhs[10, 1] ≈ -turb * ρ[1] / m[1] rtol = 1e-6
         @test stirred.rhs[10, 2:end] .- l.rhs[10, 2:end] ≈ -turb .* diff(ρ) rtol = 1e-6
-        still = linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 5.0, turbpressure = 0)
+        still = linearize(Feautrier(), spec, a, abund, model, freq; kw..., ξ = 5.0, turbpressure = false)
         @test still.matrix.B == l.matrix.B && still.rhs == l.rhs
     end
     @testset "limits of the changes" begin
@@ -2004,7 +2021,7 @@ end
 
     @testset "what is not ported" begin
         a = atoms["hhe35nc.5"]
-        @test_throws ArgumentError collide(a, 1e14, 3e4; hcollisions = 1)
+        @test_throws ArgumentError collide(a, 1e14, 3e4; hcollisions = :przybilla)
         @test_throws ArgumentError collide(a, 1e14, 2e6)
     end
 end
@@ -2087,7 +2104,7 @@ end
 
     # against TLUSTY: the rates and populations of two successive iterations, started from the LTE model
     for (case, iterations, options) in (("default", 2, (;)), ("zero", 2, (; popzero = 3e-9, popzero2 = 1e-2)),
-                                        ("plain", 1, (; precond = 0)))
+                                        ("plain", 1, (; precond = nothing)))
         m, previous = model, nothing
         for iteration in 1:iterations
             R = irradiate(Feautrier(), spec, a, m, freq; previous, options...)
@@ -2133,8 +2150,8 @@ end
         end
     end
 
-    @test_throws ArgumentError irradiate(Feautrier(), spec, a, model, freq; precond = 2)
-    @test_throws ArgumentError populate(a, abund, model, R; refmode = 0)
+    @test_throws ArgumentError irradiate(Feautrier(), spec, a, model, freq; precond = :tridiagonal)
+    @test_throws ArgumentError populate(a, abund, model, R; refmode = :highest)
     @test_throws ArgumentError populate(a, abund, model, R; ltedepth = 10)
     @test_throws DimensionMismatch populate(a, abund, model, Rates(R.up[:, 1:2], R.down[:, 1:2]))
 end
@@ -2483,7 +2500,7 @@ end
     end
 
     @testset "against TLUSTY" begin
-        for (case, iterations, count_, options) in (("default", 2, 1044, (;)), ("plain", 1, 1044, (; precond = 0)))
+        for (case, iterations, count_, options) in (("default", 2, 1044, (;)), ("plain", 1, 1044, (; precond = nothing)))
             m, previous = model, nothing
             for iteration in 1:iterations
                 R = irradiate(Feautrier(), spec, a, m, freq; previous, profiles, kw..., options...)
@@ -2749,15 +2766,15 @@ end
     end
 
     spec, kw = read(joinpath(REF, "iron", "toyfe.5"), Spec)
-    @test kw.sampling == 1 && kw.Δνsample == 10.0
+    @test kw.sampling === :opacity && kw.Δνsample == 10.0
     atoms = assemble(spec; dir = REF, kw...)
     data = atoms.iron[4]
     @test sprint(show, data) == "IronData(8 even and 6 odd levels, 50 lines, 2 + 2 superlevels)"
     # without opacity sampling the files are not read, nor with the lines in detailed balance
-    @test isempty(assemble(spec; dir = REF, kw..., sampling = 0).iron)
+    @test isempty(assemble(spec; dir = REF, kw..., sampling = nothing).iron)
     @test isempty(assemble(S.balance(spec); dir = REF, kw...).iron)
     @test_throws ArgumentError assemble(spec; dir = REF, kw..., data = (path, n) -> begin
-        a = read(path, AtomicData; nlevels = n, ispodf = 1)
+        a = read(path, AtomicData; nlevels = n, ispodf = :opacity)
         AtomicData{Int,Float64}(a.levels, a.continuum, a.lines, nothing, a.trailer)
     end)
 
@@ -2908,7 +2925,7 @@ end
     S = StellarAtmospheres
     # in km/s below 1000, else in cm/s; a negative velocity broadens the lines and exerts no pressure
     @test S.stir(2.0) == S.stir(-2.0) == S.stir(2e5) == 2e5
-    @test S.stir(2.0, 1) == 2e5 && S.stir(-2.0, 1) == S.stir(2.0, 0) == 0
+    @test S.stir(2.0, true) == 2e5 && S.stir(-2.0, true) == S.stir(2.0, false) == 0
 
     theirs(name; kw...) = read(joinpath(REF, "turb", name), Model; kw...)
     agrees(m, t) = all(all(isapprox.(getfield(m, f), getfield(t, f); rtol = 1e-5)) for f in (:temp, :elec, :dens)) &&
@@ -3072,8 +3089,8 @@ end
     @testset "matrices of the first iteration" begin
         # the radiative equilibrium rows of TLUSTY's first iteration (after RYBENE) at depths 1, 35 and 69
         table = StellarAtmospheres.tabulate(a, freq)
-        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 1, heminus = 1, rayleighH = 1,
-                                            rayleighHe = 1, h2plus = 1)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = false, hminus = true, heminus = true, rayleighH = true,
+                                            rayleighHe = true, h2plus = true)
         angles = Angles(3)
         boundary = StellarAtmospheres.bound(spec.object; kw...)
         χ, η, σ, rad = StellarAtmospheres.observe(a, table, start, angles, boundary; bergfc = 1.0, sources...)
@@ -3293,8 +3310,8 @@ end
         # the rows of TLUSTY's first iteration (after RYBENE) in the convective layers: the diagonal, the elements next to it
         # and the residual of the radiative equilibrium, and the convective flux
         table = StellarAtmospheres.tabulate(a, freq)
-        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = 0, hminus = 0, heminus = 1, rayleighH = 1,
-                                            rayleighHe = 1, h2plus = 1)
+        sources = StellarAtmospheres.choose(spec; bergfc = 1.0, ifmoff = false, hminus = false, heminus = true, rayleighH = true,
+                                            rayleighHe = true, h2plus = true)
         angles = Angles(3)
         boundary = StellarAtmospheres.bound(spec.object; kw...)
         gravity = StellarAtmospheres.weigh(spec.object)
@@ -3367,7 +3384,7 @@ end
         # TLUSTY without the absorption of CH and OH (IOPCH = IOPOH = 0, NITER = 0), for which it takes the densities of
         # molecules of negligible pressure from deeper points
         theirs = read(joinpath(dir, "grey.7"), Model)
-        grey = solve(spec, atoms, abund, freq; kw..., ch = 0, oh = 0)
+        grey = solve(spec, atoms, abund, freq; kw..., ch = false, oh = false)
         @test largest(grey, theirs, :dm) < 1e-6 && largest(grey, theirs, :temp) < 1e-6
         # TLUSTY computes the densities of the deepest points again before it writes the model
         @test largest(grey, theirs, :elec) < 1e-3 && largest(grey, theirs, :dens) < 1e-3
@@ -3415,7 +3432,7 @@ end
         atoms = assemble(spec; dir = root, kw..., kw2...)
         freq = sample(spec, atoms; kw..., kw2...)
         abund = compose(spec; dir = root, kw..., kw2...)
-        converge(Rybicki(), spec, atoms, abund, start, freq; kw..., Δmax = 1e-6, niter = 80, ch = 0, oh = 0, kw2...)
+        converge(Rybicki(), spec, atoms, abund, start, freq; kw..., Δmax = 1e-6, niter = 80, ch = false, oh = false, kw2...)
     end
     agree(c, r) = largest(c.model, r, :temp) < 1e-4 && largest(c.model, r, :dens) < 5e-4 &&
                   largest(c.model, r, :elec) < 1e-3 && populations(c.model, r) < 1e-3
@@ -3514,7 +3531,7 @@ end
 @testset "Gas and opacity of an opacity table against TLUSTY" begin
     case = joinpath(REF, "optab")
     spec, kw = read(joinpath(case, "g55l.5"), Spec)       # a star of 5500 K with molecules and the full table
-    @test kw.table == -1 && kw.rayleigh == 1 && kw.nfreqtable == 30000
+    @test kw.table === :full && kw.rayleigh === :analytic && kw.nfreqtable == 30000
     abund = compose(spec; dir = REF, kw...)
     atoms = assemble(spec; dir = REF, kw...)
     @test isempty(atoms.levels)
@@ -3550,13 +3567,13 @@ end
     neutrals = StellarAtmospheres.Neutrals(1e17, 1e16, 1e15, 0.0, 0.0, true)
     slip = absorb(sections, T, ρ, ne, neutrals)
     full = behaviour(() -> absorb(sections, T, ρ, ne, neutrals), Corrected())
-    hydrogen = absorb(sections, T, ρ, ne, neutrals; rayleighHe = 0, rayleighH2 = 0)
+    hydrogen = absorb(sections, T, ρ, ne, neutrals; rayleighHe = false, rayleighH2 = false)
     @test slip.scat == hydrogen.scat && all(full.scat .> slip.scat)
     @test full.scat ≈ slip.scat .+ 1e16 .* sections.rayleigh[:, 2] .+ 1e15 .* sections.rayleigh[:, 3]
     @test full.abso - full.scat ≈ slip.abso - slip.scat && full.emis == slip.emis
-    @test all(==(ne * constants().THOMSON), absorb(sections, T, ρ, ne, neutrals; rayleigh = 0).scat)
+    @test all(==(ne * constants().THOMSON), absorb(sections, T, ρ, ne, neutrals; rayleigh = nothing).scat)
     @test absorb!(slip, sections, T, ρ, ne, neutrals) === slip
-    @test_throws ArgumentError absorb(sections, T, ρ, ne, neutrals; rayleigh = -1)
+    @test_throws ArgumentError absorb(sections, T, ρ, ne, neutrals; rayleigh = :table)
     @test_throws DimensionMismatch absorb!(StellarAtmospheres.Continuum(3), sections, T, ρ, ne, neutrals)
 end
 
@@ -3584,11 +3601,11 @@ end
                       Corrected())
     @test fixed.temp == m.temp && isapprox(fixed.dm, m.dm; rtol = 1e-2) && fixed.dm != m.dm
 
-    @test_throws ArgumentError solve(spec, atoms, abund, sections; kw..., table = 1)
+    @test_throws ArgumentError solve(spec, atoms, abund, sections; kw..., table = :hybrid)
     # frequencies for a table, and levels with a table
     helium, hkw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
     a = assemble(helium; dir = REF, hkw...)
-    @test_throws ArgumentError solve(spec, atoms, abund, sample(helium, a; hkw...); kw...)     # table = -1
+    @test_throws ArgumentError solve(spec, atoms, abund, sample(helium, a; hkw...); kw...)     # table = :full
     @test_throws ArgumentError solve(spec, a, abund, sections; kw...)
 end
 
@@ -3625,7 +3642,7 @@ end
     end
 
     _, x = chain()
-    @test_throws ArgumentError converge(Rybicki(), spec, x.atoms, x.abund, x.start, sections; x.kw..., table = 1)
+    @test_throws ArgumentError converge(Rybicki(), spec, x.atoms, x.abund, x.start, sections; x.kw..., table = :hybrid)
     helium, hkw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
     a = assemble(helium; dir = REF, hkw...)
     @test_throws ArgumentError converge(Rybicki(), spec, a, x.abund, x.start, sections; x.kw...)    # explicit levels
@@ -3664,7 +3681,7 @@ end
         @test freq.treatment.edges < freq.continuum < length(freq)
         @test sections.ν == freq.ν && :iophem in sections.table.included && !(:iophmi in sections.table.included)
         @test all(in(freq.ν[1:freq.continuum]), StellarAtmospheres.sample(table; nfreqtable = kw.nfreqtable).ν)
-        kept = StellarAtmospheres.sample(spec, atoms, table; kw..., keepopacity = 1)
+        kept = StellarAtmospheres.sample(spec, atoms, table; kw..., keepopacity = true)
         @test isempty(kept.treatment.background.table.included) && kept.ν == freq.ν
         # the cross-sections at some of the frequencies take the opacity of the table at those
         cross = StellarAtmospheres.tabulate(atoms, freq)
@@ -3698,10 +3715,10 @@ end
     @testset "what does not take such a grid" begin
         S = StellarAtmospheres
         @test_throws ArgumentError S.sample(spec, atoms; kw...)                             # without its table
-        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., table = 0)
+        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., table = nothing)
         @test_throws ArgumentError S.sample(spec, atoms, table; kw..., ntail = 0)
-        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., sampling = 1)
-        @test_throws ArgumentError converge(Rybicki(), spec, atoms, abund, start, freq; kw..., table = -1)
+        @test_throws ArgumentError S.sample(spec, atoms, table; kw..., sampling = :opacity)
+        @test_throws ArgumentError converge(Rybicki(), spec, atoms, abund, start, freq; kw..., table = :full)
         @test_throws ArgumentError converge(Feautrier(), spec, atoms, abund, start, freq; kw...)
         @test_throws ArgumentError solve(spec, atoms, abund, freq; kw...)
     end
@@ -3744,7 +3761,7 @@ end
     agrees(m, rtol) = all(isapprox.(m.popul, theirs.popul; rtol, atol = 0) .| (theirs.popul .< floor))
 
     @testset "against TLUSTY" begin
-        @test kw.fixmodel == 1 && kw.table == 1 && kw.molecules === true
+        @test kw.fixmodel === true && kw.table === :hybrid && kw.molecules === true
         c = solveit()
         @test c.converged && length(c.history) <= 12
         @test all(isapprox(h.change, x; rtol = 6e-2) for (h, x) in zip(c.history, [0.107, 0.0374, 0.0142, 0.00548]))
@@ -3758,10 +3775,10 @@ end
     end
 
     @testset "what does not take such a model" begin
-        @test_throws ArgumentError solveit(; fixmodel = 0)                  # the structure is not solved for
+        @test_throws ArgumentError solveit(; fixmodel = false)                  # the structure is not solved for
         plain = compose(spec; dir = REF, kw..., molecules = false)              # nor for levels in LTE
-        grid = S.sample(spec, atoms; kw..., table = 0)
-        @test_throws "in LTE" converge(Feautrier(), spec, atoms, plain, start, grid; kw..., fixmodel = 0, table = 0)
+        grid = S.sample(spec, atoms; kw..., table = nothing)
+        @test_throws "in LTE" converge(Feautrier(), spec, atoms, plain, start, grid; kw..., fixmodel = false, table = nothing)
         disk = first(read(joinpath(REF, "disk", "d1nl.5"), Spec))
         @test_throws "disk" converge(Feautrier(), disk, atoms, abund, start, freq; kw...)
     end
@@ -3837,7 +3854,7 @@ end
     end
 
     @testset "without Rayleigh scattering" begin
-        none = synthesize(spec, atoms, model, λ; kw..., rayleighH = 0)        # that of the protons too
+        none = synthesize(spec, atoms, model, λ; kw..., rayleighH = false)        # that of the protons too
         @test all(1.15 .< none.H ./ H .< 1.19)
     end
 

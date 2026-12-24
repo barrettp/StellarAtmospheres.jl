@@ -224,12 +224,14 @@ function tabulate(table::OpacityTable, ν::AbstractVector{<:Real} = table.ν)
 end
 
 """
-    absorb(sections::TableSections, T, ρ, ne, neutrals; rayleigh = 1, rayleighHe = 1, rayleighH2 = 1) -> Continuum
+    absorb(sections::TableSections, T, ρ, ne, neutrals; rayleigh = :analytic, rayleighHe = true,
+        rayleighH2 = true) -> Continuum
     absorb!(c::Continuum, sections::TableSections, T, ρ, ne, neutrals; ...) -> c
 
 The absorption, emission and scattering coefficients (cm⁻¹) of an opacity table for a gas of temperature `T`, density
 `ρ` (g cm⁻³), electron density `ne` and the `neutrals` of its equation of state, in LTE (`OPCTAB` for the full table,
-`IOPTAB < 0`). The scattering is that by electrons and, with `rayleigh > 0` (`IFRAYL`), Rayleigh scattering by H I and,
+`IOPTAB < 0`). The scattering is that by electrons and, with `rayleigh = :analytic` (`IFRAYL`), Rayleigh scattering by
+H I and,
 with `rayleighHe` (`IRSCHE`) and `rayleighH2` (`IRSCH2`), by He I and H₂. The absorption includes the scattering. With
 [`Tlusty208`](@ref) He I and H₂ do not scatter.
 """
@@ -237,18 +239,18 @@ absorb(s::TableSections, T::Real, ρ::Real, ne::Real, neutrals::Neutrals; kw...)
     absorb!(Continuum(length(s.table.ν)), s, T, ρ, ne, neutrals; kw...)
 
 function absorb!(c::Continuum, s::TableSections, T::Real, ρ::Real, ne::Real, neutrals::Neutrals;
-                 rayleigh::Integer = 1, rayleighHe::Integer = 1, rayleighH2::Integer = 1)
-    rayleigh >= 0 ||
-        throw(ArgumentError("a table of Rayleigh scattering (rayleigh < 0, IFRAYL) is not read yet"))
+                 rayleigh::Union{Nothing,Symbol} = :analytic, rayleighHe::Bool = true, rayleighH2::Bool = true)
+    admit(:rayleigh, rayleigh) !== :table ||
+        throw(ArgumentError("a table of Rayleigh scattering (rayleigh = :table) is not read yet"))
     (; table) = s
     n = length(table.ν)
     length(c.abso) == length(c.emis) == length(c.scat) == n ||
         throw(DimensionMismatch("one coefficient for each frequency of the table"))
     K = constants()
     b = behaviour()::Union{Corrected,Tlusty208}
-    hydrogen = rayleigh > 0 ? neutrals.hydrogen : 0.0
-    helium = rayleigh > 0 && rayleighHe != 0 ? mute(b, neutrals.helium) : 0.0
-    h2 = rayleigh > 0 && rayleighH2 != 0 ? mute(b, neutrals.h2) : 0.0
+    hydrogen = rayleigh === :analytic ? neutrals.hydrogen : 0.0
+    helium = rayleigh === :analytic && rayleighHe ? mute(b, neutrals.helium) : 0.0
+    h2 = rayleigh === :analytic && rayleighH2 ? mute(b, neutrals.h2) : 0.0
     electrons = ne * K.THOMSON
     hkt, bn = K.HK / T, K.BN
     t, r = place(table.lnT, log(T)), place(table.lnρ, log(ρ))
@@ -294,8 +296,8 @@ end
 stray!(σ::AbstractMatrix, ::Behaviour, background, neutrals, model; kw...) = σ
 
 function stray!(σ::AbstractMatrix, ::Tlusty208, s::TableSections, neutrals::AbstractVector{Neutrals}, model;
-                rayleigh::Integer = 1)
-    rayleigh > 0 || return σ
+                rayleigh::Union{Nothing,Symbol} = :analytic)
+    admit(:rayleigh, rayleigh) === :analytic || return σ
     for id in eachindex(model.dm), ij in eachindex(s.ν)
         s.ν[ij] < s.limit && (σ[ij, id] += neutrals[id].hydrogen * s.rayleigh[ij, 1])
     end
@@ -304,7 +306,8 @@ end
 
 # the sources of opacity besides the table, without those that the table has (CHCTAB)
 withhold(::Nothing, sources) = sources
-withhold(s::TableSections, sources) = merge(NamedTuple(sources), NamedTuple(source => 0 for source in s.table.included))
+withhold(s::TableSections, sources) = merge(NamedTuple(sources),
+    NamedTuple(source => false for source in s.table.included))
 
 # a table at some of its frequencies
 subset(::Nothing, points) = nothing
