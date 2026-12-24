@@ -205,7 +205,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         throw(ArgumentError("the acceleration of the Λ iterations (iacpp) is not implemented"))
     # With the structure held, TLUSTY composes the gas with molecules once, from the model that the iterations start
     # from, and keeps that composition (INPMOD; MOLEQ stores no later one).
-    composition = abund.molecules == 0 ? nothing :
+    composition = !abund.molecules ? nothing :
                   acquire(behaviour(), track(spec, T), abund, atoms, model; conserve = conserves(behaviour(), 1))
     composition === nothing || (abund = composition.abund)
     # a model without populations starts from those of LTE, as TLUSTY reads it (INPMOD)

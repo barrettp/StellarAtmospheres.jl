@@ -179,28 +179,90 @@ end
 # the extinction, thermal emissivity and scattering coefficient of the continuum of the model, as Synspec has them
 function absorb(spec::Spec, atoms::Atoms, table::CrossSections, model::Model; ifmoff::Integer = 1, bergfc::Real = 1.0,
                 hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1,
-                h2plus::Integer = 1, molecules::Integer = 0, kw...)
-    molecules == 0 || throw(ArgumentError("molecules are not yet implemented in the spectrum"))
+                h2plus::Integer = 1, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...)
     size(model.popul) == (length(atoms.levels), length(model.dm)) ||
         throw(ArgumentError("the model needs the populations of the $(length(atoms.levels)) levels of the atoms"))
+    gas = equilibrate(spec, model; molecules, gas, kw...)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
-    χ, η, σ = opacify(atoms, table, model; sources...)
-    overcount!(χ, σ, behaviour(), spec, atoms, table, model; rayleighH, kw...)
+    settled = settle(gas, model)
+    χ, η, σ = opacify(atoms, table, settled; neutrals = unleveled(gas), sources...)
+    overcount!(χ, σ, behaviour(), spec, atoms, table, settled; rayleighH, gas, kw...)
+    molecular!(χ, η, σ, gas, atoms, table, settled; heminus, rayleighHe, kw...)
     χ, η, σ
+end
+
+# the hydrogen and helium atoms of the depths with molecules, which the opacity takes where they have no levels
+unleveled(::Nothing) = nothing
+unleveled(gas::Gas) = [gas.molecular[id] ? Neutrals(; hydrogen = gas.hydrogen[id], helium = gas.helium[id]) : Neutrals()
+                       for id in eachindex(gas.molecular)]
+
+# the hydrogen atoms that collide: Synspec takes all its particles but electrons over those per hydrogen nucleus
+collider(::Tlusty208, gas::Gas, id::Integer) = gas.nuclei[id]
+collider(::Corrected, gas::Gas, id::Integer) = gas.hydrogen[id]
+
+# what Synspec adds to the helium atoms of the ground level, whose place it gives to those of the equilibrium
+surplus(::Tlusty208, atoms::Real, level::Real) = atoms - level
+surplus(::Corrected, atoms::Real, level::Real) = 0.0
+
+# the absorption induced by collisions of H₂ and H, whose table ends at 2500 K: above it Synspec takes its highest
+# temperature, and the structure of a model nothing
+collide(::Tlusty208, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) = absorb(table, ν, T, n₁, n₂)
+collide(::Corrected, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) =
+    T > maximum(table.T) ? 0.0 : absorb(table, ν, T, n₁, n₂)
+
+# Add the continuum of the molecules of the gas (OPADD): the absorption of CH, OH and H₂⁻, that induced by collisions,
+# and the scattering by H₂
+molecular!(χ, η, σ, ::Nothing, atoms, table, model; kw...) = nothing
+
+function molecular!(χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix, gas::Gas, atoms::Atoms,
+                    table::CrossSections, model::Model; rayleighH2::Integer = 1, h2minus::Integer = 1,
+                    ch::Integer = 1, oh::Integer = 1, ciah2h2::Integer = 1, ciah2he::Integer = 1,
+                    ciah2h::Integer = 1, ciahhe::Integer = 1, heminus::Integer = 1, rayleighHe::Integer = 1, kw...)
+    induced = gas.induced
+    induced === nothing && ciah2h2 + ciah2he + ciah2h + ciahhe > 0 &&
+        throw(ArgumentError("collision-induced absorption needs the tables: give `dir` with data/CIA_*.dat, or switch it off"))
+    b = behaviour()::Union{Corrected,Tlusty208}
+    ihe = findfirst(i -> i.atom == 2, atoms.ions)
+    spread(length(model.dm)) do id, _
+        gas.molecular[id] || return
+        T, ne = model.temp[id], model.elec[id]
+        h2, He, H = gas.h2[id], gas.helium[id], collider(b, gas, id)
+        more = ihe === nothing ? 0.0 : surplus(b, He, model.popul[atoms.ions[ihe].nfirst, id])
+        for (ij, ν) in enumerate(table.ν)
+            # the cross sections of CH and OH as they are: Synspec leaves out the partition functions of ATLAS9
+            emitted = ch * absorb(Corrected(), Methylidyne(), ν, T) * gas.ch[id] +
+                      oh * absorb(Corrected(), Hydroxyl(), ν, T) * gas.oh[id]
+            heminus > 0 && more != 0 && (emitted += absorb(HeliumAnion(), ν, T, ne, more))
+            κ = emitted * stimulated(ν, T)
+            h2minus > 0 && (κ += absorb(MolecularAnion(), ν, T, ne, h2))
+            ciah2h2 > 0 && (κ += absorb(induced.h2h2, ν, T, h2, h2))
+            ciah2he > 0 && (κ += absorb(induced.h2he, ν, T, h2, He))
+            ciah2h > 0 && (κ += collide(b, induced.h2h, ν, T, h2, H))
+            ciahhe > 0 && (κ += absorb(induced.hhe, ν, T, H, He))
+            scattered = rayleighH2 * h2 * table.rayleigh[ij, 3]
+            rayleighHe > 0 && (scattered += more * table.rayleigh[ij, 2])
+            χ[ij, id] += κ + scattered
+            η[ij, id] += κ * thermalemission(ν, T)
+            σ[ij, id] += scattered
+        end
+    end
+    nothing
 end
 
 # Synspec takes the Rayleigh cross-section of hydrogen times all the hydrogen, not only the neutral atoms
 overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Behaviour, spec, atoms, table, model; kw...) = nothing
 
 function overcount!(χ::AbstractMatrix, σ::AbstractMatrix, ::Tlusty208, spec::Spec, atoms::Atoms, table::CrossSections,
-                    model::Model; rayleighH::Integer = 1, abund::Union{Nothing,Abundances} = nothing, kw...)
+                    model::Model; rayleighH::Integer = 1, abund::Union{Nothing,Abundances} = nothing,
+                    gas::Union{Nothing,Gas} = nothing, kw...)
     rayleighH > 0 || return nothing
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ih === nothing && return nothing
-    composed = abund === nothing ? compose(spec; kw..., nd = length(model.dm), irwin = 0) : abund
+    composed = gas !== nothing ? nothing :
+               abund === nothing ? compose(spec; kw..., nd = length(model.dm), irwin = 0) : abund
     ground = atoms.ions[ih].nfirst
     for id in eachindex(model.dm)
-        nuclei = hydrogen(spec, composed, model, id)
+        nuclei = gas === nothing ? hydrogen(spec, composed, model, id) : gas.nuclei[id]
         for ij in eachindex(table.ν)
             extra = (nuclei - model.popul[ground, id]) * table.rayleigh[ij, 1]
             χ[ij, id] += extra

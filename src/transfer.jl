@@ -374,14 +374,14 @@ end
 supplement(::Nothing, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...) = sources, nothing
 
 function supplement(abund::Abundances, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...)
-    abund.molecules > 0 || return sources, nothing
+    abund.molecules || return sources, nothing
     composition = react!(Composition(abund; conserve = conserves(behaviour(), rybicki)), atoms, model)
     supplement(composition, spec, atoms, model, sources; kw...)
 end
 
 # a composition that is held is taken as it is, whatever the model
 function supplement(c::Composition, spec::Spec, atoms::Atoms, model::Model, sources; rybicki::Integer = 0, kw...)
-    c.abund.molecules > 0 || return sources, nothing
+    c.abund.molecules || return sources, nothing
     (; sources..., enable(spec.object; kw..., induced = c.abund.induced)...), c.neutrals
 end
 

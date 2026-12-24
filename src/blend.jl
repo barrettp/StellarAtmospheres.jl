@@ -3,6 +3,7 @@
 
 # the damping constants of `PROFIL` and `INIBLA`
 const HELIUM_PERTURBER = degrade(0.42)          # helium broadens as this many hydrogen atoms
+const H2_PERTURBER = degrade(0.85)              # and a hydrogen molecule as this many
 const PERTURBER_TEMPERATURE = degrade(1.0e-4)
 const PERTURBER_EXPONENT = degrade(0.45)
 const INVERSE_FOURPI = degrade(7.95774715e-2)
@@ -80,24 +81,33 @@ statistical(::Tlusty208) = 1
 stimulated(ν::Real, T::Real) = -expm1(-constants().HK * ν / T)
 thermalemission(ν::Real, T::Real) = constants().BN * (ν * 1.0e-15)^3 / expm1(constants().HK * ν / T)
 
+# the neutral hydrogen atoms of a gas with molecules; Synspec takes all its particles but protons for them
+neutral(::Tlusty208, gas::Gas, id::Integer, protons::Real) = gas.nuclei[id] - protons
+neutral(::Corrected, gas::Gas, id::Integer, protons::Real) = gas.hydrogen[id]
+
 # What the lines need of the gas at each depth: the atoms of each stage over their partition functions, and the
 # hydrogen atoms that broaden as much as all the neutral perturbers do (`VDWC`)
-function perturbers(spec::Spec, atoms::Atoms, model::Model; kw...)
+function perturbers(spec::Spec, atoms::Atoms, model::Model; gas::Union{Nothing,Gas} = nothing, kw...)
     nd = length(model.dm)
     composed = compose(spec; kw..., nd, irwin = 0)
-    n = [inventory(spec, composed, model, id) for id in 1:nd]
+    n = gas === nothing ? [inventory(spec, composed, model, id) for id in 1:nd] : gas.atoms
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     broadening = map(1:nd) do id
+        cool = gas !== nothing && gas.molecular[id]
+        protons = ih === nothing ? 0.0 : model.popul[atoms.ions[ih].nlast+1, id]
         H = ih === nothing ? statistical(behaviour()) * n[id][1][1] :
-            hydrogen(spec, composed, model, id) - model.popul[atoms.ions[ih].nlast+1, id]
+            cool ? neutral(behaviour(), gas, id, protons) : hydrogen(spec, composed, model, id) - protons
         He = n[id][2][1]
-        (H + HELIUM_PERTURBER * He) * (model.temp[id] * PERTURBER_TEMPERATURE)^PERTURBER_EXPONENT
+        H₂ = gas === nothing ? 0.0 : gas.h2[id]
+        (H + HELIUM_PERTURBER * He + H2_PERTURBER * H₂) * (model.temp[id] * PERTURBER_TEMPERATURE)^PERTURBER_EXPONENT
     end
     n, broadening
 end
 
 # the line at depth id: its opacity at the center but for the profile and the stimulated emission, its damping parameter
 # and its Doppler width, taken at the frequency ν
+pace(::SelectedLine) = 2
+
 function center(line::SelectedLine, b::Behaviour, ν::Real, T::Real, ne::Real, broadening::Real, n, vturb::Real)
     atom = line.line.atom
     Δν = ν * doppler(b, T, ELEMENTS[atom].weight, vturb)
@@ -117,26 +127,44 @@ end
 
 Add the `lines` that [`select`](@ref) chose to the extinction `χ` and the thermal emissivity `η` of the continuum,
 matrices of the ascending vacuum wavelengths `λ` (Å) by the depths of the `model`. Each line is counted as far from its
-center as its wing is at least `strength` times the continuum. The lines are in local thermodynamic equilibrium.
+center as its wing is at least `strength` times the continuum. The lines, of atoms or of molecules, are in local
+thermodynamic equilibrium.
 """
 function absorb!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real},
                  lines::AbstractVector{<:SelectedLine}, spec::Spec, atoms::Atoms, model::Model; strength::Real = 1.0e-4,
-                 vturb::Real = 2.0, kw...)
+                 vturb::Real = 2.0, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...)
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    n, broadening = perturbers(spec, atoms, model; kw..., molecules, gas)
+    deposit!(χ, η, λ, lines, settle(gas, model), id -> n[id], broadening; strength, vturb)
+end
+
+function absorb!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real},
+                 lines::AbstractVector{<:SelectedMolecularLine}, spec::Spec, atoms::Atoms, model::Model;
+                 strength::Real = 1.0e-4, vturb::Real = 2.0, molecules::Bool = false,
+                 gas::Union{Nothing,Gas} = nothing, kw...)
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    gas === nothing && throw(ArgumentError("the lines of molecules need `molecules = true`"))
+    _, broadening = perturbers(spec, atoms, model; kw..., molecules, gas)
+    deposit!(χ, η, λ, lines, gas.model, id -> perturber(gas, id), broadening; strength, vturb)
+end
+
+# add the lines to the matrices χ and η, with what `at` gives of the gas at each depth
+function deposit!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real}, lines::AbstractVector,
+                  model::Model, at, broadening; strength::Real, vturb::Real)
     nd, nλ = length(model.dm), length(λ)
     size(χ) == size(η) == (nλ, nd) || throw(DimensionMismatch("χ and η must be $nλ wavelengths by $nd depths"))
     issorted(λ) || throw(ArgumentError("the wavelengths of a spectrum with lines must be ascending"))
-    n, broadening = perturbers(spec, atoms, model; kw...)
     b, light = behaviour(), constants().LIGHT
     ν = light ./ λ
     shortest, longest = firstindex(λ), lastindex(λ)
     threshold = [strength * (χ[shortest, id] + χ[longest, id]) / 2 for id in 1:nd]
 
     spread(nd) do id, _
-        T, ne = model.temp[id], model.elec[id]
+        T, ne, n = model.temp[id], model.elec[id], at(id)
         B = [thermalemission(ν, T) for ν in ν]
         stim = [stimulated(ν, T) for ν in ν]
         for line in lines
-            κ, a, Δν = center(line, b, line.ν, T, ne, broadening[id], n[id], vturb)
+            κ, a, Δν = center(line, b, line.ν, T, ne, broadening[id], n, vturb)
             width = extent(κ * stimulated(line.ν, T), a, threshold[id]) * Δν
             from = searchsortedfirst(λ, light / (line.ν + width))
             to = line.ν > width ? searchsortedlast(λ, light / (line.ν - width)) : nλ
@@ -151,9 +179,9 @@ function absorb!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Re
 end
 
 # The point of the frequencies ν₁ > … of an interval near the center ν₀ of a line, counted from 3 as `INISET` does. It
-# looks at every second point after the first step, and so can stop short of the nearest one. A line on the first point
-# of an interval is at 3, however its frequency is rounded.
-function nearest(ν::AbstractVector, ν₀::Real, density::Real)
+# looks at every `pace`th point after the first step, and so with 2, as for the atomic lines, can stop short of the
+# nearest one. A line on the first point of an interval is at 3, however its frequency is rounded.
+function nearest(ν::AbstractVector, ν₀::Real, density::Real, pace::Integer = 2)
     n = length(ν) + 2
     at = trunc(Int, 3 + density * (ν[1] - ν₀) + POINT_ROUNDING)
     (at <= 3 || at >= n) && return at
@@ -163,7 +191,7 @@ function nearest(ν::AbstractVector, ν₀::Real, density::Real)
     k = at + step
     while 3 <= k <= n && abs(ν[k-2] - ν₀) < best
         at, best = k, abs(ν[k-2] - ν₀)
-        k += 2step
+        k += pace * step
     end
     at
 end
@@ -171,20 +199,27 @@ end
 # the lines of one interval of Synspec, whose frequencies are ν: `κ` gets their opacity at depth id. The stimulated
 # emission and the Doppler widths are those of the middle of the interval, ν̄, and the points that a line reaches are
 # counted as if they were evenly spaced.
-function blend!(κ::AbstractVector, ν::AbstractVector, ν̄::Real, lines::AbstractVector{<:SelectedLine},
+function blend!(κ::AbstractVector, ν::AbstractVector, ν̄::Real, lines::AbstractVector,
                 members::AbstractVector{<:Integer}, T::Real, ne::Real, broadening::Real, n, threshold::Real,
                 vturb::Real)
+    fill!(κ, 0)
+    deposit!(κ, ν, ν̄, lines, members, T, ne, broadening, n, threshold, vturb)
+end
+
+# the same, added to what `κ` has
+function deposit!(κ::AbstractVector, ν::AbstractVector, ν̄::Real, lines::AbstractVector,
+                  members::AbstractVector{<:Integer}, T::Real, ne::Real, broadening::Real, n, threshold::Real,
+                  vturb::Real)
     b = Tlusty208()
     total = length(ν) + 2
     density = (total - 3) / (ν[1] - ν[end])
     stim = stimulated(ν̄, T)
-    fill!(κ, 0)
     for il in members
         line = lines[il]
         κ₀, a, Δν = center(line, b, ν̄, T, ne, broadening, n, vturb)
         κ₀ *= stim
         half = density * extent(κ₀, a, threshold) * Δν + 1.5
-        at = nearest(ν, line.ν, density)
+        at = nearest(ν, line.ν, density, pace(line))
         from = floor(Int, max(at - half, 3.0))
         to = floor(Int, at + half)
         (from >= total || to <= 2) && continue
@@ -212,21 +247,30 @@ With `ionizedhelium = true` the lines of He II are computed in the same way, wit
 those of the list are left out. With [`Tlusty208`](@ref) a `grid` is computed as Synspec computes it: the continuum and
 the scattered light are interpolated between the ends of each interval of the grid, and the emission of the lines of the
 list is that of its middle.
+
+In a cool star, `molecules = true` gives the spectrum the molecules of the [`Gas`](@ref), with the data of `dir`, and
+`bands`, a [`MolecularLineList`](@ref) or a selection from one, their lines. The grid follows the atomic lines alone, as
+Synspec's does.
 """
 function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::AbstractVector{<:Real},
                     lines::AbstractVector{<:SelectedLine}; nμ::Integer = 3, ionizedhelium::Bool = false,
-                    kw...) where {T}
+                    bands = nothing, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...) where {T}
     all(>(0), λ) || throw(ArgumentError("wavelengths must be positive"))
     ionizedhelium && (lines = filter(l -> listed(l.line, ionizedhelium), lines))
     any(l -> l.line.atom == 2, lines) && @warn "the lines of helium have Voigt profiles"
     ν = constants().LIGHT ./ λ
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    kw = (; kw..., molecules, gas)
     χ, η, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw...)
     absorb!(χ, η, λ, lines, spec, atoms, model; kw...)
-    for h in hydrogenic(spec, atoms, model; ionizedhelium, kw...)
+    molecular = select(bands, spec, atoms, model, λ; kw...)
+    isempty(molecular) || absorb!(χ, η, λ, molecular, spec, atoms, model; kw...)
+    settled = settle(gas, model)
+    for h in hydrogenic(spec, atoms, settled; ionizedhelium, kw...)
         absorb!(χ, η, λ, h)
     end
     H = similar(ν)
-    emerge!(H, Val(length(model.dm)), Angles(nμ), ν, model, χ, η, σ)
+    emerge!(H, Val(length(model.dm)), Angles(nμ), ν, settled, χ, η, σ)
     Spectrum(collect(float.(λ)), H)
 end
 
@@ -237,23 +281,32 @@ synthesize(::Behaviour, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGr
     synthesize(spec, atoms, model, grid.λ, grid.lines; kw...)
 
 function synthesize(::Tlusty208, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGrid; nμ::Integer = 3,
-                    strength::Real = 1.0e-4, vturb::Real = 2.0, ionizedhelium::Bool = false, kw...)
+                    strength::Real = 1.0e-4, vturb::Real = 2.0, ionizedhelium::Bool = false, cutoff::Real = 10.0,
+                    bands = nothing, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...)
     kept = [listed(l.line, ionizedhelium) for l in grid.lines]
     any(l -> l.line.atom == 2, view(grid.lines, kept)) && @warn "the lines of helium have Voigt profiles"
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    kw = (; kw..., molecules, gas)
     n, broadening = perturbers(spec, atoms, model; kw...)
-    gases = hydrogenic(spec, atoms, model; vturb, ionizedhelium, kw...)
+    molecular = select(bands, spec, atoms, model, grid.λ; strength, vturb, cutoff, kw...)
+    settled = settle(gas, model)
+    stark = hydrogenic(spec, atoms, settled; vturb, ionizedhelium, kw...)
     ν = constants().LIGHT ./ grid.λ
     angles = Angles(nμ)
     H = similar(ν)
+    middle = (grid.λ[1] + grid.λ[end]) / 20                  # nm
     for (points, members) in zip(grid.intervals, grid.members)
         ends = [ν[first(points)], ν[last(points)]]
         χ, η, σ = absorb(spec, atoms, tabulate(atoms, ends), model; kw...)
         χₕ, ηₕ = zeros(length(points), length(model.dm)), zeros(length(points), length(model.dm))
-        for h in gases
+        for h in stark
             blend!(χₕ, ηₕ, view(grid.λ, points), h)
         end
-        interval!(view(H, points), Val(length(model.dm)), angles, view(ν, points), model, χ, η, σ, χₕ, ηₕ, grid.lines,
-                  filter(i -> kept[i], members), n, broadening, strength, vturb)
+        near = isempty(molecular) ? Int[] :
+               window(molecular, view(grid.λ, points), view(ν, points),
+                      margin(grid.spacing, grid.λ[first(points)] / 10, middle), cutoff)
+        interval!(view(H, points), Val(length(model.dm)), angles, view(ν, points), settled, χ, η, σ, χₕ, ηₕ,
+                  grid.lines, filter(i -> kept[i], members), n, broadening, molecular, near, gas, strength, vturb)
     end
     Spectrum(copy(grid.λ), H)
 end
@@ -261,7 +314,7 @@ end
 # the flux at the frequencies ν of one interval, from the continuum χ, η, σ at its two ends, the opacity and emissivity
 # χₕ, ηₕ of the hydrogenic lines, and those of the lines of the list
 function interval!(H::AbstractVector, ::Val{ND}, angles::Angles, ν::AbstractVector{R}, model::Model, χ, η, σ, χₕ, ηₕ,
-                   lines, members, n, broadening, strength::Real, vturb::Real) where {ND,R}
+                   lines, members, n, broadening, molecular, near, gas, strength::Real, vturb::Real) where {ND,R}
     light = constants().LIGHT
     m, T, ρ = SVector{ND,R}(model.dm), SVector{ND,R}(model.temp), SVector{ND,R}(model.dens)
     column(x, end_) = SVector(ntuple(id -> R(x[end_, id]), Val(ND)))
@@ -279,6 +332,8 @@ function interval!(H::AbstractVector, ::Val{ND}, angles::Angles, ν::AbstractVec
         threshold = strength * (χ[1, id] + χ[2, id]) / 2
         blend!(view(κline, :, id), ν, ν̄, lines, members, model.temp[id], model.elec[id], broadening[id], n[id],
                threshold, vturb)
+        isempty(near) || deposit!(view(κline, :, id), ν, ν̄, molecular, near, model.temp[id], model.elec[id],
+                                  broadening[id], perturber(gas, id), threshold, vturb)
     end
     B̄ = SVector(ntuple(id -> R(thermalemission(ν̄, model.temp[id])), Val(ND)))
 
@@ -294,11 +349,17 @@ function interval!(H::AbstractVector, ::Val{ND}, angles::Angles, ν::AbstractVec
     H
 end
 
-synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::AbstractVector{<:Real}, lines::LineList; kw...) where {T} =
+function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::AbstractVector{<:Real}, lines::LineList;
+                    molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...) where {T}
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    kw = (; kw..., molecules, gas)
     synthesize(spec, atoms, model, λ, select(lines, spec, atoms, model, λ; kw...); kw...)
+end
 
 function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::Tuple{Real,Real}, lines::LineList;
-                    kw...) where {T}
+                    molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...) where {T}
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    kw = (; kw..., molecules, gas)
     chosen = select(lines, spec, atoms, model, collect(float.(λ)); kw...)
     synthesize(spec, atoms, model, sample(chosen, model, λ; kw...); kw...)
 end

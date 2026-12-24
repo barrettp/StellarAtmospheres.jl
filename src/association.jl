@@ -31,10 +31,47 @@ const EV_ERG = degrade(1.6018e-12)
 const H2_BINDING = degrade(4.476)                   # eV
 const DENSEST_UNCOUNTED = -20.0                     # log10 of the pressure below which a molecule is left out
 
+"""
+    Program
+
+Whose molecular equilibrium [`associate`](@ref) finds: that of the structure of a model ([`Structure`](@ref), TLUSTY) or
+that of a spectrum ([`Synthesis`](@ref), Synspec).
+"""
+abstract type Program end
+
+"""
+    Structure()
+
+The equilibrium of the structure of a model, TLUSTY's: elements that the input does not name have a trace of their solar
+abundance.
+"""
+struct Structure <: Program end
+
+"""
+    Synthesis(abundances)
+
+The equilibrium of a spectrum, Synspec's, with the `abundances` of all 92 elements relative to hydrogen.
+"""
+struct Synthesis{V<:AbstractVector{<:Real}} <: Program
+    abundances::V
+    function Synthesis(abundances::V) where {V<:AbstractVector{<:Real}}
+        length(abundances) == EQUILIBRIUM_ELEMENTS ||
+            throw(DimensionMismatch("a spectrum needs the abundances of $EQUILIBRIUM_ELEMENTS elements"))
+        new{V}(abundances)
+    end
+end
+
 # the relative change of all pressures, summed, that ends the iterations; TLUSTY stops far from the solution, as each
 # step is only half of the Newton step
-tolerance(::Tlusty208) = degrade(0.001)
-tolerance(::Corrected) = 1e-10
+tolerance(::Tlusty208, ::Structure) = degrade(0.001)
+tolerance(::Tlusty208, ::Synthesis) = degrade(1.0e-5)
+tolerance(::Corrected, ::Program) = 1e-10
+
+# the helium atoms per hydrogen atom in the first guess of the pressure of hydrogen, which stands for all other elements.
+# Synspec takes helium alone, but its gas has the others too
+helium(::Behaviour, ::Structure, c::Abundances, k::Integer) = c.ytot[k] - 1
+helium(::Behaviour, p::Synthesis, c::Abundances, k::Integer) = sum(view(p.abundances, 2:EQUILIBRIUM_ELEMENTS))
+helium(::Tlusty208, p::Synthesis, c::Abundances, k::Integer) = p.abundances[2] / p.abundances[1]
 
 """
     Mixture
@@ -42,7 +79,8 @@ tolerance(::Corrected) = 1e-10
 A gas in the equilibrium of [`associate`](@ref): the electron density `elec` (cm⁻³), the mass density `dens` of the
 nuclei (g cm⁻³), the mean mass per particle `mass` in hydrogen masses, the number densities of the neutral `atoms`, of
 the once and twice ionized `ions` and `doubles` (all by atomic number) and of the `molecules` (in the order of the
-table), and the internal `energy` and `entropy` per unit volume. Under `Tlusty208()` the doubly ionized atoms are not
+table) with their partition functions `partitions` (Irwin's, or those from their dissociation constants), and the
+internal `energy` and `entropy` per unit volume. Under `Tlusty208()` the doubly ionized atoms are not
 part of `dens`, `mass`, `energy` and `entropy`, and molecules of negligible pressure are zero where TLUSTY keeps the
 densities of an earlier call.
 """
@@ -54,6 +92,7 @@ struct Mixture
     ions::MVector{EQUILIBRIUM_ELEMENTS,Float64}
     doubles::MVector{EQUILIBRIUM_ELEMENTS,Float64}
     molecules::Vector{Float64}
+    partitions::Vector{Float64}
     energy::Float64
     entropy::Float64
 end
@@ -73,12 +112,15 @@ initialize!(::Corrected, P, fictitious) = P .= max.(fictitious, FICTITIOUS_FLOOR
 electronmass(::Tlusty208) = ELEMENTS[EQUILIBRIUM_ELEMENTS].weight
 electronmass(::Corrected) = ELECTRON_MASS
 
-# TLUSTY counts a doubly ionized atom as one charge and drops the positive molecular ions from the charge balance (it
-# sums their pressure, SPNPLU, and does not use it)
+# TLUSTY counts a doubly ionized atom as one charge, and so does Synspec
 multiplicity(::Tlusty208) = 1
 multiplicity(::Corrected) = 2
-cationic(::Tlusty208, p::Real) = 0.0
-cationic(::Corrected, p::Real) = p
+
+# What the positive molecular ions, of the pressure p, add to the square of the electron pressure. TLUSTY drops them (it
+# sums their pressure, SPNPLU, and does not use it); Synspec adds the pressure without the electron pressure
+cationic(::Tlusty208, ::Structure, p::Real, pe::Real) = 0.0
+cationic(::Tlusty208, ::Synthesis, p::Real, pe::Real) = p
+cationic(::Corrected, ::Program, p::Real, pe::Real) = p * pe
 
 # TLUSTY leaves the doubly ionized atoms out of the particles, the mass, the energy and the entropy (ANION2, which
 # nothing reads)
@@ -118,7 +160,7 @@ end
 # Solve for the fictitious pressures `P` of the elements and the electron pressure `pe` (RUSSEL), at the gas pressure
 # `pg`, from the guesses in `P` and `pe`; `partial` receives the pressures of the molecules
 function russell!(P, partial::AbstractVector, table::MoleculeTable, c::Abundances, irwin::IrwinTable, xkp, xk2,
-                  k::Integer, T::Real, pg::Real, pe::Real, fresh::Bool)
+                  program::Program, k::Integer, T::Real, pg::Real, pe::Real, fresh::Bool)
     b = behaviour()::Union{Corrected,Tlusty208}
     θ = RUSSELL_THETA / T
     tk = 1 / (T * RUSSELL_BOLTZMANN)
@@ -133,14 +175,14 @@ function russell!(P, partial::AbstractVector, table::MoleculeTable, c::Abundance
         xkp[i] = g1 / g0 * PARTITION_FACTOR * t25 * exp(-χ[1] * θ / RUSSELL_LN10)
         xk2[i] = i == 1 ? 0.0 : max(g2 / g1 * PARTITION_FACTOR * t25 * exp(-χ[2] * θ / RUSSELL_LN10), FICTITIOUS_FLOOR)
     end
-    fph = hydrogenpressure(θ, pg, c.ytot[k] - 1, xkp[1], dhh)
+    fph = hydrogenpressure(θ, pg, helium(b, program, c, k), xkp[1], dhh)
     for i in 1:EQUILIBRIUM_ELEMENTS
-        fictitious[i] = concentration(c, i, k) * fph
+        fictitious[i] = concentration(program, c, i, k) * fph
     end
     fresh && initialize!(b, P, fictitious)
     fx = zero(MVector{EQUILIBRIUM_ELEMENTS,Float64})
     dfx = zero(MVector{EQUILIBRIUM_ELEMENTS,Float64})
-    ε = tolerance(b)
+    ε = tolerance(b, program)
     for _ in 1:EQUILIBRIUM_ITERATIONS+1
         for i in 1:EQUILIBRIUM_ELEMENTS
             dfx[i] = 1 + xkp[i] / pe * (1 + xk2[i] / pe)
@@ -173,7 +215,7 @@ function russell!(P, partial::AbstractVector, table::MoleculeTable, c::Abundance
         for i in 1:EQUILIBRIUM_ELEMENTS
             charge += xkp[i] * P[i] * (1 + multiplicity(b) * xk2[i] / pe)
         end
-        charge = sqrt((charge + cationic(b, cations) * pe) / (1 + anions / pe))
+        charge = sqrt((charge + cationic(b, program, cations, pe)) / (1 + anions / pe))
         change += abs((pe - charge) / pe)
         pe = (charge + pe) * 0.5
         change > ε || break
@@ -183,7 +225,9 @@ end
 
 # the number of nuclei of element `i` per hydrogen nucleus at depth `k`: elements that the input does not name, or leaves
 # out, have a trace of their solar abundance
-concentration(c::Abundances, i::Integer, k::Integer) = i <= length(c) ? c.nominal[i, k] : c.solar[i] * TRACE_ABUNDANCE
+concentration(::Structure, c::Abundances, i::Integer, k::Integer) =
+    i <= length(c) ? c.nominal[i, k] : c.solar[i] * TRACE_ABUNDANCE
+concentration(p::Synthesis, c::Abundances, i::Integer, k::Integer) = p.abundances[i]
 
 # the sums over the species: particles per nucleus, entropy over k, and mass in hydrogen masses; `n` is the number
 # density of a species of mass `m` in hydrogen masses, `u` its partition function and `dulog` d ln u / d ln T
@@ -194,20 +238,20 @@ function accrue(sums::NTuple{3,Float64}, nuclei::Real, lnkT::Real, n::Real, m::R
 end
 
 """
-    associate(abundances, id, T, N, ne; pressures = nothing) -> Mixture
+    associate(abundances, id, T, N, ne; pressures = nothing, program = Structure()) -> Mixture
 
 The equilibrium of atoms, ions and molecules (`MOLEQ`) at depth `id`, for temperature `T` and total particle density
-`N`, from the guess `ne` of the electron density. It needs the Irwin partition functions and the molecule data: give
-`dir` and `molecules > 0` to [`compose`](@ref).
+`N`, from the guess `ne` of the electron density, as the `program` finds it. It needs the Irwin partition functions and the molecule data: give
+`dir` and `molecules = true` to [`compose`](@ref).
 
 `pressures`, a vector of the fictitious pressures of the 92 elements, is the starting guess and receives the solution;
 zeros ask for a fresh start. The solution depends on the guess under `Tlusty208()`, which stops the iterations early, as
 TLUSTY starts each call from the last.
 """
 function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
-                   pressures::Union{Nothing,AbstractVector{Float64}} = nothing)
+                   pressures::Union{Nothing,AbstractVector{Float64}} = nothing, program::Program = Structure())
     table, irwin = c.moleculetable, c.irwintable
-    table === nothing && throw(ArgumentError("the molecular equilibrium needs `molecules > 0` and `dir` in `compose`"))
+    table === nothing && throw(ArgumentError("the molecular equilibrium needs `molecules = true` and `dir` in `compose`"))
     irwin === nothing &&
         throw(ArgumentError("the molecular equilibrium needs the Irwin partition functions, data/irwin_bc.dat"))
     pressures === nothing || length(pressures) == EQUILIBRIUM_ELEMENTS ||
@@ -221,7 +265,7 @@ function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
     partial = zeros(length(table))
     xkp = zero(MVector{EQUILIBRIUM_ELEMENTS,Float64})
     xk2 = zero(MVector{EQUILIBRIUM_ELEMENTS,Float64})
-    pe = russell!(P, partial, table, c, irwin, xkp, xk2, composition(b, id), T, N / tk, ne / tk, fresh)
+    pe = russell!(P, partial, table, c, irwin, xkp, xk2, program, composition(b, id), T, N / tk, ne / tk, fresh)
     pressures === nothing || (pressures .= P)
 
     elec = pe * tk
@@ -266,6 +310,7 @@ function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
         energy += ((ELEMENTS[i].χ[1] + ELEMENTS[i].χ[2]) * EV_ERG + dulog / tk) * n
     end
     molecules = zeros(length(table))
+    partitions = ones(length(table))
     θ = MOLEQ_THETA / T
     for (j, molecule) in enumerate(table.molecules)
         logp = log10(partial[j] + FICTITIOUS_FLOOR)
@@ -283,6 +328,7 @@ function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
         u = max(u, 1.0)
         dulog = max(dulog, 0.0)
         molecules[j] = n
+        partitions[j] = u
         sums = accrue(sums, nuclei, lnkT, n, m, u, dulog, T)
         energy += dulog / tk * n
         j == H2_MOLECULE && (energy -= H2_BINDING * EV_ERG * n)
@@ -290,7 +336,8 @@ function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
     particles, entropy, mass = sums
     entropy += (lnkT - log(elec) + 1.5 * log(ELECTRON_MASS) + ENTROPY_CONSTANT) * elec
     particles += elec / nuclei
-    Mixture(elec, mass * K.HMASS, mass / particles / nuclei, atoms, ions, doubles, molecules, energy, entropy * K.BOLTZMANN)
+    Mixture(elec, mass * K.HMASS, mass / particles / nuclei, atoms, ions, doubles, molecules, partitions, energy,
+            entropy * K.BOLTZMANN)
 end
 
 # Set the mean mass per heavy particle and the abundances of the explicit atoms at depth `id` from the equilibrium `m`
@@ -310,7 +357,7 @@ end
 
 # The atomic values again at a depth that has no molecules. TLUSTY keeps the abundances of an earlier equilibrium.
 function restore!(c::Abundances, id::Integer)
-    c.molecules > 0 || return c
+    c.molecules || return c
     c.wmm[id] = c.wmy[id] * constants().HMASS / c.ytot[id]
     revert!(behaviour(), c, id)
 end

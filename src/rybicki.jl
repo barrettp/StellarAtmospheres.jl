@@ -105,7 +105,7 @@ disturb(::Thermal, atoms::Atoms, abund::Abundances, model::Model, original::Abun
 
 function disturb(s::Statistical, atoms::Atoms, abund::Abundances, model::Model, original::Abundances, shifted::Model;
                  bergfc::Real, popzero::Real)
-    abund.molecules > 0 && return occupy(s, atoms, abund, shifted; bergfc, popzero).popul
+    abund.molecules && return occupy(s, atoms, abund, shifted; bergfc, popzero).popul
     now = occupy(atoms, abund, shifted; bergfc, popzero).popul
     before = occupy(atoms, original, model; bergfc, popzero).popul
     map((n, p, q) -> q > 0 ? n * p / q : n, now, model.popul, before)
@@ -114,8 +114,8 @@ end
 # Whether the emissivity follows the temperature as that of a gas in LTE, through the Planck function, or as the
 # populations of the displaced model give it. TLUSTY takes the first with molecules, out of LTE too, and so does
 # `Corrected()`: it sets only the matrix of an iteration, and with the exact derivative the iterations diverge.
-planckian(::Thermal, molecules::Integer) = true
-planckian(::Statistical, molecules::Integer) = molecules > 0
+planckian(::Thermal, molecules::Bool) = true
+planckian(::Statistical, molecules::Bool) = molecules
 
 # the temperature that OPACTR divides the displacements by: that of the depth, but TLUSTY leaves in `T` the deepest one,
 # the last that its loops set
@@ -125,8 +125,8 @@ unit(::Tlusty208, T::AbstractVector, id::Integer) = T[end]
 # the behaviour that this divisor follows. It sets only the matrix of an iteration, not the model that it converges to.
 # With molecules, and with an opacity table, the steps of the exact derivatives overshoot from the grey model and the
 # iterations diverge, and TLUSTY's divisor, which makes the derivatives of the upper depths smaller, lets them converge
-scaling(::CrossSections, b::Behaviour, molecules::Integer) = molecules > 0 ? Tlusty208() : b
-scaling(::TableSections, b::Behaviour, molecules::Integer) = Tlusty208()
+scaling(::CrossSections, b::Behaviour, molecules::Bool) = molecules ? Tlusty208() : b
+scaling(::TableSections, b::Behaviour, molecules::Bool) = Tlusty208()
 
 # the gas pressure of the model displaced in temperature by the fraction δ: the radiative force follows the fourth power
 # of the temperature (`grd` is the acceleration at the first depth and the flux difference elsewhere)
@@ -204,7 +204,7 @@ expose(::Corrected, table, atoms::Atoms, c::Composition, displaced::Composition,
     model, scatterers(table, c)
 function expose(::Tlusty208, table, atoms::Atoms, c::Composition, displaced::Composition, model::Model; bergfc::Real,
                 popzero::Real, populations::Populations)
-    c.abund.molecules > 0 || return model, scatterers(table, c)
+    c.abund.molecules || return model, scatterers(table, c)
     popul, neutrals = copy(model.popul), copy(c.neutrals)
     abund = displaced.abund
     for id in eachindex(model.dm)
@@ -569,7 +569,7 @@ not implemented.
 With [`TableSections`](@ref) in place of `freq` the opacity is that of a table (`ioptab < 0`), for a model in LTE without
 explicit levels, such as that of [`solve`](@ref) with them. The Rosseland depths are then those of every iteration.
 
-With `molecules > 0` the equilibrium with molecules gives the densities and abundances of every model, and the opacity
+With `molecules = true` the equilibrium with molecules gives the densities and abundances of every model, and the opacity
 has the sources of cool atmospheres. TLUSTY keeps the mean mass of the atoms in this scheme ([`Composition`](@ref)).
 """
 function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model,
@@ -601,7 +601,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     iron === nothing ||
         throw(ArgumentError("the iron lines of opacity sampling are not implemented in the Rybicki scheme"))
     sections = tabulate(atoms, grid; bfinterp)
-    abund.molecules > 0 && (sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...))
+    abund.molecules && (sources = (; sources..., enable(spec.object; kw..., induced = abund.induced)...))
     neutrals = scatterers(sections, composition)
     # the profiles of a model: those held, or else its own, if the grid has lines
     shine(model) = supply(held, spec, atoms, model, grid; abund = composition.abund, bergfc, kw...)
@@ -642,7 +642,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     # ionization of a deep layer where it is. They are kept in the form of the rates of `s.entering` (RRD).
     linearize!(::Thermal, model) = nothing
     function linearize!(s::Statistical, model)
-        composition.abund.molecules > 0 || return
+        composition.abund.molecules || return
         lines = shine(model)
         rates = irradiate(Feautrier(), spec, atoms, model, grid; formal..., kw..., profiles = lines,
                           abund = composition.abund, rybicki = 1, precond = 0, previous = s.rates, zeroed = s.zeroed)
@@ -671,7 +671,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         if extrapolated
             T = bound(behaviour(), extrapolate(model.temp, past[end], past[end-1], past[end-2]), model.temp, limittemp)
             model = Model(model.dm, T, model.elec, model.dens; model.totn, model.zd, popul = model.popul)
-            abund.molecules > 0 && react!(composition, atoms, model)    # the neutrals of the new temperatures
+            abund.molecules && react!(composition, atoms, model)    # the neutrals of the new temperatures
         else
             push!(past, copy(model.temp))
             length(past) > 3 && popfirst!(past)

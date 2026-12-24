@@ -35,9 +35,13 @@ that he has no objection to this Julia port.
 - Every `.lines` file: the lines that Synspec 54 selected for a model, one per line: ion, frequency, excitation
   energies over k, ln gf, three damping parameters and the reach of the profile. A copy of Synspec with print
   statements added wrote them.
+- `molecules/spectrum.list` and `spectrum.molecules`: the records between 499.75 and 500.06 nm of the line lists
+  `gfATO.dat` (without the elements above zinc) and `gfMOL.dat`, of Kurucz, and `data/EXOMOL/*.pf`: the lines at the
+  temperatures of the cool model, and the last, of the ExoMol partition functions that come with TLUSTY.
+  `molecules/spectrum.spec` is the flux that Synspec 54 computed with them.
 - Every `.spec` file: opacities at one depth and the spectrum that Synspec 54 computed for a model with lines, from a
   copy changed to print the frequencies and the opacities; `hhe35nl.spec` with a line list without the lines of carbon,
-  nitrogen and oxygen, `ha.spec` with the excerpt of `tremblay.dat`.
+  nitrogen and oxygen, `ha.spec` with the excerpt of `tremblay.dat`; `molecules/spectrum.spec` has the flux alone.
 
 ## Written for these tests
 

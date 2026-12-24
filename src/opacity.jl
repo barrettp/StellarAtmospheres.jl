@@ -602,6 +602,15 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
     c
 end
 
+# the free-free absorption of He⁻ for `ahe` helium atoms and `ne` electrons per cm³, to be corrected for the stimulated
+# emission (OPADD)
+struct HeliumAnion end
+function absorb(::HeliumAnion, ν::Real, T::Real, ne::Real, ahe::Real)
+    b = behaviour()
+    fa, fb, fc = map(x -> x[1] + (x[2] + x[3] / ν) / ν, HEMINUS_FF)
+    (store(b, fa) * T + store(b, fb) + store(b, fc) / T) * ne * ahe
+end
+
 # add the continuum `j` of the table, the transition `tr`, to the absorption a and the emission e
 function ionize!(a::AbstractVector, e::AbstractVector, tally, tr::Transition, table::CrossSections, layer::Layer,
                  points::AbstractUnitRange{<:Integer}, j::Integer; bergfc::Real)

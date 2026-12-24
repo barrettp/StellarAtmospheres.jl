@@ -77,7 +77,7 @@ function absorb(::MolecularAnion, ν::Real, T::Real, ne::Real, nh2::Real)
     j == 0 && throw(ArgumentError("the H₂⁻ table does not reach the temperature $T"))
     λ = H2MINUS_LIGHT / ν
     # the wavelengths decrease: the number of rows above λ
-    i = λ == first(λs) ? 1 : λ == last(λs) ? length(λs) - 1 : searchsortedfirst(λs, λ; rev = true) - 1
+    i = λ == first(λs) ? 1 : λ == last(λs) ? length(λs) - 1 : searchsortedfirst(λs, λ, Base.Order.Reverse) - 1
     j == length(θs) && throw(ArgumentError("the H₂⁻ table does not reach the temperature $T"))
     κ = i == 0 ? 0.0 :
         i == length(λs) ? spill(behaviour(), i, j, λ, θ) :
@@ -97,8 +97,8 @@ function spill(::Tlusty208, i, j, λ, θ)
                 (λ - λs[i]) / (0 - λs[i]), (θ - θs[j]) / (θs[j+1] - θs[j]))
 end
 
-# the partition function times the cross-section of a molecule, from the column n of its table and the excess of the
-# energy over that column, in units of the column spacing
+# the cross-section of a molecule and its partition function, from the column n of its table and the excess of the energy
+# over that column, in units of the column spacing
 function tabulated(cross::AbstractMatrix, partition::AbstractVector, n::Integer, excess::Real, T::Real)
     i = max(trunc(Int, (T - 1000) * (1 / PARTITION_GRID.step) + 1), 1)
     Ti = i * PARTITION_GRID.step + PARTITION_GRID.start
@@ -106,38 +106,48 @@ function tabulated(cross::AbstractMatrix, partition::AbstractVector, n::Integer,
     k = max(trunc(Int, (T - 2000) * (1 / SECTION_GRID.step) + 1), 1)
     Tk = k * SECTION_GRID.step + SECTION_GRID.start
     at(k) = cross[k, n] + (cross[k, n+1] - cross[k, n]) * excess * 10
-    exp((at(k) + (at(k + 1) - at(k)) * (T - Tk) * (1 / SECTION_GRID.step)) * BAND_LN10) * U
+    exp((at(k) + (at(k + 1) - at(k)) * (T - Tk) * (1 / SECTION_GRID.step)) * BAND_LN10), U
 end
 
 photon(ν::Real) = ν / BAND_LIGHT / BAND_EV      # in eV
 
 """
-    absorb(::Methylidyne, ν, T) -> σU
+    absorb(::Methylidyne, ν, T) -> σ
 
-Cross-section of CH (cm²) times its partition function at the frequency ν, from the tables of ATLAS9 (`SBFCH`), zero
-from 9000 K on and outside 2 to 10.5 eV. TLUSTY computes it and returns zero, which [`Tlusty208`](@ref) reproduces.
+Cross-section of CH (cm²) at the frequency ν, from the tables of ATLAS9 (`SBFCH`), to be multiplied by the number of
+CH molecules; zero from 9000 K on and outside 2 to 10.5 eV. TLUSTY computes it and returns zero, which
+[`Tlusty208`](@ref) reproduces.
 """
 absorb(m::Methylidyne, ν::Real, T::Real) = absorb(behaviour(), m, ν, T)
 
 absorb(::Tlusty208, ::Methylidyne, ν::Real, T::Real) = 0.0
+absorb(::Corrected, m::Methylidyne, ν::Real, T::Real) = first(section(m, ν, T))
 
-function absorb(::Corrected, ::Methylidyne, ν::Real, T::Real)
+"""
+    absorb(::Hydroxyl, ν, T) -> σ
+
+Cross-section of OH (cm²) at the frequency ν, from the tables of ATLAS9 (`SBFOH`), to be multiplied by the number of
+OH molecules; zero from 9000 K on and outside 2.1 to 15 eV. TLUSTY multiplies it by the partition function of OH, as
+ATLAS9 does, but then by the number of molecules where ATLAS9 has that number over the partition function, which makes
+the opacity some hundred to some thousand times too large; [`Tlusty208`](@ref) reproduces that product.
+"""
+absorb(m::Hydroxyl, ν::Real, T::Real) = absorb(behaviour(), m, ν, T)
+
+absorb(::Tlusty208, m::Hydroxyl, ν::Real, T::Real) = prod(section(m, ν, T))
+absorb(::Corrected, m::Hydroxyl, ν::Real, T::Real) = first(section(m, ν, T))
+
+# the cross-section and the partition function of CH and of OH, zero outside their tables
+function section(::Methylidyne, ν::Real, T::Real)
     E = photon(ν)
     n = trunc(Int, E * 10)
-    (T >= BAND_TMAX || n < CH_COLUMNS[1] || n > CH_COLUMNS[2]) && return 0.0
+    (T >= BAND_TMAX || n < CH_COLUMNS[1] || n > CH_COLUMNS[2]) && return (0.0, 0.0)
     tabulated(CH_CROSS, CH_PARTITION, n, E - Float64(Float32(n) * Float32(BAND_STEP)), T)
 end
 
-"""
-    absorb(::Hydroxyl, ν, T) -> σU
-
-Cross-section of OH (cm²) times its partition function at the frequency ν, from the tables of ATLAS9 (`SBFOH`), zero
-from 9000 K on and outside 2.1 to 15 eV.
-"""
-function absorb(::Hydroxyl, ν::Real, T::Real)
+function section(::Hydroxyl, ν::Real, T::Real)
     E = photon(ν)
     n = trunc(Int, E * 10 - 20)
-    (T >= BAND_TMAX || n <= 0 || n >= size(OH_CROSS, 2)) && return 0.0
+    (T >= BAND_TMAX || n <= 0 || n >= size(OH_CROSS, 2)) && return (0.0, 0.0)
     # in single precision, where the reference build of TLUSTY rounds the product and the sum once
     tabulated(OH_CROSS, OH_PARTITION, n, E - Float64(fma(Float32(n), Float32(BAND_STEP), Float32(OH_OFFSET))), T)
 end
@@ -231,7 +241,7 @@ function cool(b::B, ν::Real, T::Real, ne::Real, ah::Real, ahe::Real, n::Neutral
               ciahhe::Integer) where {B<:Behaviour}
     ab0 = ab1 = last = 0.0
     ch > 0 && (ab0 += absorb(b, Methylidyne(), ν, T) * n.ch)
-    oh > 0 && (ab0 += absorb(Hydroxyl(), ν, T) * n.oh)
+    oh > 0 && (ab0 += absorb(b, Hydroxyl(), ν, T) * n.oh)
     h2minus > 0 && (ab1 += last = absorb(MolecularAnion(), ν, T, ne, n.h2))
     ciah2h2 + ciah2he + ciah2h + ciahhe == 0 && return (ab0, ab1)
     induced === nothing && throw(ArgumentError("collision-induced absorption needs the tables: give `dir` with data/CIA_*.dat to `compose`, or switch it off"))

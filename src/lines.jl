@@ -171,7 +171,8 @@ function inventory(spec::Spec, composed::Abundances, model::Model, id::Integer)
     T, ne = model.temp[id], model.elec[id]
     n = hydrogen(spec, composed, model, id)
     teff = emit(spec.object)
-    [n * abundance(spec, composed, i, id) .* ionize(i, ceiling(i, teff), T, ne) for i in 1:HYPERION-1]
+    table = composed.irwintable              # Synspec takes Irwin's partition functions of the atoms
+    [n * abundance(spec, composed, i, id) .* ionize(i, ceiling(i, teff), T, ne; table) for i in 1:HYPERION-1]
 end
 
 """
@@ -190,7 +191,7 @@ yet. With [`Tlusty208`](@ref) the Doppler width of every line is that at the sta
 function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model,
                 λ::AbstractVector{<:Real}; strength::Real = 1.0e-4, cutoff::Real = 10.0,
                 depth::Integer = 2 * length(model.dm) ÷ 3, vturb::Real = 2.0, ionizedhelium::Bool = false,
-                kw...) where {R}
+                molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...) where {R}
     nd = length(model.dm)
     1 <= depth <= nd || throw(ArgumentError("the standard depth must be one of the $nd depth points"))
     strength > 0 || throw(ArgumentError("the strength of the weakest line must be positive"))
@@ -200,11 +201,11 @@ function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, mod
 
     # the smaller of the thermal opacities of the continuum at both ends of the spectrum
     ν = [K.LIGHT / first, K.LIGHT / last]
-    χ, _, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw...)
+    gas = equilibrate(spec, model; molecules, gas, kw...)
+    χ, _, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw..., molecules, gas)
     continuum = min(χ[1, depth] - σ[1, depth], χ[2, depth] - σ[2, depth])
 
-    composed = compose(spec; kw..., nd, irwin = 0)
-    n = inventory(spec, composed, model, depth)
+    n = gas === nothing ? inventory(spec, compose(spec; kw..., nd, irwin = 0), model, depth) : gas.atoms[depth]
     T = model.temp[depth]
     speed = thermal(T, vturb)
 

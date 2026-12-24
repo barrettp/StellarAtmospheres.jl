@@ -35,12 +35,12 @@ struct Abundances{T<:Real}
     wmm::Vector{T}
     reference::Int                 # atomic number of the reference atom
     irwin::Int                     # IIRWIN: Irwin partition functions below 16000 K
-    molecules::Int                 # IFMOL
+    molecules::Bool                 # IFMOL
     tmolim::T                      # TMOLIM
     irwintable::Union{Nothing,IrwinTable}   # Irwin partition functions, if their data file was found
     solar::Vector{T}                        # solar abundances of all elements (IABSET), relative to hydrogen
-    moleculetable::Union{Nothing,MoleculeTable}   # the molecules of the equilibrium, if `molecules > 0`
-    induced::Union{Nothing,Collisions}             # the collision-induced absorption, if `molecules > 0` and its files exist
+    moleculetable::Union{Nothing,MoleculeTable}   # the molecules of the equilibrium, if `molecules = true`
+    induced::Union{Nothing,Collisions}             # the collision-induced absorption, if `molecules = true` and its files exist
 end
 
 # the equilibrium with molecules changes the mean mass and the abundances of the explicit atoms, depth by depth
@@ -49,7 +49,7 @@ Base.copy(c::Abundances{T}) where {T} =
                   c.irwin, c.molecules, c.tmolim, c.irwintable, c.solar, c.moleculetable, c.induced)
 
 # whether the molecules take part at the temperature T
-molecular(c::Abundances, T::Real) = c.molecules > 0 && T < c.tmolim
+molecular(c::Abundances, T::Real) = c.molecules && T < c.tmolim
 
 # molecules are in the grey model and the Rybicki scheme of a star only
 function admit(c::Abundances, T::AbstractVector)
@@ -84,9 +84,9 @@ Set up the chemical elements of `spec` as `STATE` does for `MODE = 0`: abundance
 ionization stages, and the sums over elements.
 """
 function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1, table::Integer = 0,
-                   irwin::Integer = 1, irwintable::Integer = 1, molecules::Integer = 0, Tmolecules::Real = 9000.0,
+                   irwin::Integer = 1, irwintable::Integer = 1, molecules::Bool = false, Tmolecules::Real = 9000.0,
                    moltable::Integer = 1, kw...) where {T}
-    molecules == 0 || moltable == 1 ||
+    !molecules || moltable == 1 ||
         throw(ArgumentError("the original molecule table (moltable = 0) is not supported"))
     ab = spec.abundances
     natoms = length(ab)
@@ -146,6 +146,6 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
     end
     wmm = wmy .* constants().HMASS ./ ytot
     Abundances{T}(mode, stage, weight, abund, copy(abund), ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
-                 irwin, molecules, T(Tmolecules), irwin > 0 || molecules > 0 ? select(dir, irwintable) : nothing, T.(solar),
-                 molecules > 0 ? select(MoleculeTable, dir) : nothing, molecules > 0 ? select(Induced, dir) : nothing)
+                 irwin, molecules, T(Tmolecules), irwin > 0 || molecules ? select(dir, irwintable) : nothing, T.(solar),
+                 molecules ? select(MoleculeTable, dir) : nothing, molecules ? select(Induced, dir) : nothing)
 end
