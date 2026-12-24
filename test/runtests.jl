@@ -4123,6 +4123,29 @@ end
         @test all(isfinite, s.H) && minimum(s.H ./ without.H) < 0.5
     end
 
+    # what the model of the reference does not reach: the far wing of a higher line, where the impacts shift it,
+    far(b) = behaviour(() -> StellarAtmospheres.starkir(5, 7, 1.0e4, 1.0e16, 30.0, 1.0e13), b)
+    @test far(Corrected()) > far(Tlusty208())
+    # the center of a tabulated line of He II,
+    center(b) = behaviour(() -> StellarAtmospheres.calibrate(helium, 4, 6, 1.0)[2], b)
+    exact = StellarAtmospheres.HELIUM_WAVELENGTH[2] / (1 / 16 - 1 / 36)
+    @test center(Corrected()) == exact && center(Tlusty208()) != exact
+    # a gas hotter than a table, where Synspec keeps the width that it had before,
+    heated = StarkLines{2}(spec, atoms, model; kw..., heliumprofile = :schoening, dir = REF)
+    table46 = heated.tables[(4, 6)]
+    heated.T[id], heated.ne[id] = 1.0e6, exp10(table46.ne[2])
+    function wings(b, measure)
+        out = zeros(length(table46.Δλ))
+        behaviour(() -> StellarAtmospheres.tabulate!(out, heated, table46, (4, 6), id, (measure, 1.0)), b)
+        out
+    end
+    @test wings(Corrected(), 0.0) == wings(Corrected(), 50.0)
+    @test wings(Tlusty208(), 0.0) != wings(Tlusty208(), 50.0)
+    # and a white dwarf, in which more lines of He II count
+    dwarf = StarkLines{2,Float64}((name === :logg ? 8.0 : getfield(helium, name) for name in fieldnames(StarkLines))...)
+    few, many = StellarAtmospheres.select(helium, 4600.0, 4750.0), StellarAtmospheres.select(dwarf, 4600.0, 4750.0)
+    @test issubset(few, many) && length(many) > length(few)
+
     @test_throws ArgumentError StarkLines{1}(spec, atoms, model; kw..., hydrogenprofile = :stark)
     @test_throws ArgumentError StarkLines{2}(spec, atoms, model; kw..., heliumprofile = :lemke)
     @test_throws DimensionMismatch absorb!(zeros(2, 2), zeros(2, 2), [6560.0, 6561.0], hydrogen)
