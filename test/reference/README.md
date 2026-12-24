@@ -21,6 +21,8 @@ that he has no objection to this Julia port.
 
 - `hhe/hhe35nl.list`: the lines between 1390 and 1420 Å of the line list `linelist.test`.
 - `data/tremblay.dat`: the hydrogen profiles of the lines 1–2, 1–3 and 2–3 from the table of the same name.
+- `data/he2prf.dat`: the profile of the He II line 4–6 from the table of Schoening and Butler of the same name.
+- `hhe/lya.list` and `ha.list`: a few lines of `hhe35nl.list` moved to the regions of Lyα and Hα.
 - `optab/table.dat`: every 2000th frequency of the opacity table `optab11_7f.dat`.
 - `optab/hmc.dat`: every 2000th frequency of the opacity table `optab11_7hmc.dat`.
 
@@ -33,9 +35,9 @@ that he has no objection to this Julia port.
 - Every `.lines` file: the lines that Synspec 54 selected for a model, one per line: ion, frequency, excitation
   energies over k, ln gf, three damping parameters and the reach of the profile. A copy of Synspec with print
   statements added wrote them.
-- Every `.spec` file: the line opacity at one depth and the spectrum that Synspec 54 computed for a model with lines,
-  from a copy changed to leave out the hydrogen lines and to print the frequencies and the opacity, and with a line list
-  without the lines of carbon, nitrogen and oxygen.
+- Every `.spec` file: opacities at one depth and the spectrum that Synspec 54 computed for a model with lines, from a
+  copy changed to print the frequencies and the opacities; `hhe35nl.spec` with a line list without the lines of carbon,
+  nitrogen and oxygen, `ha.spec` with the excerpt of `tremblay.dat`.
 
 ## Written for these tests
 

@@ -83,11 +83,24 @@ for `hhe35nl`, in the same order, all but one line of gallium, which is above zi
 single precision in which Synspec keeps them, and the reach of their profiles to 1.3e-6, except for nitrogen (1e-4),
 for whose highest ions Synspec has other partition functions.
 
-The spectrum of that model with lines was compared with a build of Synspec that leaves out the hydrogen lines, without
-the lines of carbon, nitrogen and oxygen in the list. With `Tlusty208()` the 1199 wavelengths are Synspec's to 2e-15,
-the line opacity at every depth agrees to 2e-6, which is the single precision of Synspec's line data, and the flux to
-4e-6, which is the precision of the file that Synspec writes. With those lines in the list the flux differs by up to
-0.14%, since Synspec's partition functions of the highest ions of C, N and O are not those used here (below).
+The spectrum of that model with lines was compared with a build of Synspec, without the lines of carbon, nitrogen and
+oxygen in the list. With `Tlusty208()` the 1199 wavelengths are Synspec's to 2e-15, the opacity of the lines of the list
+at every depth agrees to 2e-6, which is the single precision of Synspec's line data, and the flux to 4e-6, which is the
+precision of the file that Synspec writes. With those three elements in the list the flux differed by up to 0.14% (in a
+comparison without hydrogen lines), since Synspec's partition functions of their highest ions are not those used here
+(below).
+
+The lines of hydrogen and He II were compared in three runs, at the frequencies of Synspec and at every depth, where
+their opacity is above 1e-20 cm⁻¹:
+
+| Run | Profiles | Opacity and emissivity | Flux |
+| :--- | :--- | :--- | :--- |
+| 1400–1410 Å | approximate, hydrogen | 1e-6 | 4e-6 |
+| 1210–1220 Å, Lyα and He II | approximate | 1.3e-6 | 5e-6 |
+| 6550–6575 Å, Hα and He II 4 → 6 | tables of Tremblay & Bergeron and of Schoening & Butler | 1e-5 | 4e-5 |
+
+Far weaker than that the absorption and the stimulated emission of He II can cancel, and the relative differences are
+up to 3%.
 
 ## Models and radiation
 

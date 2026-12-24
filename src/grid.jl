@@ -119,7 +119,7 @@ function tile(::Tlusty208, lines::AbstractVector{SelectedLine{R}}, first::R, las
                     again, il = false, before[end] + 1
                 else
                     il = before[k]
-                    lines[il].ν < begins && ((again, il) = (false, before[max(k - 1, 1)] + 1))
+                    lines[il].ν < begins && ((again, il) = (false, k == 1 ? 1 : before[k-1] + 1))
                 end
             else
                 il += 1
