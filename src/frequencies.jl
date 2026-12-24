@@ -26,7 +26,7 @@ Explicit() = Explicit(nothing, 0)
 """
     Sampled(nodes, centre, νstart, νcoarse, Δ)
 
-One grid, fine around the lines, samples their opacity (`ispodf ≥ 1`). `nodes` are the points at which the continuum
+One grid, fine around the lines, samples their opacity (`sampling`). `nodes` are the points at which the continuum
 cross-sections are evaluated (`IFREQB`), and `centre` has for each transition the point at the middle of its line, 0 if
 there is none (`IJTC`). `νstart` is the frequency below which the lines are sampled (`FRS1`), `νcoarse` that below which the
 steps are coarse (`FRS2`) and `Δ` the step in log ν that the grid has at the lines of iron (`DXNU`).
@@ -139,9 +139,9 @@ function arrange(a::AbstractVector)
 end
 
 # The microturbulent velocity in cm/s: `ξ` is in km/s if below VELOCITY_LIMIT (NSTPAR). That of the turbulent pressure
-# is none for a negative ξ, which only broadens the lines, or with turbpressure = 0.
+# is none for a negative ξ, which only broadens the lines, or with turbpressure = false.
 stir(ξ::Real) = abs(ξ) < VELOCITY_LIMIT ? CM_PER_KM * abs(ξ) : float(abs(ξ))
-stir(ξ::Real, turbpressure::Integer) = turbpressure != 0 && ξ > 0 ? stir(ξ) : zero(stir(ξ))
+stir(ξ::Real, turbpressure::Bool) = turbpressure && ξ > 0 ? stir(ξ) : zero(stir(ξ))
 
 # the Doppler width of a line at ν of atoms of mass m at the temperature T with the microturbulent velocity ξ in cm/s
 function broaden(ν::Real, T::Real, m::Real, ξ::Real)
@@ -291,31 +291,31 @@ function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, or
 end
 
 """
-    sample(atoms, teff; nfread, νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, icompt = 0, ξ = 0)
+    sample(atoms, teff; nfread, νmax = 0, νmin = 1e12, cνmax = 2, ntail = 21, Δνtail = 0.25, icompt = false, ξ = 0)
     sample(spec, atoms; νcmax, νcmin, cνmax, ntail, Δνtail, scattering, table, sampling, ξ)
 
 Set up the frequency grid. The continuum points come as `INIFRC` places them: a first block that runs from `νmax` (0 means `8e11 teff`,
 and it is raised to `cνmax` times the highest edge if lower) down to the highest ionization edge, then a set of
 points around each edge, with `nfread` setting the spacing between the edges, and finally a tail down to `νmin`.
 `ntail > 0` is the number of points of the first block (`NFTAIL`) and `Δνtail` the fraction of the interval at which
-it is divided; `ntail ≤ 0` gives a logarithmic grid without edge points. With `icompt > 0` the blocks are
+it is divided; `ntail ≤ 0` gives a logarithmic grid without edge points. With `icompt` the blocks are
 logarithmically spaced.
 
 Each explicit line then gets its own points, with the Doppler width at the standard temperature of the line and the
 microturbulent velocity `ξ` (km/s if below 1000, else cm/s), and the weights of the whole grid are set from the points
 in order of frequency (`SRTFRQ`). Lines with opacity distribution functions (|mode| = 3 or 4) are not implemented,
-nor is the thinning of the grid that TLUSTY does with Compton scattering, so that lines need `icompt = 0`.
+nor is the thinning of the grid that TLUSTY does with Compton scattering, so that lines need `icompt = false`.
 
 The `spec` method takes `teff` and `nfread` from the model specification and the limits and the tail from the keywords
 (the names of [`KEYWORDS`](@ref)), after the adjustments of `NSTPAR`: `νcmax` and `νcmin` below 1e6 are in units of 1e15 and
-1e13 Hz, and `cνmax = 0` means 2. Opacity tables (`table ≠ 0`)
-are not implemented. With `sampling ≥ 1` the grid is that of opacity sampling, [`sample(Sampled, …)`](@ref sample), unless
+1e13 Hz, and `cνmax = 0` means 2. Opacity tables (`table`)
+are not implemented. With `sampling` the grid is that of opacity sampling, [`sample(Sampled, …)`](@ref sample), unless
 the model is LTE-grey. Other keywords are ignored, so that the result of `parse(Keywords, text)` can be passed on.
 """
 function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0, νmin::Real = 1e12,
-                     cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Integer = 0,
+                     cνmax::Real = 2.0, ntail::Integer = 21, Δνtail::Real = 0.25, icompt::Bool = false,
                      ξ::Real = 0.0, background::Union{Nothing,OpacityTable} = nothing, nfreqtable::Integer = 0,
-                     keepopacity::Integer = 0) where {T}
+                     keepopacity::Bool = false) where {T}
     nfread > 0 || throw(ArgumentError("frequencies are read from the model (nfread ≤ 0)"))
     background === nothing || ntail > 1 ||
         throw(ArgumentError("a grid with the frequencies of an opacity table needs a tail: ntail = $ntail"))
@@ -403,9 +403,9 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
 
         # high-frequency tail: a two-part Simpson integration, first from the highest frequency to the division
         index[1] = index[nend1] = 1
-        d121 = icompt > 0 ? (ν[1] / ν[nend1])^xend : xend * (ν[1] - ν[nend1])
+        d121 = icompt ? (ν[1] / ν[nend1])^xend : xend * (ν[1] - ν[nend1])
         for ij in 2:nend1-1
-            ν[ij] = icompt > 0 ? ν[ij-1] / d121 : ν[ij-1] - d121
+            ν[ij] = icompt ? ν[ij-1] / d121 : ν[ij-1] - d121
             index[ij] = 2
         end
         simpson!(2, nend1 - 1, ν[1] - ν[2])
@@ -413,9 +413,9 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
         # then from the division to the first edge
         if nend1 < nend
             index[nend] = index[nend+1] = 1
-            d121 = icompt > 0 ? (ν[nend1] / ν[nend])^xend : xend * (ν[nend1] - ν[nend])
+            d121 = icompt ? (ν[nend1] / ν[nend])^xend : xend * (ν[nend1] - ν[nend])
             for ij in nend1+1:nend-1
-                ν[ij] = icompt > 0 ? ν[ij-1] / d121 : ν[ij-1] - d121
+                ν[ij] = icompt ? ν[ij-1] / d121 : ν[ij-1] - d121
                 index[ij] = 2
             end
             simpson!(nend1 + 1, nend - 1, ν[nend1] - ν[nend1+1])
@@ -518,7 +518,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
 
     # the points of the explicit lines follow those of the continuum, the merged superlines last
     lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && t.mode != 0]
-    isempty(lines) || icompt == 0 || throw(ArgumentError("lines with Compton scattering are not implemented"))
+    isempty(lines) || !icompt || throw(ArgumentError("lines with Compton scattering are not implemented"))
     merged(k) = abs(atoms.transitions[k].mode) == 2
     ξ₀ = stir(ξ)
     νs = copy(νc)
@@ -567,33 +567,36 @@ uneven(::Corrected, ν::AbstractVector) = one.(ν)
 # the treatment of a grid with the frequencies of its opacity table, if it has one
 lay(::Nothing, ν, edges; kw...) = Explicit()
 
-function lay(table::OpacityTable, ν::AbstractVector, edges::Integer; keepopacity::Integer)
-    own = keepopacity == 0 ? table : OpacityTable(table.lnT, table.lnρ, table.ν, table.lnκ)
+function lay(table::OpacityTable, ν::AbstractVector, edges::Integer; keepopacity::Bool)
+    own = !keepopacity ? table : OpacityTable(table.lnT, table.lnρ, table.ν, table.lnκ)
     Explicit(tabulate(own, ν), Int(edges))
 end
 
 # a grid with the opacity of a table as the background of the explicit levels (ioptab > 0)
-function sample(spec::Spec, atoms::Atoms, background::OpacityTable; table::Integer = 1, kw...)
-    table > 0 || throw(ArgumentError("a table beside explicit levels takes ioptab > 0: a full table takes TableSections"))
+function sample(spec::Spec, atoms::Atoms, background::OpacityTable; table::Union{Nothing,Symbol} = :hybrid, kw...)
+    table === :hybrid || throw(ArgumentError("a table beside explicit levels takes table = :hybrid: a full table takes TableSections"))
     sample(spec, atoms; kw..., table, background)
 end
 
-function sample(spec::Spec, atoms::Atoms; table::Integer = 0, sampling::Integer = 0, νcmax::Real = 0.0, νcmin::Real = 1e12,
-                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Integer = 0, ξ::Real = 0.0,
+function sample(spec::Spec, atoms::Atoms; table::Union{Nothing,Symbol} = nothing,
+                     sampling::Union{Nothing,Symbol} = nothing, νcmax::Real = 0.0, νcmin::Real = 1e12,
+                     cνmax::Real = 0.0, ntail::Integer = 21, Δνtail::Real = 0.25, scattering::Bool = false,
+                     ξ::Real = 0.0,
                      tsnu::Real = 0.0, vtnu::Real = 0.0, νlinemax::Real = 4.5, νsamplemin::Real = 3.0,
                      Δνsample::Real = 0.75, ielnu::Integer = 0, background::Union{Nothing,OpacityTable} = nothing,
-                     nfreqtable::Integer = 0, keepopacity::Integer = 0, kw...)
+                     nfreqtable::Integer = 0, keepopacity::Bool = false, kw...)
+    admit(:table, table); admit(:sampling, sampling)
     teff = emit(spec.object)
-    table == 0 || background !== nothing ||
+    table === nothing || background !== nothing ||
         throw(ArgumentError("a grid for an opacity table (ioptab ≠ 0) takes it: sample(spec, atoms, table)"))
     νmax, νmin = scale(νcmax, FREQUENCY_UNIT_CONTINUUM), scale(νcmin, FREQUENCY_UNIT_LINE)
     cνmax = cνmax == 0 ? margin(spec.object) : cνmax
-    if (spec.ltgrey ? 0 : sampling) == 0                       # NSTPAR: no opacity sampling for the LTE-grey model
+    if (spec.ltgrey ? nothing : sampling) === nothing                       # NSTPAR: no opacity sampling for the LTE-grey model
         return sample(atoms, teff; nfread = spec.nfread, νmax, νmin, cνmax, ntail, Δνtail, icompt = scattering, ξ,
                       background, nfreqtable, keepopacity)
     end
     background === nothing || throw(ArgumentError("opacity sampling with an opacity table is not implemented"))
-    scattering == 0 || throw(ArgumentError("opacity sampling with Compton scattering is not implemented"))
+    !scattering || throw(ArgumentError("opacity sampling with Compton scattering is not implemented"))
     sample(Sampled, atoms, teff; νmax, νmin, cνmax, ntail, Δνtail, ξ, tsnu, vtnu, νlinemax, νsamplemin, Δνsample, ielnu,
            sampling)
 end

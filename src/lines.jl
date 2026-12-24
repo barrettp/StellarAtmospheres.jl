@@ -205,7 +205,7 @@ function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, mod
     χ, _, σ = absorb(spec, atoms, tabulate(atoms, ν), model; kw..., molecules, gas)
     continuum = min(χ[1, depth] - σ[1, depth], χ[2, depth] - σ[2, depth])
 
-    n = gas === nothing ? inventory(spec, compose(spec; kw..., nd, irwin = 0), model, depth) : gas.atoms[depth]
+    n = gas === nothing ? inventory(spec, compose(spec; kw..., nd, irwin = false), model, depth) : gas.atoms[depth]
     T = model.temp[depth]
     speed = thermal(T, vturb)
 

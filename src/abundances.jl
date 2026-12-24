@@ -34,7 +34,7 @@ struct Abundances{T<:Real}
     wmy::Vector{T}
     wmm::Vector{T}
     reference::Int                 # atomic number of the reference atom
-    irwin::Int                     # IIRWIN: Irwin partition functions below 16000 K
+    irwin::Bool                    # IIRWIN: Irwin partition functions below 16000 K
     molecules::Bool                 # IFMOL
     tmolim::T                      # TMOLIM
     irwintable::Union{Nothing,IrwinTable}   # Irwin partition functions, if their data file was found
@@ -83,11 +83,14 @@ Set up the chemical elements of `spec` as `STATE` does for `MODE = 0`: abundance
 `abn` of the input file: positive absolute, negative relative to solar, above `1e6` depth dependent), the highest
 ionization stages, and the sums over elements.
 """
-function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1, table::Integer = 0,
-                   irwin::Integer = 1, irwintable::Integer = 1, molecules::Bool = false, Tmolecules::Real = 9000.0,
-                   moltable::Integer = 1, kw...) where {T}
-    !molecules || moltable == 1 ||
-        throw(ArgumentError("the original molecule table (moltable = 0) is not supported"))
+function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1,
+                   table::Union{Nothing,Symbol} = nothing,
+                   irwin::Bool = true, irwintable::Symbol = :improved, molecules::Bool = false,
+                   Tmolecules::Real = 9000.0,
+                   moltable::Symbol = :improved, kw...) where {T}
+    admit(:table, table); admit(:moltable, moltable)
+    !molecules || moltable === :improved ||
+        throw(ArgumentError("the original molecule table (moltable = :original) is not supported"))
     ab = spec.abundances
     natoms = length(ab)
     natoms <= 30 || throw(ArgumentError("more than 30 elements are not supported yet"))
@@ -133,7 +136,7 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
             end
         end
     end
-    if table > 0 || refabund[1] == 0
+    if table === :hybrid || refabund[1] == 0
         refabund = ones(T, nd)
     end
     ytot = zeros(T, nd)
@@ -146,6 +149,6 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
     end
     wmm = wmy .* constants().HMASS ./ ytot
     Abundances{T}(mode, stage, weight, abund, copy(abund), ytot, wmy, wmm, refatom == 0 ? 1 : refatom,
-                 irwin, molecules, T(Tmolecules), irwin > 0 || molecules ? select(dir, irwintable) : nothing, T.(solar),
+                 irwin, molecules, T(Tmolecules), irwin || molecules ? select(dir, irwintable) : nothing, T.(solar),
                  molecules ? select(MoleculeTable, dir) : nothing, molecules ? select(Induced, dir) : nothing)
 end

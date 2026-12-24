@@ -47,9 +47,15 @@ the keywords that it uses, with the defaults and the adjustments of subroutine `
 function does not use are ignored, so the keywords of a keyword file can be passed on to every call:
 
 ```julia
-parse(Keywords, "IFRYB=1 TAUFIR=1e-8")             # (rybicki = 1, τ₁ = 1.0e-8)
+parse(Keywords, "IFRYB=1 TAUFIR=1e-8")             # (rybicki = :simple, τ₁ = 1.0e-8)
 solve(spec, atoms, abund, freq; kw..., τₙ = 100.0)  # a keyword of the file can be overridden
 ```
+
+Where TLUSTY has a number that switches something on or off, the keyword is `true` or `false` (`molecules`, `hminus`,
+`turbpressure`); where the number picks among several things, it is their name, or `nothing` for none
+(`mltype = :ml2`, `table = :hybrid`, `precond = nothing`). Numbers stay where they are numbers: counts, indices and
+values. A keyword file is written with TLUSTY's numbers, which `parse` translates, and the meanings in `KEYWORDS` list
+the names with their numbers. Keywords that no function takes yet keep their numbers.
 
 `KEYWORDS` is the table of the 236 keywords of `NSTPAR`: Fortran keyword, Julia name, type, default and meaning. It is
 used by the reader of keyword files (`parse(Keywords, text)`), which recognizes a Fortran keyword by its leading
@@ -183,12 +189,12 @@ result = converge(Rybicki(), spec, atoms, abund, start, freq; kw...)
 The frequencies are those about the edges of the levels, those of the table (`nfreqtable` of them, with a tail below
 them) and those of the lines. The absorption of the table and its emission in LTE are added to those of the levels; its
 scattering is not used. The sources of opacity that the header of the table lists, such as CH and OH, are left out of
-those of the levels unless `keepopacity = 1`. The Rybicki scheme takes such a grid, and complete linearization with a
+those of the levels unless `keepopacity = true`. The Rybicki scheme takes such a grid, and complete linearization with a
 [held structure](#A-held-structure); there is no LTE-grey model on it.
 
 ### A held structure
 
-With `fixmodel = 1` (`IFIXMO`) complete linearization keeps the total particle density, the temperature and the electron
+With `fixmodel = true` (`IFIXMO`) complete linearization keeps the total particle density, the temperature and the electron
 density of the model that it starts from, and finds only the radiation and the populations: non-LTE for some elements on a
 given structure. TLUSTY's test case `g55nres` does this for H⁻, H, Mg and Ca on the model of `g55l`:
 
@@ -212,7 +218,7 @@ It holds the frequencies, the quadrature weights of `SRTFRQ`, the edge points, t
 the order of the points in frequency and the part of that order that each line covers, which gives the overlaps.
 `linearize(atoms, freq)` includes the line points that the data files select.
 
-With `sampling = 1` (TLUSTY's `ispodf`) the grid is that of opacity sampling instead: one grid of frequencies,
+With `sampling = :opacity` or `:dense` (TLUSTY's `ispodf`) the grid is that of opacity sampling instead: one grid of frequencies,
 decreasing in frequency, spaced by `Δνsample` (`ddnu`), whose points have both the continuum and the lines, and no
 range of points of its own for a line besides those that it covers. The lines are not selected by strength; the
 cross-sections of the continua are interpolated between the nodes `nodes(freq)` (the frequencies of the edges and the
@@ -221,7 +227,7 @@ Doppler widths of the lines and the turbulent pressure `ρ ξ² / 2` of the hydr
 flux. The lines of iron (mode 3 and 4) have no points of their own: without sampling, as in the LTE-grey model and its chain's first
 stage, they have none, as in TLUSTY. With sampling their cross-sections come from the files of Kurucz (the `.gam` file of the
 levels and the `.lin` file of the lines, named in the data file of the ion), which `assemble` reads into `atoms.iron` when
-`sampling ≥ 1` and the iron ions have an `ODFSpec`. `blanket(spec, atoms, model, freq; kw...)` selects the lines by the
+`sampling` is set and the iron ions have an `ODFSpec`. `blanket(spec, atoms, model, freq; kw...)` selects the lines by the
 strength `gf exp(-E/kT)` at the temperature of one depth, sums them over the superlevels of each pair of parities with the
 function of Traving and the Doppler widths and dampings of three depths, and keeps the logarithms of the cross-sections in a
 `IronSections`. `tabulate` evaluates the line profile of an iron transition from these, in the logarithm of the column mass,
@@ -326,7 +332,7 @@ elements take the general formula that the data file names for each transition: 
 Eissner-Seaton, Allen, the two SIMPLE forms and Van Regemorter with a fitted Gaunt factor (codes -1 and -2).
 
 `irradiate` solves the transfer equation for the populations of the model and gives the radiative rates that are
-preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = 0`.
+preconditioned with the diagonal approximate lambda operator, as `RATSP1` does, or the plain ones with `precond = nothing`.
 `populate` solves the rate equations of each element with the conservation of its atoms, as `STEQEQ` does, and leaves
 out the ions that are negligible at a depth. A level that its data file keeps in LTE, and every level from the depth
 `ltedepth` on, has the Saha equation in place of its rate equation. Passing the rates of the iteration before to `irradiate` (`previous`)
@@ -472,7 +478,7 @@ atoms = assemble(spec; dir, hydrogenprofile = :tremblay)
 surface flux is below `strength1` is dropped, one below `strength2` loses three points at each end, and the quadrature
 weights and the profiles are returned without those points. As TLUSTY does, `tabulate(atoms, freq)` interpolates the
 cross-sections of the continua and of Rayleigh scattering at the points of lines from the continuum points
-(`bfinterp = 1`; `0` evaluates them there).
+(`bfinterp = true`; `false` evaluates them there).
 
 ```julia
 lspec, lkw = read(joinpath(dir, "hhe", "hhe35nl.5"), Spec)   # the same run with its 137 lines

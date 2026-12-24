@@ -40,7 +40,7 @@ const COOL_GUESS = (4000.0, 0.01, 0.1)     # the first electron density over the
 
 function Gas(spec::Spec{<:Real,<:Star}, model::Model; kw...)
     nd = length(model.dm)
-    composed = compose(spec; kw..., nd, irwin = 0)      # the atoms of the hot depths as without molecules
+    composed = compose(spec; kw..., nd, irwin = false)      # the atoms of the hot depths as without molecules
     table, irwin = composed.moleculetable, composed.irwintable
     (composed.molecules && table !== nothing && irwin !== nothing) ||
         throw(ArgumentError("a spectrum with molecules needs `molecules = true` and the data of `dir`"))

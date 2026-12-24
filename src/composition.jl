@@ -25,8 +25,8 @@ Base.copy(s::Composition) =
     Composition(s.abund.molecules ? copy(s.abund) : s.abund, copy(s.neutrals), copy(s.pressures), s.conserve)
 
 # whether the mean mass follows the molecules: TLUSTY leaves that of the atoms with the Rybicki scheme (`ifryb > 0`)
-conserves(::Corrected, rybicki::Integer) = true
-conserves(::Tlusty208, rybicki::Integer) = rybicki == 0
+conserves(::Corrected, rybicki) = true
+conserves(::Tlusty208, rybicki) = rybicki === nothing
 
 # the neutrals that the opacity of the iterations takes: without molecules it takes none
 scatterers(s::Composition) = s.abund.molecules ? s.neutrals : nothing

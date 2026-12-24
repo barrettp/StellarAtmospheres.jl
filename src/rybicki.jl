@@ -473,8 +473,8 @@ scatterers(::CrossSections, composition::Composition) = scatterers(composition)
 scatterers(::TableSections, composition::Composition) = composition.neutrals
 
 # the sources of the opacity: a table has its own but for the scattering, which `rayleigh` (IFRAYL) switches
-equip(::Frequencies, sources; rayleigh::Integer) = sources
-equip(::TableSections, sources; rayleigh::Integer) = (; sources..., rayleigh)
+equip(::Frequencies, sources; rayleigh) = sources
+equip(::TableSections, sources; rayleigh) = (; sources..., rayleigh)
 
 # a table is at its frequencies already
 tabulate(atoms::Atoms, sections::TableSections; kw...) = sections
@@ -482,7 +482,7 @@ tabulate(atoms::Atoms, sections::TableSections; kw...) = sections
 # the extinction, emissivity and scattering coefficient of a model with an opacity table, matrices (frequency, depth), of
 # the sources of the continua the scattering by He I (`irsche`) and H₂
 function opacify(atoms::Atoms, sections::TableSections, model::Model; neutrals::AbstractVector{Neutrals},
-                 irsche::Integer = 1, rayleighH2::Integer = 0, rayleigh::Integer = 1, kw...)
+                 irsche::Bool = true, rayleighH2::Bool = false, rayleigh::Union{Nothing,Symbol} = :analytic, kw...)
     nν, nd = length(sections.ν), length(model.dm)
     χ, η, σ = zeros(nν, nd), zeros(nν, nd), zeros(nν, nd)
     buffers = [Continuum(nν) for _ in 1:recruit(nd)]
@@ -576,11 +576,12 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
                   freq::Union{Frequencies,TableSections};
                   niter::Integer = 30, Δmax::Real = 1e-3, limittemp::Real = 1.25, ngstart::Integer = 7,
                   ngstep::Integer = 4, nμ::Integer = 3, bergfc::Real = 1.0, popzero::Real = 1e-20, τdiv::Real = 0.5,
-                  ifmoff::Integer = 0, hminus::Integer = 1, heminus::Integer = 1, rayleighH::Integer = 1,
-                  rayleighHe::Integer = 1, h2plus::Integer = 1, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
-                  τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Integer = 1,
+                  ifmoff::Bool = false, hminus::Bool = true, heminus::Bool = true, rayleighH::Bool = true,
+                  rayleighHe::Bool = true, h2plus::Bool = true, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
+                  τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Bool = true,
                   profiles::Union{Nothing,LineProfiles} = nothing, nλ::Integer = 2, zeroiter::Integer = 1,
-                  ngformal::Integer = 7, table::Integer = 0, rayleigh::Integer = 1, kw...)
+                  ngformal::Integer = 7, table::Union{Nothing,Symbol} = nothing,
+                  rayleigh::Union{Nothing,Symbol} = :analytic, kw...)
     vet(freq, atoms, table)
     freq isa TableSections && !(spec.lte && profiles === nothing) &&
         throw(ArgumentError("an opacity table takes a model in LTE, without line profiles"))
@@ -632,7 +633,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     function renew(s::Statistical, model)
         lines = shine(model)
         s.rates = irradiate(Feautrier(), spec, atoms, model, grid; formal..., kw..., profiles = lines,
-                            abund = composition.abund, rybicki = 1, precond = 0, previous = s.rates,
+                            abund = composition.abund, rybicki = :simple, precond = nothing, previous = s.rates,
                             zeroed = s.zeroed)
         s.entering = model
         occupy(s, atoms, composition.abund, model; bergfc, popzero, profiles = lines)
@@ -645,14 +646,15 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         composition.abund.molecules || return
         lines = shine(model)
         rates = irradiate(Feautrier(), spec, atoms, model, grid; formal..., kw..., profiles = lines,
-                          abund = composition.abund, rybicki = 1, precond = 0, previous = s.rates, zeroed = s.zeroed)
+                          abund = composition.abund, rybicki = :simple, precond = nothing, previous = s.rates,
+                              zeroed = s.zeroed)
         s.rates = restate(rates, atoms, model, s.entering; bergfc)
     end
     # RESOLV: the Λ iterations of iteration i, and the levels that the first ones leave out (IPZERO, PZERT)
     function relax(model, i, loops)
         zeroing = i <= zeroiter
         model = relax!(s, Feautrier(), spec, atoms, composition.abund, model, grid; formal..., kw..., profiles = held,
-                       rybicki = 1, loops, reused = false, kept = ngstart == 0 || i < ngstart, zeroing, popzero,
+                       rybicki = :simple, loops, reused = false, kept = ngstart == 0 || i < ngstart, zeroing, popzero,
                        ngformal)
         zeroing && remember!(s, model)
         model
@@ -709,7 +711,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     model = relax(model, length(history) + 1, isempty(history) ? nλ : 1)
     model = first(settle(model))
     radiation = conclude(grid, spec, atoms, model, angles, boundary, neutrals, sources; kw..., profiles = held, abund,
-                         bergfc, rybicki = 1)
+                         bergfc, rybicki = :simple)
     Convergence(model, radiation, history,
                 converged)
 end
@@ -742,8 +744,9 @@ differential (`redif`) forms (the second part of `RYBENE`). `ptotal` and `pradt`
 """
 function convect!(wm::AbstractMatrix, wr::AbstractVector, model::Model, abund::Abundances, ptotal::AbstractVector,
                   pradt::AbstractVector, abrosd::AbstractVector, taurs::AbstractVector, reint::AbstractVector, redif::AbstractVector,
-                  gravity::Real, flux::Real; hmix::Real, topdepth::Integer = 31, dert::Real = 0.01, mltype::Integer = 1,
-                  δTderiv::Real = 0.01, δP::Real = 0.01, entropy::Integer = 1, kw...)
+                  gravity::Real, flux::Real; hmix::Real, topdepth::Integer = 31, dert::Real = 0.01,
+                  mltype::Symbol = :ml1,
+                  δTderiv::Real = 0.01, δP::Real = 0.01, entropy::Bool = true, kw...)
     hmix > 0 || return wm, wr, zeros(length(model.dm))
     nd = length(model.dm)
     T, ρ, dm = model.temp, model.dens, model.dm

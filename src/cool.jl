@@ -225,8 +225,8 @@ Neutrals(m::Mixture) = Neutrals(m.atoms[1], m.atoms[2], m.molecules[H2_MOLECULE]
 const NO_MOLECULES_TEFF = 15000                 # hotter stars have none of the molecular sources, whatever the switches
 
 # the switches of the molecular sources of a star, with the tables of the collision-induced absorption
-enable(object::Object; rayleighH2::Integer = 1, h2minus::Integer = 1, ch::Integer = 1, oh::Integer = 1,
-       ciah2h2::Integer = 1, ciah2he::Integer = 1, ciah2h::Integer = 1, ciahhe::Integer = 1, induced = nothing, kw...) =
+enable(object::Object; rayleighH2::Bool = true, h2minus::Bool = true, ch::Bool = true, oh::Bool = true,
+       ciah2h2::Bool = true, ciah2he::Bool = true, ciah2h::Bool = true, ciahhe::Bool = true, induced = nothing, kw...) =
     object.teff > NO_MOLECULES_TEFF ? (;) : (; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced)
 
 # Above the temperatures of the H₂-H table TLUSTY returns without setting the absorption, which then is that of the
@@ -237,17 +237,17 @@ stale(::Tlusty208, last::Real) = last
 # What the molecules add to the absorption that is emitted as it is (AB0) and to that of which the stimulated emission
 # is still to be taken out (AB1), for the hydrogen and helium atoms `ah` and `ahe`
 function cool(b::B, ν::Real, T::Real, ne::Real, ah::Real, ahe::Real, n::Neutrals, induced::Union{Nothing,Collisions},
-              h2minus::Integer, ch::Integer, oh::Integer, ciah2h2::Integer, ciah2he::Integer, ciah2h::Integer,
-              ciahhe::Integer) where {B<:Behaviour}
+              h2minus::Bool, ch::Bool, oh::Bool, ciah2h2::Bool, ciah2he::Bool, ciah2h::Bool,
+              ciahhe::Bool) where {B<:Behaviour}
     ab0 = ab1 = last = 0.0
-    ch > 0 && (ab0 += absorb(b, Methylidyne(), ν, T) * n.ch)
-    oh > 0 && (ab0 += absorb(b, Hydroxyl(), ν, T) * n.oh)
-    h2minus > 0 && (ab1 += last = absorb(MolecularAnion(), ν, T, ne, n.h2))
-    ciah2h2 + ciah2he + ciah2h + ciahhe == 0 && return (ab0, ab1)
+    ch && (ab0 += absorb(b, Methylidyne(), ν, T) * n.ch)
+    oh && (ab0 += absorb(b, Hydroxyl(), ν, T) * n.oh)
+    h2minus && (ab1 += last = absorb(MolecularAnion(), ν, T, ne, n.h2))
+    !(ciah2h2 || ciah2he || ciah2h || ciahhe) && return (ab0, ab1)
     induced === nothing && throw(ArgumentError("collision-induced absorption needs the tables: give `dir` with data/CIA_*.dat to `compose`, or switch it off"))
-    ciah2h2 > 0 && (ab1 += last = absorb(induced.h2h2, ν, T, n.h2, n.h2))
-    ciah2he > 0 && (ab1 += last = absorb(induced.h2he, ν, T, n.h2, ahe))
-    ciah2h > 0 && (ab1 += last = T > maximum(induced.h2h.T) ? stale(b, last) : absorb(induced.h2h, ν, T, n.h2, ah))
-    ciahhe > 0 && (ab1 += absorb(induced.hhe, ν, T, ah, ahe))
+    ciah2h2 && (ab1 += last = absorb(induced.h2h2, ν, T, n.h2, n.h2))
+    ciah2he && (ab1 += last = absorb(induced.h2he, ν, T, n.h2, ahe))
+    ciah2h && (ab1 += last = T > maximum(induced.h2h.T) ? stale(b, last) : absorb(induced.h2h, ν, T, n.h2, ah))
+    ciahhe && (ab1 += absorb(induced.hhe, ν, T, ah, ahe))
     (ab0, ab1)
 end

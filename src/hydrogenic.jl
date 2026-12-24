@@ -108,7 +108,7 @@ present(::Tlusty208, ::Type{StarkLines{1}}, ion) = ion !== nothing
 function StarkLines{Z}(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model, tables; vturb::Real, kw...) where {Z}
     H = StarkLines{Z}
     nd, nmax = length(model.dm), ladder(H)
-    composed = compose(spec; kw..., nd, irwin = 0)
+    composed = compose(spec; kw..., nd, irwin = false)
     k = findfirst(i -> i.atom == Z && i.iz == Z, atoms.ions)
     ion = k === nothing ? nothing : atoms.ions[k]
     explicit = ion === nothing ? 0 : resolved(behaviour(), H, view(atoms.levels, ion.nfirst:ion.nlast))

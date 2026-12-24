@@ -26,7 +26,7 @@ new ranges and quadrature weights, in which the dropped points have no weight, a
 The other keywords are those of the formal solution ([`solve`](@ref)).
 """
 function select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies, profiles::LineProfiles;
-                strength1::Real = 0.001, strength2::Real = 0.02, bfinterp::Integer = 1, kw...)
+                strength1::Real = 0.001, strength2::Real = 0.02, bfinterp::Bool = true, kw...)
     table = tabulate(atoms, freq; bfinterp)
     current = LineProfiles(profiles.transitions, profiles.start, profiles.line, copy(profiles.σ), profiles.iron)
     linear = linearize(atoms, freq)

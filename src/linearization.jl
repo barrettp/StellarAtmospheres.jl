@@ -113,8 +113,8 @@ end
 elevate(::Star, model::Model, e, g, J, fK, wmm::AbstractVector; kw...) = zeros(0, length(model.dm))
 
 function elevate(disk::Disk, model::Model, e, g, J, fK, wmm::AbstractVector; iteration::Integer, zsymmetry::Integer,
-                 hydrocorr::Integer)
-    hydrocorr == 0 || throw(ArgumentError("corrections of the heights or densities (hydrocorr ≠ 0) are not implemented"))
+                 hydrocorr::Bool)
+    !hydrocorr || throw(ArgumentError("corrections of the heights or densities (hydrocorr = true) are not implemented"))
     K = constants()
     m, ρ = model.dm, model.dens
     nd = length(m)
@@ -498,7 +498,7 @@ excluded(::Nothing, n::Integer, d::Integer) = false
 # density, the row of each linearized level or level group that of its population. `kinetics` holds the sums of the rate
 # equations of a non-LTE model and is `nothing` in LTE.
 function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundances, levels, kinetics; bergfc::Real,
-                    hcollisions::Integer, popzero::Real, removed)
+                    hcollisions::Union{Nothing,Symbol}, popzero::Real, removed)
     T, ne, heavy = p.T[d], p.ne[d], p.ρ[d] / p.wmm[d]
     pop = view(p.popul, :, d)
     number = p.nf + 1
@@ -639,7 +639,8 @@ viscous heating of `VISINI`. The lines with points on the grid count in all of t
 
 The keywords are those of [`integrate`](@ref), `radzero` (a mean intensity below this fraction of the largest
 ν Jν at its depth is left unchanged), `ξ`, the microturbulent velocity (km/s if below 1000, else cm/s), whose pressure
-ρ ξ² / 2 counts in the hydrostatic equilibrium unless `turbpressure = 0` or ξ is negative, and for the rate equations
+ρ ξ² / 2 counts in the hydrostatic equilibrium unless `turbpressure = false` or ξ is negative, and for the rate
+equations
 `hcollisions`, `popzero` (a level group below this fraction of the atoms of its element is left unchanged) and
 `removed` (the levels emptied at every depth: a group of only such levels is zero and takes no correction).
 
@@ -650,7 +651,7 @@ pressure, afterwards from the density.
 With `reused` the linearization is that of an iteration that keeps the matrix of an earlier one, so that only its
 right-hand sides count.
 
-With `fixmodel > 0` the corrections of the total particle density, the temperature and the electron density are zero,
+With `fixmodel = true` the corrections of the total particle density, the temperature and the electron density are zero,
 and the model may have molecules, an opacity table and levels in LTE, whose derivatives by these variables are not
 implemented. The structure of a disk cannot be held. Levels in LTE follow the Saha equation with the ground level of
 the next ion. With [`Tlusty208`](@ref) the transfer equations of an iteration with its own matrix have the Rayleigh
@@ -660,9 +661,10 @@ Convection is not included. With the behaviour [`Tlusty208`](@ref) the test of `
 TLUSTY takes for it.
 """
 function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
-                   radzero::Real = 1e-20, ξ::Real = 0.0, turbpressure::Integer = 1, bergfc::Real = 1.0,
-                   hcollisions::Integer = 0, popzero::Real = 1e-20, removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
-                   zsymmetry::Integer = 9, hydrocorr::Integer = 0, reused::Bool = false, fixmodel::Integer = 0, kw...)
+                   radzero::Real = 1e-20, ξ::Real = 0.0, turbpressure::Bool = true, bergfc::Real = 1.0,
+                   hcollisions::Union{Nothing,Symbol} = nothing, popzero::Real = 1e-20,
+                   removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
+                   zsymmetry::Integer = 9, hydrocorr::Bool = false, reused::Bool = false, fixmodel::Bool = false, kw...)
     hold(spec, atoms, abund, model, freq; fixmodel)
     o, e = prepare(method, spec, atoms, abund, model, freq; ξ, bergfc, zsymmetry, reused, kw...)    # ξ: for the profiles too
     levels, points, radiation = e.levels, e.points, e.radiation
@@ -693,15 +695,15 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
         constrain!(M, b, d, p, atoms, abund, levels, e.kinetics; bergfc, hcollisions, popzero, removed)
     end
 
-    fixmodel > 0 && fix!(M, b, nf)
+    fixmodel && fix!(M, b, nf)
     Linearization(M, b, ψ, e)
 end
 
 # whether complete linearization takes the model: the derivatives of molecules, of an opacity table and of the Saha
 # ratios of levels in LTE with respect to the temperature and density are not implemented, so it takes those only with
 # the structure held (`fixmodel`)
-function hold(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; fixmodel::Integer)
-    if fixmodel > 0
+function hold(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; fixmodel::Bool)
+    if fixmodel
         spec.object isa Star || throw(ArgumentError("the structure of a disk cannot be held (fixmodel)"))
         return
     end

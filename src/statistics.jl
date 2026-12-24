@@ -21,7 +21,8 @@ place of those that the rates show to be negligible) and `colliders` (the model 
 densities the collisional rates are those of). Other keywords are ignored.
 """
 function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rates; bergfc::Real = 1.0,
-                  hcollisions::Integer = 0, popzero::Real = 1e-20, popzero2::Real = 1e-20, refmode::Integer = 1,
+                  hcollisions::Union{Nothing,Symbol} = nothing, popzero::Real = 1e-20, popzero2::Real = 1e-20,
+                  refmode::Symbol = :populated,
                   ltedepth::Integer = 1000, reference::AbstractMatrix = model.popul,
                   zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing, colliders::Model = model,
                   profiles::Union{Nothing,LineProfiles} = nothing, kw...)
@@ -31,7 +32,7 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
     size(model.popul) == (length(atoms.levels), nd) ||
         throw(DimensionMismatch("the model must have the populations of the $(length(atoms.levels)) levels"))
     length(abund.wmm) == nd || throw(DimensionMismatch("the abundances must have the $nd depths of the model"))
-    refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
+    refmode === :populated || throw(ArgumentError("only the reference levels of refmode = :populated are implemented"))
     nd < ltedepth || throw(ArgumentError("levels forced to LTE from a depth on are not implemented"))
 
     chains = group(atoms)

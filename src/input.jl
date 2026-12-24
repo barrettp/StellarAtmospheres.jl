@@ -201,7 +201,7 @@ end
 function complete!(recs::Records, spec::Spec, kw::NamedTuple; nfreq::Union{Nothing,Integer} = nothing)
     nd = resolve(kw, :nd)
     changes = LevelChange{Float64}[]
-    if !spec.ltgrey && resolve(kw, :change) < 0
+    if !spec.ltgrey && resolve(kw, :change) === :detailed
         for _ in 1:count(spec, Levels())
             v = take!(recs, 7)
             push!(changes, LevelChange(scan.(Int, v[1:6])..., scan(Float64, v[7])))
@@ -209,14 +209,16 @@ function complete!(recs::Records, spec::Spec, kw::NamedTuple; nfreq::Union{Nothi
     end
 
     blanketing = nothing
-    mode = resolve(kw, :Trad) != 0 ? -1 : resolve(kw, :windblanketing)     # irradiation turns the wind blanketing off
-    if mode == 1 || mode == 2
+    mode = resolve(kw, :Trad) != 0 ? nothing : resolve(kw,
+        :windblanketing)     # irradiation turns the wind blanketing off
+    if mode === :albedo || mode === :irradiation
         nfreq === nothing && throw(ArgumentError(
-            "the input file has IWINBL = $mode: its albedo table has one value for every frequency point, so the number " *
+            "the input file has windblanketing = :$mode: its albedo table has one value for every frequency point,
+                so the number " *
             "of frequencies must be passed as read(…, Spec; nfreq = …)"))
         albedo = scan.(Float64, take!(recs, nfreq))
         blanketing = WindBlanketing(mode, albedo, (0.0, 0.0, 0.0), Tuple{Int,Int,Float64}[])
-    elseif mode == 3
+    elseif mode === :constants
         c = scan.(Float64, take!(recs, 3))
         nummod = scan(Int, take!(recs, 1)[1])
         ranges = Tuple{Int,Int,Float64}[]
@@ -231,9 +233,9 @@ function complete!(recs::Records, spec::Spec, kw::NamedTuple; nfreq::Union{Nothi
     if spec.ltgrey
         idepth = resolve(kw, :depthmode)
         n = if spec.object isa Disk
-            idepth == 2 || idepth == 3 || idepth == 4 || idepth == 5 ? 1 : idepth == 6 ? 2 : 0
+            idepth in (:depths, :columnmass, :bottom, :divided) ? 1 : idepth === :range ? 2 : 0
         else
-            idepth == 1 ? 3 : idepth == 2 ? nd : 0
+            idepth === :limits ? 3 : idepth === :depths ? nd : 0
         end
         n > 0 && (grid = DepthGrid(idepth, scan.(Float64, take!(recs, n))))
     end

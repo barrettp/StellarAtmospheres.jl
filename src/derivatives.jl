@@ -148,7 +148,7 @@ an LTE model at one depth: the matrix (variable, temperature, electron density a
 respect to all level populations into those with respect to the variables, `levels` = [`linearize`](@ref)`(atoms)`.
 
 A level that is not linearized keeps its Saha-Boltzmann ratio to the reference level of its atom, the ground level of
-the most populated ion or the highest level (`refmode = 1`), so that its population changes with that of the
+the most populated ion or the highest level (`refmode = :populated`), so that its population changes with that of the
 reference level, with the temperature and with the electron density (`REFLEV`, `LEVGRP`, `OPAINI`).
 """
 function relate(atoms::Atoms, levels::AbstractVector{<:Integer}, T::Real, ne::Real, pop::AbstractVector)

@@ -96,7 +96,7 @@ function improve!(dS, dS₋, ::Semiinfinite, ν, lowerbc, m, T, ρ, wmm, χ, dχ
     nd = length(m)
     h = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
     ∂B = differentiate(planck, ν, T[nd]) * h
-    if lowerbc == 1
+    if lowerbc === :firstorder
         dS[TEMPERATURE_ROW, nd] += ∂B
         return dS
     end
@@ -109,7 +109,7 @@ function improve!(dS, dS₋, ::Semiinfinite, ν, lowerbc, m, T, ρ, wmm, χ, dχ
     end
     dS[TEMPERATURE_ROW, nd] += ∂B * (1 + 2 / 3 * h)
     dS[ELECTRON_ROW, nd] -= E * χ[nd] * wmm[nd] / ρ[nd]
-    if lowerbc >= 3
+    if lowerbc === :exact
         E = D * column(nd - 1)
         for x in axes(dS₋, 1)
             dS₋[x] = -E * dχ[x, nd-1]
@@ -217,7 +217,7 @@ end
 function traverse!(e::Equilibrium, kinetics, responses, work::Derivatives, sources::Sources, dχ::Array, dη::Array,
                    frequencies, atoms::Atoms, table::CrossSections, model::Model, freq::Frequencies,
                    abund::Abundances, layers, radiation::Radiation, χ::Matrix, η::Matrix, σ::Matrix, σₑ::Vector,
-                   counted, surveys, index, profiles; boundary::Boundary, lowerbc::Integer, reused::Bool,
+                   counted, surveys, index, profiles; boundary::Boundary, lowerbc::Symbol, reused::Bool,
                    bergfc::Real, scattering::Behaviour, contributions)
     nν, nd = length(freq), length(model.dm)
     points = e.points
@@ -394,7 +394,7 @@ function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, 
     end
 
     # the dependence of the lower boundary condition on the depth above
-    if id == nd && lowerbc >= 3
+    if id == nd && lowerbc === :exact
         d = w * fK[nd] * Λ[nd]
         inverse = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
         for x in xs
@@ -458,20 +458,25 @@ end
 
 # the opacities of the model and the sums over its frequencies
 function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies;
-                 nμ::Integer = 3, scheme::Integer = 0, lowerbc::Integer = 3, λcorrection::Integer = 3,
-                 ali::Integer = 5, Trad::Real = 0.0, bergfc::Real = 1.0, ifmoff::Integer = 0, hminus::Integer = 1,
-                 heminus::Integer = 1, rayleighH::Integer = 1, rayleighHe::Integer = 1, h2plus::Integer = 1,
-                 τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Integer = 0, ifalih::Integer = 0,
-                 refmode::Integer = 1, radiationpressure::Integer = 1, forms = nothing, scattering::Behaviour = behaviour(),
+                 nμ::Integer = 3, scheme::Symbol = :feautrier, lowerbc::Symbol = :exact,
+                 λcorrection::Union{Nothing,Symbol} = :scattering,
+                 ali::Union{Nothing,Symbol} = :diagonal, Trad::Real = 0.0, bergfc::Real = 1.0, ifmoff::Bool = false,
+                 hminus::Bool = true,
+                 heminus::Bool = true, rayleighH::Bool = true, rayleighHe::Bool = true, h2plus::Bool = true,
+                 τdiv::Real = 0.5, lowerboundary::Integer = 5, ndre::Bool = false, ifalih::Bool = false,
+                 refmode::Symbol = :populated, radiationpressure::Bool = true, forms = nothing,
+                 scattering::Behaviour = behaviour(),
                  previous::Union{Nothing,Rates} = nothing, popzero2::Real = 1e-20,
                  reference::AbstractMatrix = model.popul, zeroed::Union{Nothing,AbstractMatrix{Bool}} = nothing,
-                 bfinterp::Integer = 1, profiles::Union{Nothing,LineProfiles} = nothing, reused::Bool = false, xgrad::Real = 0.0,
-                 rayleigh::Integer = 1, gravity::Real = 0.0, entering::Union{Nothing,Model} = nothing, kept = nothing,
+                 bfinterp::Bool = true, profiles::Union{Nothing,LineProfiles} = nothing, reused::Bool = false,
+                 xgrad::Real = 0.0,
+                 rayleigh::Union{Nothing,Symbol} = :analytic, gravity::Real = 0.0,
+                 entering::Union{Nothing,Model} = nothing, kept = nothing,
                  composition::Union{Nothing,Composition} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
-    ndre == 0 && ifalih == 0 || throw(ArgumentError("only ndre = 0 and ifalih = 0 are implemented"))
-    refmode == 1 || throw(ArgumentError("only the reference levels of refmode = 1 are implemented"))
-    radiationpressure == 1 || throw(ArgumentError("only radiationpressure = 1 is implemented"))
+    !ndre && !ifalih || throw(ArgumentError("only ndre = false and ifalih = false are implemented"))
+    refmode === :populated || throw(ArgumentError("only the reference levels of refmode = :populated are implemented"))
+    radiationpressure || throw(ArgumentError("only radiationpressure = true is implemented"))
     lowerboundary >= 1 || throw(ArgumentError("the integral form at the lowest depth is not implemented"))
     size(reference) == size(model.popul) ||
         throw(DimensionMismatch("the reference populations must have the size of those of the model"))

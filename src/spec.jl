@@ -113,13 +113,14 @@ end
 """
     WindBlanketing{T}
 
-External radiation or albedo of the surface (`IWINBL` = 1, 2 or 3). For modes 1 and 2 `albedo` holds one value
-for each frequency point (mode 2: irradiation intensities). For mode 3 `constants` are the albedo of the
+External radiation or albedo of the surface (`IWINBL`). For the modes `:albedo` and `:irradiation`, `albedo` holds
+one value for each frequency point (irradiation intensities in the second). For `:constants` `constants` are the albedo
+of the
 continuum below and above the He II edge and of the lines, and `ranges` list `(first, last, albedo)` overrides
 by frequency index.
 """
 struct WindBlanketing{T<:Real}
-    mode::Int
+    mode::Symbol
     albedo::Vector{T}
     constants::NTuple{3,T}
     ranges::Vector{Tuple{Int,Int,T}}
@@ -129,12 +130,12 @@ end
     DepthGrid{T}
 
 Optional depth-scale records of the LTE-grey model (`LTGREY = true`, subroutines `LTEGR` and `LTEGRD`).
-`mode` is `IDGREY` and `values` the numbers read for it: for a stellar atmosphere the Rosseland depths
-`(first, last-but-one, last)` for mode 1 or one depth for each point for mode 2; for a disk a dividing depth
+`mode` is `depthmode` (`IDGREY`) and `values` the numbers read for it: for a stellar atmosphere the Rosseland depths
+`(first, last-but-one, last)` for `:limits` or one depth for each point for `:depths`; for a disk a dividing depth
 or the first and last depths.
 """
 struct DepthGrid{T<:Real}
-    mode::Int
+    mode::Symbol
     values::Vector{T}
 end
 

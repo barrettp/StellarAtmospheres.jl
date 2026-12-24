@@ -182,7 +182,7 @@ end
 
 # The rate equations of the level groups at depth d, with the conservation of the atoms in the rows of the groups of
 # the reference levels (BPOP). The derivatives hold the radiation field fixed, except for what `s` has added to it.
-function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real, hcollisions::Integer,
+function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real, hcollisions::Union{Nothing,Symbol},
                       popzero::Real, removed::Union{Nothing,AbstractVector{Bool}})
     K = constants()
     (; atoms, abund, levels, R) = c
