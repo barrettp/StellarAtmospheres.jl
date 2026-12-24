@@ -83,6 +83,12 @@ for `hhe35nl`, in the same order, all but one line of gallium, which is above zi
 single precision in which Synspec keeps them, and the reach of their profiles to 1.3e-6, except for nitrogen (1e-4),
 for whose highest ions Synspec has other partition functions.
 
+The spectrum of that model with lines was compared with a build of Synspec that leaves out the hydrogen lines, without
+the lines of carbon, nitrogen and oxygen in the list. With `Tlusty208()` the 1199 wavelengths are Synspec's to 2e-15,
+the line opacity at every depth agrees to 2e-6, which is the single precision of Synspec's line data, and the flux to
+4e-6, which is the precision of the file that Synspec writes. With those lines in the list the flux differs by up to
+0.14%, since Synspec's partition functions of the highest ions of C, N and O are not those used here (below).
+
 ## Models and radiation
 
 | Part | Agreement |

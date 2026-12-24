@@ -503,33 +503,50 @@ full.start.start.model      # LTE
 
 ## Spectrum synthesis
 
-`synthesize` computes the emergent spectrum of a model, after Synspec 54. So far it gives the continuum only, without
-lines, at any vacuum wavelengths (Å):
+`synthesize` computes the emergent spectrum of a model, after Synspec 54. With a line list it gives the spectrum
+between two vacuum wavelengths (Å):
 
 ```julia
 spec, kw = read("hhe35nl.5", Spec)
 atoms = assemble(spec; dir, kw...)
 model = read("hhe35nl.7", Model)                  # a converged model, with its populations
-spectrum = synthesize(spec, atoms, model, range(1400, 1410; length = 11); kw...)
+list = read("linelist.test", LineList; λ = (1390, 1420))     # Å
+spectrum = synthesize(spec, atoms, model, (1400, 1410), list; kw...)
+spectrum.λ                                         # the wavelengths that were set
 spectrum.H                                         # Eddington flux, erg cm⁻² s⁻¹ Å⁻¹ sr⁻¹
 ```
 
-The flux that leaves the surface is 4πH. The mean intensity is that of the fourth-order Feautrier method (`Hermite`),
-and the emergent flux that of short characteristics (`Discontinuous`), as in Synspec. The free-free absorption includes
-the levels above the explicit ones (`ifmoff = 1`).
-
-The lines of a Synspec line list that will matter in the spectrum can already be chosen, though `synthesize` does not
-yet add them:
+The flux that leaves the surface is 4πH. The steps can also be taken one at a time:
 
 ```julia
-list = read("linelist.test", LineList; λ = (1390, 1420))     # Å
-lines = select(list, spec, atoms, model, [1400, 1410]; depth = 50, kw...)
+lines = select(list, spec, atoms, model, [1400, 1410]; kw...)
+grid = sample(lines, model, (1400, 1410); spacing = 0.01)
+spectrum = synthesize(spec, atoms, model, grid; kw...)
 ```
 
-A line is kept if at its center, at the standard `depth`, its opacity is at least `strength` (10⁻⁴) times that of the
-continuum, and it lies within `cutoff` (10 Å) of the spectrum. Each `SelectedLine` has the damping parameters
-of its profile. Hydrogen lines, which Synspec computes from tables of their own, are left out, and so for now are those
-of the elements above zinc.
+- `select` keeps a line if at its center, at the standard `depth`, its opacity is at least `strength` (10⁻⁴) times that
+  of the continuum, and it lies within `cutoff` (10 Å) of the spectrum.
+- `sample` sets a `SpectralGrid`: the centers of the lines, and points between them that are no farther apart than
+  `spacing` (Å). The default spacing follows the thermal width of the lines.
+- `synthesize` adds to the continuum the lines in local thermodynamic equilibrium with Voigt profiles (`absorb!`), and
+  finds the mean intensity with the fourth-order Feautrier method (`Hermite`) and the emergent flux with short
+  characteristics (`Discontinuous`), as Synspec does.
+
+Without a line list `synthesize` gives the continuum, and either form takes wavelengths of your own, which must be
+ascending if there are lines:
+
+```julia
+λ = range(1400, 1410; length = 11)
+continuum = synthesize(spec, atoms, model, λ; kw...)
+few = synthesize(spec, atoms, model, λ, list; kw...)
+```
+
+With `Tlusty208()` a `SpectralGrid` is computed as Synspec computes it: in intervals of at most 120 points, with the
+continuum and the scattered light interpolated between the ends of each and the emission of the lines taken at its
+middle. With `Corrected()` each wavelength is computed on its own.
+
+Not yet included are the lines of hydrogen, which Synspec computes from tables of their own, its special profiles of
+helium lines (they have Voigt profiles here), lines in non-LTE, molecules, and the lines of the elements above zinc.
 
 ## Physical constants and TLUSTY's behaviour
 

@@ -3,7 +3,8 @@
 The tests compare this package with TLUSTY 208, the model-atmosphere program of I. Hubeny and T. Lanz. Much of what is
 in this folder comes from TLUSTY, and **those files are not covered by the MIT license of this repository**. The copy of
 TLUSTY that they come from holds no license file or terms, so the rights to them remain with its authors and with the
-authors of the data that it distributes.
+authors of the data that it distributes. Hubeny, TLUSTY's developer, has confirmed that the program has no license and
+that he has no objection to this Julia port.
 
 ## Copied unchanged from TLUSTY's distribution
 
@@ -32,6 +33,9 @@ authors of the data that it distributes.
 - Every `.lines` file: the lines that Synspec 54 selected for a model, one per line: ion, frequency, excitation
   energies over k, ln gf, three damping parameters and the reach of the profile. A copy of Synspec with print
   statements added wrote them.
+- Every `.spec` file: the line opacity at one depth and the spectrum that Synspec 54 computed for a model with lines,
+  from a copy changed to leave out the hydrogen lines and to print the frequencies and the opacity, and with a line list
+  without the lines of carbon, nitrogen and oxygen.
 
 ## Written for these tests
 
