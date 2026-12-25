@@ -1,10 +1,10 @@
 # Where TLUSTY 208 departs from what it evidently means to compute, the code can do either. Which one is a setting of
 # its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
-# Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` (partition.jl),
-# `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee` (disk.jl) and `project` and `hold`
-# (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl),
-# `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and `mute` (table.jl), and `store`,
-# `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` and
+# `differentiate` (partition.jl), `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee`
+# (disk.jl) and `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
+# `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and `mute`
+# (table.jl), and `store`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
@@ -20,6 +20,8 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 `Constants(:tlusty)`, which has its values of the physical constants):
 
 - the partition function of Sc II is taken from the table of Ca III;
+- the temperature derivative of an Irwin partition function is zero, which affects the linearization and not the
+  converged model;
 - cross-sections, scattering and molecular opacities and the 4π/c of the heights of a disk are rounded to single
   precision, as TLUSTY stores them;
 - the middle Simpson weight of the frequency grid uses the single-precision `4./3.`;

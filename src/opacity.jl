@@ -328,7 +328,7 @@ function Base.merge(atoms::Atoms, T::Real, wnhint::AbstractVector, g::AbstractVe
     K = constants()
     ph2, ehb = K.SIH0 * 2.0, K.EH_K_SP
     merged = [i for (i, l) in enumerate(atoms.levels) if l.mode isa MergedLevel]
-    sgm = zeros(MAXLEVEL, length(merged))
+    sgm = zeros(promote_type(typeof(float(T)), eltype(g)), MAXLEVEL, length(merged))
     for (m, ii) in enumerate(merged)
         ch = Float64(atoms.ions[atoms.levels[ii].ion].iz)^2
         ii0 = atoms.levels[ii-1].n + 1
@@ -349,7 +349,8 @@ function emitters(atoms::Atoms, table, T::Real, ne::Real, pop::AbstractVector, w
                   g::AbstractVector, sbf::AbstractVector)
     tk1 = constants().HK / T / constants().PLANCK
     levels = atoms.levels
-    abtra, emtra = zeros(length(table.transitions)), zeros(length(table.transitions))
+    R = promote_type(typeof(float(T)), typeof(float(ne)), eltype(pop), eltype(wop), eltype(g), eltype(sbf))
+    abtra, emtra = zeros(R, length(table.transitions)), zeros(R, length(table.transitions))
     for (j, k) in enumerate(table.transitions)
         tr = atoms.transitions[k]
         ii, jj = tr.lower, tr.upper
@@ -489,17 +490,17 @@ struct Continuum{T<:Real}
     scat::Vector{T}
 end
 
-Continuum(n::Integer) = Continuum(zeros(n), zeros(n), zeros(n))
+Continuum(n::Integer, ::Type{T} = Float64) where {T} = Continuum(zeros(T, n), zeros(T, n), zeros(T, n))
 
 # The quantities of one depth that the sweep over the frequencies takes, computed once for all of them: temperature,
 # electron density, level populations, the populations that absorb and emit in each continuum, the merged levels, and
 # the lines that act there with their populations
-struct Layer{R<:Real,V<:AbstractVector,D,L,P}
+struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P}
     T::R
     ne::R
     pop::V
-    abtra::Vector{Float64}
-    emtra::Vector{Float64}
+    abtra::A
+    emtra::A
     dissolved::D
     lines::L
     populations::P
@@ -538,7 +539,8 @@ absorb(atoms::Atoms, ν::AbstractVector, T::Real, ne::Real, pop::AbstractVector,
 function absorb(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
                 wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; lines = nothing, kw...)
     layer = condense(atoms, table, T, ne, pop, wop, wnhint, g, sbf; lines)
-    sweep!(Continuum(length(table.ν)), nothing, atoms, table, layer, eachindex(table.ν); kw...)
+    c = Continuum(length(table.ν), eltype(layer.emtra))
+    sweep!(c, nothing, atoms, table, layer, eachindex(table.ν); kw...)
 end
 
 # `sweep!` adds up the contributions at each frequency and reports each one to a tally, which [`differentiate`](@ref)

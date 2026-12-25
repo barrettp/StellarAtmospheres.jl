@@ -277,10 +277,11 @@ The opacity and emissivity that [`absorb`](@ref) gives for the same arguments, t
 keyword `lines`, of the lines, and their derivatives with respect to the linearization variables (subroutine
 `OPACFD`). With the behaviour [`Tlusty208`](@ref) the electron
 scattering, in `abso` and `scat`, has the Klein-Nishina correction of first order, which `OPACFD` applies. As there,
-the temperature dependence of the Gaunt factors, of the line profiles, of the occupation probabilities and of the additional sources of
-`OPADD` is neglected, and so are the derivatives of the scattering coefficient other than that of the Thomson
-scattering. The keyword `scattering`, a [`Behaviour`](@ref), gives the electron scattering in place of the current
-behaviour.
+the temperature dependence of the Gaunt factors, of the line profiles and of the additional sources of `OPADD` is
+neglected, and so are the derivatives of the scattering coefficient other than that of the Thomson scattering. So is
+all that changes with the occupation probabilities, by temperature and electron density: the dissolved fractions of the
+pseudo-continua, and the cross-sections and statistical weights of the merged levels. The keyword `scattering`, a
+[`Behaviour`](@ref), gives the electron scattering in place of the current behaviour.
 """
 function differentiate(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector,
                        wop::AbstractVector, wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector;

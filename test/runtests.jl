@@ -2,6 +2,7 @@ using StellarAtmospheres
 using StellarAtmospheres: Records, tokenize, format, scan
 using Test
 using PhysicalConstants
+using ForwardDiff
 
 const REF = joinpath(@__DIR__, "reference")
 
@@ -3103,6 +3104,83 @@ end
             @test χ[S.FIXED_ROWS+n, 1] ≈ (up.abso[ij] - down.abso[ij]) / 2h rtol = 1e-4 atol = 1e-12 * abs(theirs.abso[ij]) / pop[n]
             @test η[S.FIXED_ROWS+n, 1] ≈ (up.emis[ij] - down.emis[ij]) / 2h rtol = 1e-4
         end
+    end
+end
+
+# The opacity and emissivity of the continua and lines at one depth as a function of x = [T; ne; populations], for
+# ForwardDiff to differentiate. What the hand-written derivatives neglect, as OPACFD does, is held fixed: the occupation
+# probabilities, the line profiles and the statistical weights of the merged levels come in as numbers, and the methods
+# below keep the dissolved fractions, the Gaunt factors and the cross-sections of the merged levels from varying. The
+# Rayleigh scattering, whose derivatives are left out too, is switched off.
+struct Frozen{G<:NamedTuple}
+    given::G
+end
+
+function (f::Frozen)(x)
+    (; atoms, table, wop, wnhint, weights, lines) = f.given
+    T, ne, pop = x[1], x[2], x[3:end]
+    sbf, _, g = StellarAtmospheres.balance(atoms, ne, T, wnhint)
+    # the Saha-Boltzmann factor of a merged level goes with its weight, which stays
+    c = absorb(atoms, table, T, ne, pop, wop, wnhint, weights, sbf .* weights ./ g; irsct = false, lines)
+    [c.abso; c.emis]
+end
+
+const Partial = ForwardDiff.Dual{<:ForwardDiff.Tag{<:Frozen}}
+
+StellarAtmospheres.dissolve(ν::Real, ν0::Real, z::Integer, ne::Partial, T::Partial; bergfc::Real = 1.0) =
+    StellarAtmospheres.dissolve(ν, ν0, z, ForwardDiff.value(ne), ForwardDiff.value(T); bergfc)
+StellarAtmospheres.fit(T::Partial) = StellarAtmospheres.fit(ForwardDiff.value(T))
+Base.merge(atoms::StellarAtmospheres.Atoms, T::Partial, wnhint::AbstractVector, g::AbstractVector) =
+    merge(atoms, ForwardDiff.value(T), wnhint, g)
+
+@testset "Derivatives against automatic differentiation" begin
+    S = StellarAtmospheres
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq = sample(spec, a; kw...)
+    abund = compose(spec; dir = REF, kw...)
+    model = read(joinpath(REF, "hhe", "hhe35nc.7"), Model)
+    profiles = S.tabulate(spec, a, abund, model, freq; kw...)
+    table = S.tabulate(a, freq)
+    nf, nl = length(freq.ν), length(a.levels)
+
+    # the two sets of derivatives at the depth `id` with the populations `pop`, by all of T, ne and the populations
+    function compare(id, pop)
+        T, ne = model.temp[id], model.elec[id]
+        wop, wn = S.weigh(a, ne, T)
+        sbf, _, g = S.balance(a, ne, T, wn)
+        lines = view(profiles, id)
+        c, grad = differentiate(a, table, T, ne, pop, wop, wn, g, sbf; levels = collect(1:nl),
+                                scattering = Corrected(), irsct = false, lines)
+        x = [T; ne; pop]
+        J = ForwardDiff.jacobian(Frozen((; atoms = a, table, wop, wnhint = wn, weights = g, lines)), x)
+        # their differences, as fractions of the quantity over the variable
+        for (hand, auto, value) in ((grad.χ, J[1:nf, :], c.abso), (grad.η, J[nf+1:end, :], c.emis))
+            @test maximum(abs.(permutedims(hand) .- auto) .* x' ./ abs.(value)) < 1e-7
+        end
+        c
+    end
+
+    for id in (1, 20, 35, 50, length(model.dm))
+        compare(id, model.popul[:, id])
+    end
+
+    # an inverted line, which by default neither absorbs nor amplifies
+    id = 30
+    tr = a.transitions[first(profiles.transitions)]
+    pop = model.popul[:, id]
+    pop[tr.upper] = 10 * pop[tr.lower] * a.levels[tr.upper].g / a.levels[tr.lower].g
+    quenched = behaviour(() -> compare(id, pop), Corrected())
+    @test quenched.abso != compare(id, pop).abso                # as TLUSTY, the line amplifies
+
+    # the partition functions, Irwin's and the standard ones
+    irwin = read(joinpath(REF, "data", "irwin_bc.dat"), S.IrwinTable)
+    for (atom, stage, T) in ((2, 1, 9000.0), (8, 2, 14646.0), (26, 2, 6000.0), (26, 3, 2.0e4))
+        # the last bound level goes as (T / ne)^(1/4), which the derivative of the standard functions includes
+        u(t; kw...) = partition(atom, stage, t, 1e14, 30.0 * sqrt(sqrt(t / T)); irwin = true, table = irwin, kw...)
+        auto = ForwardDiff.derivative(t -> u(t)[1], T)
+        @test behaviour(() -> u(T)[2], Corrected()) ≈ auto rtol = 1e-10
+        @test u(T)[2] == (stage <= 2 && T < 16000 ? 0 : u(T; irwin = false)[2])     # TLUSTY's is zero
     end
 end
 
