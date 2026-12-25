@@ -4399,9 +4399,9 @@ end
     shift = Float64(2.997925f18) / 2.997925e18
     quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
     function spectrum(; kw2...)
-        chosen = quiet(() -> select(list, spec, atoms, model, [1734.0, 1739.0]; depth = 34, kw..., dir = REF, kw2...))
-        grid = sample(chosen, model, (1734, 1739); spacing = 0.01, depth = 34, kw...)
-        chosen, synthesize(spec, atoms, model, grid; kw..., dir = REF)
+        picked = quiet(() -> select(list, spec, atoms, model, [1734.0, 1739.0]; depth = 34, kw..., dir = REF, kw2...))
+        grid = sample(picked, model, (1734, 1739); spacing = 0.01, depth = 34, kw...)
+        picked, synthesize(spec, atoms, model, grid; kw..., dir = REF)
     end
 
     chosen, s = spectrum()
@@ -4418,9 +4418,30 @@ end
     c = synthesize(spec, atoms, model, first.(continuum) ./ shift; kw..., dir = REF)
     @test all(isapprox.(c.H, last.(continuum); rtol = 1e-5))
 
-    lte, s = spectrum(; nlte = false)
+    lte, sₗ = spectrum(; nlte = false)
     @test all(c -> c.levels == (0, 0, 0), lte)
-    @test !all(isapprox.(s.H, last.(theirs); rtol = 0.1))          # the cores of the Mg II lines differ
+    @test !all(isapprox.(sₗ.H, last.(theirs); rtol = 0.1))         # the cores of the Mg II lines differ
+
+    # at wavelengths of one's own a line reaches as far as its distance in wavelength, not in grid points as Synspec
+    # counts it, so that points in the wings differ by up to 2.5%, but non-LTE changes the flux as it does on the grid
+    direct(lines) = synthesize(spec, atoms, model, s.λ, lines; kw..., dir = REF).H
+    @test s.λ == sₗ.λ
+    @test all(isapprox.(direct(chosen) ./ direct(lte), s.H ./ sₗ.H; rtol = 5e-3))
+
+    # one line alone: its emissivity over its opacity is its source function, and inverted populations add nothing
+    line = first(departing)
+    function alone(m)
+        χ, η = zeros(1, length(m.dm)), zeros(1, length(m.dm))
+        StellarAtmospheres.absorb!(χ, η, [constants().LIGHT / line.ν], [line], spec, atoms, m; kw..., dir = REF)
+        vec(χ), vec(η)
+    end
+    χ, η = alone(model)
+    source(id) = StellarAtmospheres.depart(line, behaviour(), atoms, view(model.popul, :, id), model.temp[id],
+                                           model.elec[id])[2]
+    @test all(>(0), χ) && η ./ χ ≈ source.(eachindex(model.dm))
+    inverted = deepcopy(model)
+    inverted.popul[line.levels[3], :] .*= 1e10
+    @test all(iszero, first(alone(inverted)))
 end
 
 # Synspec takes the tables of detailed cross-sections of a level linearly, and as those of levels in equilibrium
