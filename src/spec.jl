@@ -9,7 +9,11 @@ A stellar atmosphere with effective temperature `teff` (K) and surface gravity `
 struct Star{T<:Real} <: Object
     teff::T
     logg::T
+    Star{T}(teff, logg) where {T<:Real} = new{T}(teff, logg)
 end
+
+# whole numbers become floating-point ones: Star(35000, 4)
+Star(teff::Real, logg::Real) = Star{float(promote_type(typeof(teff), typeof(logg)))}(teff, logg)
 
 """
     Disk(mstar, mdot, rstar, reldst)
@@ -22,10 +26,19 @@ struct Disk{T<:Real} <: Object
     mdot::T
     rstar::T
     reldst::T
+    Disk{T}(mstar, mdot, rstar, reldst) where {T<:Real} = new{T}(mstar, mdot, rstar, reldst)
+end
+
+function Disk(mstar::Real, mdot::Real, rstar::Real, reldst::Real)
+    T = float(promote_type(typeof(mstar), typeof(mdot), typeof(rstar), typeof(reldst)))
+    Disk{T}(mstar, mdot, rstar, reldst)
 end
 
 "Surface gravity in cgs units, using the value of ln(10) that TLUSTY uses."
 weigh(s::Star) = exp(constants().LN10 * s.logg)
+
+"`abn` above this means an abundance that depends on the depth."
+const DEPTH_DEPENDENT = 1e6
 
 """
     AbundanceSpec(mode, abundance, modpf)

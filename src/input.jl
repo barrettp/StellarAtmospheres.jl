@@ -157,7 +157,7 @@ function Base.read(io::IO, ::Type{Spec}; dir::AbstractString = pwd(), nfreq::Uni
         v = take!(recs, 3)
         mode, abn, modpf = scan(Int, v[1]), scan(Float64, v[2]), scan(Int, v[3])
         profile = Float64[]
-        if abn > 1e6
+        if abn > DEPTH_DEPENDENT
             profile = scan.(Float64, take!(recs, resolve(kw, :nd)))
         end
         push!(abundances, AbundanceSpec(mode, abn, modpf, profile))

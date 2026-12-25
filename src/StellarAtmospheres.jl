@@ -20,6 +20,7 @@ include("equality.jl")
 include("elements.jl")
 include("nstpar.jl")
 include("spec.jl")
+include("ions.jl")
 include("disk.jl")
 include("input.jl")
 include("broadening.jl")
@@ -76,6 +77,7 @@ include("broaden.jl")
 export Annulus, accrete, emit
 export Spec, Star, Disk, Object, AbundanceSpec, IonSpec, UpperSum, ODFSpec, IonLevels, Model, Kurucz
 export LevelChange, WindBlanketing, DepthGrid
+export Ion, Solar, H⁻, Hm
 export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
 export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
 export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, UserProfile, UnknownProfile, StarkTable

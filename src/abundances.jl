@@ -71,8 +71,8 @@ const TRACE_ABUNDANCE = degrade(1.0e-10)      # of an element that the input doe
 
 # The abundance of an element relative to hydrogen in the default table. TLUSTY 208 has 9.99 where it means -9.99 for
 # actinium, a lost minus sign; Synspec 54 has -9.99.
-cite(e::Element, ::Behaviour) = 10.0^(e.gs98 - 12)
-cite(e::Element, ::Tlusty208) = 10.0^((e.Z == ACTINIUM ? -e.gs98 : e.gs98) - 12)
+cite(e::Element, ::Behaviour) = 10.0^(e.asplund2005 - 12)
+cite(e::Element, ::Tlusty208) = 10.0^((e.Z == ACTINIUM ? -e.asplund2005 : e.asplund2005) - 12)
 
 const ACTINIUM = 89
 
@@ -83,7 +83,7 @@ Set up the chemical elements of `spec` as `STATE` does for `MODE = 0`: abundance
 `abn` of the input file: positive absolute, negative relative to solar, above `1e6` depth dependent), the highest
 ionization stages, and the sums over elements.
 """
-function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, refatom::Integer = 1,
+function compose(spec::Spec{T}; dir::AbstractString = root(), nd::Integer = 70, refatom::Integer = 1,
                    table::Union{Nothing,Symbol} = nothing,
                    irwin::Bool = true, irwintable::Symbol = :improved, molecules::Bool = false,
                    Tmolecules::Real = 9000.0,
@@ -96,8 +96,8 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
     natoms <= 30 || throw(ArgumentError("more than 30 elements are not supported yet"))
     spec.pfmode == 0 || throw(ArgumentError("Opacity Project partition functions (NATOMS < 0) are not supported yet"))
     teff = emit(spec.object)
-    solar = spec.iabset == 1 ? [10.0^(e.alternate - 12) for e in ELEMENTS] :
-            spec.iabset == 2 ? [e.standard for e in ELEMENTS] :
+    solar = spec.iabset == 1 ? [10.0^(e.asplund2009 - 12) for e in ELEMENTS] :
+            spec.iabset == 2 ? [e.grevesse1998 for e in ELEMENTS] :
             [cite(e, behaviour()) for e in ELEMENTS]
 
     mode = zeros(Int, natoms)
@@ -123,7 +123,7 @@ function compose(spec::Spec{T}; dir::AbstractString = pwd(), nd::Integer = 70, r
             i == 26 && (stage[i] = 9)
         end
         x = a.abundance > 0 ? a.abundance : a.abundance < 0 ? abs(a.abundance) * solar[i] : solar[i]
-        if a.abundance > 1e6
+        if a.abundance > DEPTH_DEPENDENT
             abund[i, :] .= a.profile
         else
             abund[i, :] .= x

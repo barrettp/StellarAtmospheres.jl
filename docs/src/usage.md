@@ -26,8 +26,49 @@ spec; dir, kw...)` makes the atoms, abundances and frequencies itself; with line
 
 ## Inputs
 
-A `Spec` says what is computed: the object, whether it is in LTE, its elements and its explicit ions. It is read from a
-TLUSTY standard-input file by a compatibility reader, which also returns the keywords that the file's keyword file sets.
+A `Spec` says what is computed: the object, whether it is in LTE, its elements and its explicit ions. It is built in
+code, or read from a TLUSTY standard-input file.
+
+### Building it in code
+
+List the ions with explicit levels. The highest stage of each element is added, and the standard model atoms of
+TLUSTY's test cases go by their names: `HI`, `HeI`, `HeII`, `CIII`, `FeII` and so on, and `H⁻` (or `Hm`).
+
+```julia
+model35 = Spec(Star(35000, 4), (HI, HeI, HeII); background = (:C, :N, :O))
+model35 = Spec(Star(35000, 4), (HI, Ion(HeI; levels = 14), HeII); background = (:C, :N, :O))   # hhe35nl.5
+assemble(model35; dir)
+```
+
+The data files are in the `data` folder of `dir`, which is the environment variable `TLUSTY` if it is set and the
+current directory otherwise. With `TLUSTY` naming the folder of the TLUSTY distribution, `converge(Feautrier(),
+model35)` needs no paths.
+
+An ion is changed by keywords, and one without a name takes its data file:
+
+```julia
+Ion(HeI; levels = 14)                                  # fewer levels
+Ion(HI; balanced = 1)                                  # the Lyman lines in detailed radiative balance
+Ion(:Ar, 0; file = "data/ar1_71lev-jK.dat")            # another model atom
+```
+
+The defaults of `Spec` are solar abundances, no elements without explicit levels besides hydrogen, and a non-LTE model
+with all its lines. The keywords are
+
+```julia
+Spec(Star(20000, 4), (HI, HeI, HeII, CII, CIII);
+     abundance = (He = 0.15, C = Solar(2)),            # relative to hydrogen, or to the solar value
+     background = :all,                                # every other element up to zinc
+     solar = :asplund2009, lte = false, frequencies = 2000)
+```
+
+TLUSTY's formula for the collisional ionization of He II from level 16 on fails in gas above 10⁵ K, so `HeII` has 14
+levels unless told otherwise. The iron lines of `FeII` to `FeV` need opacity sampling (`sampling = :opacity`, passed to
+`converge`).
+
+### Reading an input file
+
+The reader also returns the keywords that the file's keyword file sets.
 
 ```julia
 spec.object                           # Star(35000.0, 4.0)

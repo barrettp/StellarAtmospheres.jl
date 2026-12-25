@@ -282,9 +282,9 @@ for z in 1:NELEMENTS
         println(io, "    symbol = \"", symbols[z], "\",")
         println(io, "    weight = ", d[1, z], ",")
         println(io, "    stage = ", stages[z], ",")
-        println(io, "    standard = ", d[2, z], ",")
-        println(io, "    gs98 = ", abun0[z], ",")
-        println(io, "    alternate = ", abun1[z], ",")
+        println(io, "    grevesse1998 = ", d[2, z], ",")
+        println(io, "    asplund2005 = ", abun0[z], ",")
+        println(io, "    asplund2009 = ", abun1[z], ",")
         last = something(findlast(!iszero, χ[z, :]), 0)     # stages without a value are left out
         println(io, "    χ = [", join(χ[z, 1:last], ", "), "],")
         verners(io, z)
