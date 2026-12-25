@@ -7,6 +7,8 @@ const REF = joinpath(@__DIR__, "reference")
 
 const DEFAULT_BEHAVIOUR = behaviour()
 
+delete!(ENV, "TLUSTY")      # the default folder of the data files: the tests give theirs themselves
+
 @info "running the tests" threads = Threads.nthreads()     # shows in the log how CI ran them
 
 # the reference results come from TLUSTY, which has its own values of the physical constants and some slips of its own
@@ -153,6 +155,87 @@ end
         @test [i.label for i in odf] == ["Fe 2", "Fe 3", "Fe 4", "Fe 5"]
         @test odf[1].extra == ODFSpec(0, 0, "data/gf2601.gam", "data/gf2601.lin", "data/fe2p_14+11lev.rap")
         @test (kw.nd, kw.sampling, kw.niter, kw.nλ) == (50, :opacity, 0, 3)
+    end
+
+    @testset "Spec built in code" begin
+        # everything that a specification says, with the paths without "./" and ILVLIN above the levels, however far,
+        # for all the lines in detailed balance
+        ions(s) = [(i.atom, i.charge, i.nlevels, i.ilast, min(i.ilvlin, i.nlevels + 1), i.nonstd, i.label,
+                    replace(strip(i.file), r"^\./" => ""), i.extra, i.lte) for i in s.ions]
+        elements(s) = [(a.mode, a.abundance, a.modpf, a.profile) for a in s.abundances]
+        flags(s) = (s.object, s.lte, s.ltgrey, s.nfread, s.iabset, s.pfmode, s.changes, s.blanketing, s.grid)
+        same(a, b) = flags(a) == flags(b) && ions(a) == ions(b) && elements(a) == elements(b)
+        deck(path...) = read(joinpath(REF, path...), Spec).spec
+
+        hhe = (HI, Ion(HeI; levels = 14), HeII)                     # He II takes 14 levels by default
+        balanced = [Ion(i; balanced = :all) for i in hhe]
+        light = (:C, :N, :O)
+        built = Spec(Star(35000, 4), hhe; background = light)
+        @test same(built, deck("hhe", "hhe35nl.5"))
+        @test same(Spec(Star(35000, 4), balanced; background = light), deck("hhe", "hhe35nc.5"))
+        @test same(Spec(Star(35000, 4), balanced; background = light, lte = true), deck("hhe", "hhe35lt.5"))
+
+        # the B star, with 46 records of the ion table and the iron files
+        all_levels = [HI, HeI, Ion(HeII; levels = 20), CI, CII, CIII, CIV, NI, NII, NIII, NIV, NV, OI, OII, OIII, OIV, OV,
+                      NeI, NeII, NeIII, NeIV, MgII, AlII, AlIII, SiII, SiIII, SiIV, SII, SIII, SIV, SV, FeII, FeIII,
+                      FeIV, FeV]
+        others = (:F, :Na, :P, :Cl, :Ar, :K, :Ca, :Sc, :Ti, :V, :Cr, :Mn, :Co, :Ni, :Cu, :Zn)
+        @test same(Spec(Star(20000, 4), reverse(all_levels); background = others, frequencies = 2000),
+                   deck("bstar", "BGA20000g400v2a.5"))
+
+        # the atoms and abundances that they make
+        spec = deck("hhe", "hhe35nl.5")
+        a, b = assemble(built; dir = REF), assemble(spec; dir = REF)
+        level(l) = (l.label, l.E, l.g, l.n, l.lte)
+        @test level.(a.levels) == level.(b.levels)
+        @test [(t.lower, t.upper, t.mode) for t in a.transitions] == [(t.lower, t.upper, t.mode) for t in b.transitions]
+        @test compose(built; dir = REF).abundance == compose(spec; dir = REF).abundance
+
+        # the abundances, the elements without explicit levels and the solar sets
+        s = Spec(Star(35000, 4), (HI,); abundance = (He = 0.15, C = Solar(2)), background = [:N], solar = :grevesse1998)
+        @test [(e.mode, e.abundance) for e in s.abundances] ==
+              [(2, 0.0), (1, 0.15), (0, 0.0), (0, 0.0), (0, 0.0), (1, -2.0), (1, 0.0)]
+        @test s.iabset == 2 && compose(s; dir = REF).abundance[2, 1] ≈ 0.15
+        @test compose(s; dir = REF).abundance[6, 1] ≈ 2 * StellarAtmospheres.ELEMENTS[6].grevesse1998
+        @test Spec(Star(35000, 4), (HI,); solar = :asplund2009).iabset == 1
+        all_elements = Spec(Star(35000, 4), (HeI,); background = :all)
+        @test [e.mode for e in all_elements.abundances] == [1; 2; fill(1, 28)]
+        profile = fill(0.1, 70)
+        s = Spec(Star(35000, 4), (HI,); abundance = Dict(:He => profile))
+        @test compose(s; dir = REF).abundance[2, :] == profile
+
+        # the settings of an ion
+        @test [(i.atom, i.charge) for i in Spec(Star(35000, 4), (HI, H⁻)).ions] == [(1, -1), (1, 0), (1, 1)]
+        @test Spec(Star(35000, 4), (Hm, HI)).ions[1].label == " H- "
+        @test Ion(HeI; levels = 14) == Ion(:He, 0; levels = 14) && HeII == Ion(:He, 1)
+        @test sprint(show, FeII) == "Ion(:Fe, 1)"
+        record(ion) = IonSpec(ion, REF)
+        @test record(Ion(HI; balanced = 1)).ilvlin == 2 && record(Ion(HI; lte = true)).lte
+        @test record(Ion(HeI; file = "data/he1.dat")).nlevels == 24          # all the levels of a file
+        @test record(Ion(:Ar, 0; file = "data/h1.dat", levels = 3)).nlevels == 3
+        @test record(FeII).extra == ODFSpec(0, 0, "data/gf2601.gam", "data/gf2601.lin", "data/fe2p_14+11lev.rap")
+        @test record(Ion(FeII; file = "data/h1.dat", levels = 9)).extra === nothing
+        @test record(Ion(HI; upper = UpperSum(1, 0, 0, 0))).extra == UpperSum(1, 0, 0, 0)
+
+        # the folder of the data files is that of the environment variable TLUSTY
+        @test StellarAtmospheres.root() == pwd()
+        withenv("TLUSTY" => REF) do
+            @test StellarAtmospheres.root() == REF
+            @test length(assemble(built).levels) == length(a.levels)
+        end
+
+        @test Star(35000, 4) == Star(35000.0, 4) == Star(35000.0, 4.0)
+        @test Disk(1, 1e-9, 1, 2) == Disk(1.0, 1e-9, 1.0, 2.0)
+
+        for wrong in (() -> Ion(:Xx, 0), () -> Ion(:He, 2), () -> Ion(:He, -1), () -> Ion(HI; balanced = :none),
+                      () -> Ion(HI; balanced = -1), () -> Ion(HI; levels = 0), () -> record(Ion(:Ar, 0)),
+                      () -> record(Ion(HI; iron = ("a", "b"))), () -> record(Ion(FeII; upper = UpperSum(1, 0, 0, 0))),
+                      () -> Spec(Star(35000, 4), (CI, CIII)), () -> Spec(Star(35000, 4), (HI, HI)),
+                      () -> Spec(Star(35000, 4), (HI,); solar = :sun), () -> Spec(Star(35000, 4), (HI,); background = :C),
+                      () -> Spec(Star(35000, 4), (HI,); abundance = (He = 0,)), () -> Solar(0),
+                      () -> Spec(Star(35000, 4), (HI,); abundance = (Ga = Solar(1),)))
+            @test_throws ArgumentError wrong()
+        end
     end
 
     @testset "Model files" begin
@@ -536,8 +619,8 @@ end
         @test (c.mode, c.stage) == ([2, 2, 0, 0, 0, 1, 1, 1], [2, 3, 0, 0, 0, 5, 5, 5])
         @test c.reference == 1 && count(c) == 70
         @test c.abundance[1, 1] == 1.0
-        @test S.ELEMENTS[2].gs98 ≈ 10.93 rtol = 1e-6
-        @test c.abundance[2, 1] ≈ 10.0^(S.ELEMENTS[2].gs98 - 12)
+        @test S.ELEMENTS[2].asplund2005 ≈ 10.93 rtol = 1e-6
+        @test c.abundance[2, 1] ≈ 10.0^(S.ELEMENTS[2].asplund2005 - 12)
         @test c.ytot[1] ≈ sum(c.abundance[i, 1] for i in 1:8 if c.mode[i] > 0)
         @test c.wmm[1] ≈ c.wmy[1] * constants().HMASS / c.ytot[1]
         @test compose(read(joinpath(REF, "hhe", "hhe35lt.5"), Spec).spec).abundance == c.abundance

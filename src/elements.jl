@@ -28,8 +28,9 @@ end
 
 The data of one chemical element: atomic number `Z`, `name`, `symbol`, atomic `weight`, the highest ionization `stage`
 considered in the LTE ionization balance (the neutral is stage 1), three sets of abundances, and the ionization
-energies `χ` in eV, `χ[j]` removing an electron from stage `j`. The abundances are `gs98` (the default) and `alternate` (`iabset = 1`),
-as log10 of the number relative to hydrogen plus 12, and `standard` (`iabset = 2`), the number relative to hydrogen.
+energies `χ` in eV, `χ[j]` removing an electron from stage `j`. The abundances are those of Asplund et al. (2005),
+`asplund2005` (the default), and (2009), `asplund2009` (`iabset = 1`), as log10 of the number relative to hydrogen plus
+12, and of Grevesse & Sauval (1998), `grevesse1998` (`iabset = 2`), the number relative to hydrogen.
 `verner[j]` is the [`VernerFit`](@ref) of stage `j` (hydrogen to silicon, sulfur, argon, calcium and iron; empty
 otherwise). The partition functions are in `src/partition/`.
 """
@@ -39,9 +40,9 @@ Base.@kwdef struct Element{R<:Real}
     symbol::String
     weight::R
     stage::Int
-    standard::R
-    gs98::R
-    alternate::R
+    grevesse1998::R
+    asplund2005::R
+    asplund2009::R
     χ::Vector{R}
     verner::Vector{VernerFit{Float64}} = VernerFit{Float64}[]
 end

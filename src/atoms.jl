@@ -181,7 +181,7 @@ function finish(p::Sampling{I,T}, teff) where {I,T}
 end
 
 """
-    assemble(spec; dir = pwd(), data = path -> read(path, AtomicData; ...)) -> Atoms
+    assemble(spec; dir = root(), data = path -> read(path, AtomicData; ...)) -> Atoms
 
 Build the explicit atomic model of `spec`: read the data file of every explicit ion (paths in the ion table are
 relative to `dir`), number the levels and transitions, and apply the option-dependent rules of `RDATA`: the
@@ -195,7 +195,7 @@ each line keeps the profile of its data file.
 
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, the `Teff` of its annulus.
 """
-function assemble(spec::Spec; dir::AbstractString = pwd(), data = nothing, table::Union{Nothing,Symbol} = nothing,
+function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, table::Union{Nothing,Symbol} = nothing,
                   sampling::Union{Nothing,Symbol} = nothing,
                   hydrogenprofile::Union{Nothing,Symbol} = nothing, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
                νlmin::Real = 1e13, νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Bool = true,

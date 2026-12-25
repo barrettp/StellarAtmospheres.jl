@@ -144,7 +144,7 @@ IX do not reach there.
 
 | Part | Missing |
 | :--- | :--- |
-| Inputs | a short way to build a `Spec` in code: its constructor takes every field by position |
+| Model atoms | He II levels above 15 in gas above 10⁵ K, where TLUSTY's formula for the collisional ionization is the logarithm of a negative number (an error here, NaN there) |
 | Equation of state | the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
 | Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
 | Opacity tables | their use outside the Rybicki scheme and complete linearization with a held structure (no lambda iterations, and beside explicit levels no LTE-grey model), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |

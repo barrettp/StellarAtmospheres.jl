@@ -55,7 +55,7 @@ function Gas(spec::Spec{<:Real,<:Star}, model::Model; kw...)
     molecules = zeros(length(table), nd)
     weights = [sum(((e, n),) -> n * (e == ELECTRON ? ELECTRON_MASS : ELEMENTS[e].weight), m.parts)
                for m in table.molecules]
-    partitions = exomol(get(kw, :dir, pwd()))
+    partitions = exomol(get(kw, :dir, root()))
     molecular_irwin = remap(irwin, IRWIN_ROWS)
     teff = emit(spec.object)
     b = behaviour()::Union{Corrected,Tlusty208}

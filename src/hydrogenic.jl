@@ -131,7 +131,7 @@ end
 
 # the tables of hydrogen lines that are used: those from the levels 1 to 4 to levels up to 22
 function StarkLines{1}(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model; vturb::Real = 2.0,
-                       hydrogenprofile::Union{Nothing,Symbol} = nothing, dir::AbstractString = pwd(), kw...)
+                       hydrogenprofile::Union{Nothing,Symbol} = nothing, dir::AbstractString = root(), kw...)
     profiles = KEYWORD_NAMES.hydrogenprofile
     hydrogenprofile in profiles ||
         throw(ArgumentError("hydrogenprofile is :lemke, :tremblay or nothing, not :$hydrogenprofile"))
@@ -142,7 +142,7 @@ function StarkLines{1}(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model; vt
 end
 
 function StarkLines{2}(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model; vturb::Real = 2.0,
-                       heliumprofile::Union{Nothing,Symbol} = nothing, dir::AbstractString = pwd(), kw...)
+                       heliumprofile::Union{Nothing,Symbol} = nothing, dir::AbstractString = root(), kw...)
     heliumprofile in (nothing, :schoening) ||
         throw(ArgumentError("heliumprofile is :schoening or nothing, not :$heliumprofile"))
     tables = heliumprofile === nothing ? Dict{Tuple{Int,Int},StarkTable{Float64}}() :
