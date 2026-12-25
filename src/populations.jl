@@ -103,10 +103,11 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     xmax = cmax * sqrt(sqrt(T / ne))
     con = ccon / T / sqt
     levels = atoms.levels
-    g = [l.g for l in levels]
-    sbf = zeros(length(levels))
-    usum = zeros(length(atoms.ions))
-    dusumdT, dusumdne = zeros(length(atoms.ions)), zeros(length(atoms.ions))
+    R = promote_type(typeof(float(ne)), typeof(float(T)), eltype(wnhint))
+    g = R[l.g for l in levels]
+    sbf = zeros(R, length(levels))
+    usum = zeros(R, length(atoms.ions))
+    dusumdT, dusumdne = zeros(R, length(atoms.ions)), zeros(R, length(atoms.ions))
     for (k, ion) in enumerate(atoms.ions)
         qz = Float64(ion.iz)
         cfn = con / g[ion.nnext]

@@ -59,13 +59,19 @@ select(::Corrected, atom::Integer, stage::Integer) = PARTITIONS[atom].stages[sta
 select(::Tlusty208, atom::Integer, stage::Integer) =
     atom == SCANDIUM && stage == 2 ? PARTITIONS[CALCIUM].stages[3] : PARTITIONS[atom].stages[stage]
 
+# the temperature derivative of an Irwin partition function `u`, from `dulog` = d ln u / d ln T; `PARTF` of TLUSTY
+# leaves it zero, since it tests `dut`, which it has just set to zero, in place of `du0`
+differentiate(::Corrected, u::Real, dulog::Real, T::Real) = u * dulog / T
+differentiate(::Tlusty208, u::Real, dulog::Real, T::Real) = zero(u * dulog / T)
+
 """
     partition(atom, stage, T, ne, xmax; irwin = false) -> (u, dudT, dudne)
 
 The partition function `u` of an ion, with its derivatives with respect to temperature and electron density.
 `atom` is the atomic number, `stage` the ionization stage (1 for the neutral), and `xmax` the principal
 quantum number of the last bound level that is counted. With the behaviour [`Tlusty208`](@ref), Sc II has the
-partition function that TLUSTY computes for it, from the table of Ca III.
+partition function that TLUSTY computes for it, from the table of Ca III, and `dudT` of an Irwin partition
+function is zero.
 """
 function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Bool = false,
                    table::Union{Nothing,IrwinTable} = nothing)
@@ -85,7 +91,8 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
     if irwin && T < 16000 && stage <= 2
         table === nothing && throw(ArgumentError("Irwin partition functions (irwin = true,
             T < 16000 K) need the data file irwin_orig.dat; give its directory with `dir`"))
-        return (partition(table, atom, stage, T)[1], 0.0, 0.0)
+        u, dulog = partition(table, atom, stage, T)
+        return (u, differentiate(behaviour(), u, dulog, T), 0.0)
     end
     atom <= 30 || throw(ArgumentError("partition functions of elements above zinc are not supported yet"))
     K = constants()

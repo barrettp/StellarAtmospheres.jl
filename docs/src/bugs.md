@@ -11,6 +11,7 @@ the program; see [Design](design.md).
 | `Tlusty208()` | `Corrected()` |
 | :--- | :--- |
 | Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
+| the temperature derivative of an Irwin partition function is zero, because `PARTF` tests `dut`, which it has just set to zero, in place of `du0`. It enters the linearization, not the converged model | from d ln U / d ln T of the table |
 | cross-sections, scattering and molecular opacities and the 4π/c of the heights of a disk (`PZEVLD`) are rounded to single precision | double precision |
 | the middle Simpson weight of the frequency grid uses the single-precision `4./3.` | double precision |
 | a merged superline has its first point twice and its ends at its limits, because `0.99999999` is a single-precision literal (`sample`) | just inside its limits |

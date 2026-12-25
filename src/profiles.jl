@@ -463,7 +463,8 @@ end
 function emitters(atoms::Atoms, lines::LineView, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector)
     hkt1 = constants().HK * (1 / T)
     ks = lines.profiles.transitions
-    abtra, emtra = zeros(length(ks)), zeros(length(ks))
+    R = promote_type(typeof(hkt1), eltype(pop), eltype(wop), eltype(g))
+    abtra, emtra = zeros(R, length(ks)), zeros(R, length(ks))
     for (j, k) in enumerate(ks)
         t = atoms.transitions[k]
         i, u = t.lower, t.upper
