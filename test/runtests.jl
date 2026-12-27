@@ -3355,6 +3355,18 @@ end
 # data/tremblay.dat has the tables of the lines 1-2, 1-3 and 2-3 of TLUSTY's file. dwarf is a white dwarf of 20000 K,
 # log g = 8, of hydrogen with three levels: grey.7 is TLUSTY's grey model, dwarf.7 its converged one with IFRYB = 1 and
 # profiles.txt the cross-sections of an instrumented run at chosen temperatures and densities
+@testset "Rybicki scheme out of LTE" begin
+    spec, kw = read(joinpath(REF, "hhe", "hhe35nc.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    freq, abund = sample(spec, a; kw...), compose(spec; dir = REF, kw...)
+    start = read(joinpath(REF, "hhe", "hhe35lt.7"), Model)
+    # TLUSTY's model without iterations (ifryb = 1): the populations of its last hydrostatic step
+    m = converge(Rybicki(), spec, a, abund, start, freq; kw..., niter = 0).model
+    t = read(joinpath(REF, "hhe", "hhe35ry0.7"), Model)
+    @test all(maximum(abs.(getfield(m, f) ./ getfield(t, f) .- 1)) < 1e-5 for f in (:temp, :elec, :dens))
+    @test all(isapprox(x, y; rtol = 2e-5) for (x, y) in zip(m.popul, t.popul) if y > 1e-10)
+end
+
 @testset "Tabulated hydrogen profiles" begin
     dir = joinpath(REF, "dwarf")
     tables = read(joinpath(REF, "data", "tremblay.dat"), StarkTable)
