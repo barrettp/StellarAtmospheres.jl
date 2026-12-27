@@ -25,12 +25,16 @@ track(spec::Spec, ::Type{T}) where {T} = spec.lte ? Thermal() : Statistical{T}()
 # the model after `loops` Λ iterations (RESOLV): the rates of its radiation, then the populations in equilibrium with
 # them; in the first iterations the levels that are empty everywhere are then emptied. `kept` says that populations
 # below `popzero` are still set to zero, `zeroing` that the negligible levels are still being chosen. With
-# `ngformal > 0` the populations of that Λ iteration are extrapolated from its own and the three before (ACCELP).
-relax!(::Thermal, method, spec, atoms, abund, model, freq; kw...) = model
+# `ngformal > 0` the populations of that Λ iteration are extrapolated from its own and the three before (ACCELP). With
+# `nlucy > 0` each Λ iteration is followed by that many corrections of the temperature (see [`correct`](@ref)).
+function relax!(s::Thermal, method, spec, atoms, abund, model, freq; nlucy::Integer = 0, kw...)
+    nlucy == 0 ? model : correct!(s, spec, atoms, abund, model, freq; kw..., nlucy, entering = model)
+end
 
 function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model,
                 freq::Frequencies; loops::Integer, reused::Bool, kept::Bool, zeroing::Bool, popzero::Real,
-                ngformal::Integer = 0, profiles::Union{Nothing,LineProfiles} = nothing, kw...)
+                ngformal::Integer = 0, profiles::Union{Nothing,LineProfiles} = nothing, nlucy::Integer = 0,
+                limittemp::Real = 1.25, kw...)
     zeroed = zeroing ? nothing : s.zeroed
     past = typeof(model.popul)[]        # the populations of the Λ iterations before the extrapolated one
     for loop in 1:loops
@@ -47,6 +51,8 @@ function relax!(s::Statistical, method::Feautrier, spec::Spec, atoms::Atoms, abu
             popul = extrapolate(popul, past[3], past[2], past[1])
         end
         s.entering, model = model, Model(model, popul)
+        nlucy > 0 && (model = correct!(s, spec, atoms, abund, model, freq; kw..., nlucy, limittemp,
+                                       entering = s.entering, reused, kept, zeroing, popzero, profiles))
     end
     reused || (s.reference = s.entering.popul)
     zeroing || return model

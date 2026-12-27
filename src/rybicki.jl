@@ -570,6 +570,8 @@ explicit levels, such as that of [`solve`](@ref) with them. The Rosseland depths
 
 With `molecules = true` the equilibrium with molecules gives the densities and abundances of every model, and the opacity
 has the sources of cool atmospheres. TLUSTY keeps the mean mass of the atoms in this scheme ([`Composition`](@ref)).
+
+`nlucy` adds temperature corrections to the Λ iterations, as for `converge(Feautrier(), …)`.
 """
 function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model::Model,
                   freq::Union{Frequencies,TableSections};
@@ -579,9 +581,10 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
                   rayleighHe::Bool = true, h2plus::Bool = true, δ::Real = RYBICKI_STEP, hmix::Real = -1.0,
                   τ₁::Real = 1e-7, ξ::Real = 0.0, xgrad::Real = 0.0, bfinterp::Bool = true,
                   profiles::Union{Nothing,LineProfiles} = nothing, nλ::Integer = 2, zeroiter::Integer = 1,
-                  ngformal::Integer = 7, table::Union{Nothing,Symbol} = nothing,
+                  ngformal::Integer = 7, table::Union{Nothing,Symbol} = nothing, nlucy::Integer = 0, Δmaxtemp::Real = 0.01,
                   rayleigh::Union{Nothing,Symbol} = :analytic, kw...)
     vet(freq, atoms, table)
+    nlucy >= 0 || throw(ArgumentError("the number of temperature corrections is negative: nlucy = $nlucy"))
     freq isa TableSections && !(spec.lte && profiles === nothing) &&
         throw(ArgumentError("an opacity table takes a model in LTE, without line profiles"))
     spec.lte || nλ >= 1 || throw(ArgumentError("every iteration needs a Λ iteration: nλ = $nλ"))
@@ -646,7 +649,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         zeroing = i <= zeroiter
         model = relax!(s, Feautrier(), spec, atoms, composition.abund, model, grid; formal..., kw..., profiles = held,
                        rybicki = :simple, loops, reused = false, kept = ngstart == 0 || i < ngstart, zeroing, popzero,
-                       ngformal)
+                       ngformal, limittemp, nlucy = corrections)
         zeroing && remember!(s, model)
         # ALIST1, ALIST2 and ALISK2 replace the preconditioned rates, for RYBHEQ and OPACTR. With those, the collisions
         # of a model with molecules would hold the ionization of a deep layer where it is.
@@ -658,6 +661,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         [first(average(grid.ν, grid.w, Continuum(χ[:, id], η[:, id], σ[:, id]), model.temp[id])) / model.dens[id]
          for id in 1:nd]
     s = track(spec, Float64)
+    corrections = nlucy                 # the temperature corrections after each Λ iteration
     history = Iteration{Float64}[]
     past = Vector{Float64}[]
     forms = taurs = counted = nothing
@@ -696,6 +700,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         change = equilibrate(wm .- vau, wr .- val)
         model, largest = advance(atoms, composition, model, grd, gravity, change; limittemp)
         push!(history, Iteration{Float64}(largest, largest, false, extrapolated))
+        corrections = retain(behaviour(), corrections, i, largest; ngstart, Δmaxtemp)
         converged = largest <= Δmax
         converged && break
     end

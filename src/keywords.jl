@@ -65,7 +65,7 @@ const KEYWORDS = (
     (:ifchtr, :chargetransfer, Int, 0, "charge transfer with hydrogen for Z = 2-30"),
     (:shfac, :shfac, Float64, 0.0, "not in the guides [unverified]"),
     (:qtlas, :qlaser, Float64, 1.0e30, "laser-line threshold"),
-    (:itlucy, :itlucy, Int, 0, "not in the guides [unverified]"),
+    (:itlucy, :nlucy, Int, 0, "temperature corrections after each Λ iteration (Unsöld-Lucy)"),
     (:iaclt, :ngtemp, Int, 7, "Ng acceleration start for temperature iterations"),
     (:iacldt, :ngtempstep, Int, 4, "interval of that acceleration"),
     (:ifmoff, :ifmoff, Int, 0, "auxiliary switch (\"mostly obsolete\" section)"),

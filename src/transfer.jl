@@ -392,21 +392,27 @@ function supplement(c::Composition, spec::Spec, atoms::Atoms, model::Model,
     (; sources..., enable(spec.object; kw..., induced = c.abund.induced)...), c.neutrals
 end
 
-# the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with
-function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections, model::Model; nμ::Integer = 3,
-               scheme::Symbol = :feautrier, lowerbc::Symbol = :exact, λcorrection::Union{Nothing,Symbol} = :scattering,
-               ali::Union{Nothing,Symbol} = :diagonal, Trad::Real = 0.0,
-               bergfc::Real = 1.0, ifmoff::Bool = false, hminus::Bool = true, heminus::Bool = true,
-               rayleighH::Bool = true, rayleighHe::Bool = true, h2plus::Bool = true,
-               profiles::Union{Nothing,LineProfiles} = nothing, abund::Union{Nothing,Abundances} = nothing,
-               rybicki::Union{Nothing,Symbol} = nothing, composition::Union{Nothing,Composition} = nothing, kw...)
+# The extinction, emission and scattering of a model at the frequencies of `table`, per cm, with the sources of the
+# keywords.
+function opacify(spec::Spec, atoms::Atoms, table::CrossSections, model::Model; scheme::Symbol = :feautrier,
+                 lowerbc::Symbol = :exact, λcorrection::Union{Nothing,Symbol} = :scattering,
+                 ali::Union{Nothing,Symbol} = :diagonal, Trad::Real = 0.0,
+                 bergfc::Real = 1.0, ifmoff::Bool = false, hminus::Bool = true, heminus::Bool = true,
+                 rayleighH::Bool = true, rayleighHe::Bool = true, h2plus::Bool = true,
+                 profiles::Union{Nothing,LineProfiles} = nothing, abund::Union{Nothing,Abundances} = nothing,
+                 rybicki::Union{Nothing,Symbol} = nothing, composition::Union{Nothing,Composition} = nothing, kw...)
     restrict(spec; scheme, lowerbc, λcorrection, ali, Trad)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     gas = composition === nothing ? abund : composition
     sources, neutrals = supplement(gas, spec, atoms, model, sources; rybicki, kw...)
 
     iron = spec.lte || profiles === nothing ? nothing : profiles.iron
-    χ, η, σ = opacify(atoms, table, model; profiles, iron, neutrals, sources...)
+    opacify(atoms, table, model; profiles, iron, neutrals, sources...)
+end
+
+# the radiation field of a model at the frequencies of `table`, and the extinction that it was solved with
+function trace(method::Feautrier, spec::Spec, atoms::Atoms, table::CrossSections, model::Model; nμ::Integer = 3, kw...)
+    χ, η, σ = opacify(spec, atoms, table, model; kw...)
     boundary = bound(spec.object; kw...)
     solve(method, Angles(nμ), table.ν, model.dm, model.temp, model.dens, χ, η, σ; boundary), χ
 end
