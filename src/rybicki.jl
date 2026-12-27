@@ -26,8 +26,7 @@ struct Slope{T<:Real}
 end
 
 # the populations of a model: in LTE those of its temperature and densities, out of LTE those in statistical equilibrium
-# with the radiative rates of the latest Λ iteration, and the collisional ones of the model that it started from (COLRAT,
-# which INILAM sets once an iteration)
+# with the latest radiative rates, and the collisional ones of the model that those belong to
 occupy(::Thermal, atoms::Atoms, abund::Abundances, model::Model; bergfc::Real, popzero::Real) =
     occupy(atoms, abund, model; bergfc, popzero)
 
@@ -630,25 +629,17 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
     # INILAM: the populations of the new temperatures, out of LTE from the rates of their radiation field without
     # preconditioning (RATES1)
     renew(::Thermal, model) = occupy(atoms, composition.abund, model; bergfc, popzero)
-    function renew(s::Statistical, model)
+    renew(s::Statistical, model) =
+        occupy(s, atoms, composition.abund, model; bergfc, popzero, profiles = irradiate!(s, model))
+    # take the rates of the radiation field of a model without preconditioning, and give its profiles
+    irradiate!(::Thermal, model) = nothing
+    function irradiate!(s::Statistical, model)
         lines = shine(model)
         s.rates = irradiate(Feautrier(), spec, atoms, model, grid; formal..., kw..., profiles = lines,
                             abund = composition.abund, rybicki = :simple, precond = nothing, previous = s.rates,
                             zeroed = s.zeroed)
         s.entering = model
-        occupy(s, atoms, composition.abund, model; bergfc, popzero, profiles = lines)
-    end
-    # ALIST1: with molecules OPACTR finds the populations of the displaced model from the radiative rates of the model
-    # without preconditioning. With preconditioned ones the collisions, which stay those of INILAM, would hold the
-    # ionization of a deep layer where it is. They are kept in the form of the rates of `s.entering` (RRD).
-    linearize!(::Thermal, model) = nothing
-    function linearize!(s::Statistical, model)
-        composition.abund.molecules || return
-        lines = shine(model)
-        rates = irradiate(Feautrier(), spec, atoms, model, grid; formal..., kw..., profiles = lines,
-                          abund = composition.abund, rybicki = :simple, precond = nothing, previous = s.rates,
-                              zeroed = s.zeroed)
-        s.rates = restate(rates, atoms, model, s.entering; bergfc)
+        lines
     end
     # RESOLV: the Λ iterations of iteration i, and the levels that the first ones leave out (IPZERO, PZERT)
     function relax(model, i, loops)
@@ -657,6 +648,9 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
                        rybicki = :simple, loops, reused = false, kept = ngstart == 0 || i < ngstart, zeroing, popzero,
                        ngformal)
         zeroing && remember!(s, model)
+        # ALIST1, ALIST2 and ALISK2 replace the preconditioned rates, for RYBHEQ and OPACTR. With those, the collisions
+        # of a model with molecules would hold the ionization of a deep layer where it is.
+        irradiate!(s, model)
         model
     end
     # the Rosseland mean opacity per gram of a model with the opacities χ, η and σ
@@ -682,7 +676,6 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         counted === nothing || (model = first(settle(renew(s, model), counted)))
         model = relax(model, i, nλ)
         entering = model
-        linearize!(s, model)
         model, grd, counted, opacities = settle(model)
         lines = shine(model)
         slope = differentiate(atoms, composition, sections, model, grd, gravity; δ, bergfc, popzero, profiles = lines,
