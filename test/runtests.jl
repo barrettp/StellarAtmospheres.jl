@@ -82,6 +82,7 @@ end
         @test parse(Keywords, "TAUFIRST=1e-9") == (;)                           # but not more than six characters
         @test_throws ArgumentError parse(Keywords, "IFRYB=1.5")
         @test_throws ArgumentError parse(Keywords, "TAUFIR=abc")
+        @test parse(Keywords, "ITLUCY=2, IACLT=8, IACLDT=3") == (nlucy = 2, ngtemp = 8, ngtempstep = 3)
         @test StellarAtmospheres.resolve((nd = 5,), :nd) == 5 && StellarAtmospheres.resolve((;), :nd) == 70
         @test StellarAtmospheres.resolve((;), :τ₁) == 1e-7 && StellarAtmospheres.KEYWORD_DEFAULTS[:hmix] == -1.0
         @test StellarAtmospheres.KEYWORD_INDEX[:ifryb] == StellarAtmospheres.KEYWORD_INDEX[:rybicki]
@@ -3365,6 +3366,80 @@ end
     t = read(joinpath(REF, "hhe", "hhe35ry0.7"), Model)
     @test all(maximum(abs.(getfield(m, f) ./ getfield(t, f) .- 1)) < 1e-5 for f in (:temp, :elec, :dens))
     @test all(isapprox(x, y; rtol = 2e-5) for (x, y) in zip(m.popul, t.popul) if y > 1e-10)
+end
+
+@testset "Unsöld-Lucy temperature correction" begin
+    S = StellarAtmospheres
+    function load(name)
+        spec, kw = read(joinpath(REF, "hhe", name), Spec)
+        a = assemble(spec; dir = REF, kw...)
+        spec, a, compose(spec; dir = REF, kw...), sample(spec, a; kw...), kw
+    end
+    model(name) = read(joinpath(REF, "hhe", name), Model)
+    largest(m, t, f) = maximum(abs.(getfield(m, f) ./ getfield(t, f) .- 1))
+    structure(m, t, rtol) = all(largest(m, t, f) < rtol for f in (:temp, :elec, :dens))
+    function agree(m, t)
+        @test structure(m, t, 1e-6)
+        @test all(isapprox(x, y; rtol = 1e-4) for (x, y) in zip(m.popul, t.popul) if y > 1e-10)
+    end
+
+    # TLUSTY's models of itlucy > 0, which its slips take far from radiative equilibrium: in LTE from the grey model,
+    # with 12 corrections and their extrapolations; out of LTE after one iteration, with lines, and in the Rybicki
+    # scheme (ifryb = 1)
+    spec, a, abund, freq, kw = load("hhe35lt.5")
+    agree(converge(Feautrier(), spec, a, abund, freq; kw..., niter = 0, nlucy = 12).model, model("hhe35ltu.7"))
+    spec, a, abund, freq, kw = load("hhe35nc.5")
+    start = model("hhe35lt.7")
+    agree(converge(Feautrier(), spec, a, abund, start, freq; kw..., niter = 1, nlucy = 1).model, model("hhe35ncu.7"))
+    ry, t = converge(Rybicki(), spec, a, abund, start, freq; kw..., niter = 0, nlucy = 1).model, model("hhe35ryu.7")
+    @test structure(ry, t, 2e-5)
+    # the levels below 1e-8 lie at the limit under which populations are set to zero (`popzero`)
+    @test all(isapprox(x, y; rtol = 1e-4) for (x, y) in zip(ry.popul, t.popul) if y > 1e-8)
+    spec, a, abund, freq, kw = load("hhe35nl.5")
+    agree(converge(Feautrier(), spec, a, abund, model("hhe35nc.7"), freq; kw..., niter = 0, nlucy = 1).model,
+          model("hhe35nlu.7"))
+
+    @testset "corrected behaviour" begin
+        spec, a, abund, freq, kw = load("hhe35lt.5")
+        solveit(n) = behaviour(() -> converge(Feautrier(), spec, a, abund, freq; kw..., nlucy = n), Corrected())
+        plain, helped = solveit(0), solveit(2)
+        @test plain.converged && helped.converged && length(helped.history) < length(plain.history)
+        @test largest(helped.model, plain.model, :temp) < 1e-4
+        @test helped.history[1].temperature < plain.history[1].temperature / 4
+
+        spec, a, abund, freq, kw = load("hhe35ll.5")                   # LTE with lines in the Rybicki scheme
+        start = model("hhe35lt.7")
+        scheme(n) = behaviour(() -> converge(Rybicki(), spec, a, abund, start, freq; kw..., nlucy = n), Corrected())
+        plain, helped = scheme(0), scheme(1)
+        @test plain.converged && helped.converged && largest(helped.model, plain.model, :temp) < 1e-2
+    end
+
+    @testset "when the corrections stop" begin
+        stop(b, i, change; ngstart = 7) = S.retain(b, 2, i, change; ngstart, Δmaxtemp = 0.01)
+        @test stop(Corrected(), 1, 0.5) == 2 && stop(Corrected(), 1, 0.001) == 0
+        @test stop(Corrected(), 6, 0.5) == 0 && stop(Corrected(), 6, 0.5; ngstart = 0) == 2
+        @test stop(Tlusty208(), 20, 0.001) == 2
+    end
+
+    @testset "what it does not take" begin
+        spec, a, abund, freq, kw = load("hhe35lt.5")
+        start = model("hhe35lt.7")
+        iterate(; options...) = converge(Feautrier(), spec, a, abund, start, freq; kw..., niter = 0, options...)
+        @test_throws ArgumentError iterate(nlucy = -1)
+        @test_throws ArgumentError converge(Rybicki(), spec, a, abund, start, freq; kw..., nlucy = -1)
+        @test_throws ArgumentError iterate(nlucy = 1, fixmodel = true)
+        @test_throws ArgumentError iterate(nlucy = 1, hydrocorr = true)
+        @test_throws ArgumentError iterate(nlucy = 1, ngtemp = 3)
+    end
+end
+
+@testset "Unsöld-Lucy correction with iron lines" begin
+    spec, kw = read(joinpath(REF, "iron", "toyfe.5"), Spec)
+    a = assemble(spec; dir = REF, kw...)
+    abund, freq = compose(spec; dir = REF, kw...), sample(spec, a; kw...)
+    solveit(n) = behaviour(() -> converge(Feautrier(), spec, a, abund, freq; kw..., niter = 30, nlucy = n), Corrected())
+    @test !solveit(0).converged            # the model diverges from the grey one
+    @test solveit(2).converged
 end
 
 @testset "Tabulated hydrogen profiles" begin

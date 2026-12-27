@@ -438,6 +438,32 @@ With lines on the grid, `converge` takes the grid as `sample` gives it and selec
 (see *Lines*). Every model has its own line profiles; with `Tlusty208()` all have those of the starting model, as in
 TLUSTY.
 
+### The temperature correction of Unsöld and Lucy
+
+With `nlucy > 0` (`ITLUCY`) each Λ iteration is followed by that many corrections of the temperature from the radiation
+field, after Werner and Dreizler (`LUCY`): from its imbalance of heating and cooling and its error in the flux, with the
+electron and mass densities held, the populations following the new temperatures. The corrections do not replace the
+linearization: they bring a poor starting model closer before it.
+
+```julia
+converge(Feautrier(), spec; dir, nlucy = 1)
+```
+
+Use one or two. They help from the LTE-grey model: the H-He model of TLUSTY's distribution converges in 8 to 10
+iterations in place of 11, and the made-up iron model that otherwise diverges from the grey one converges. Out of LTE
+they gain an iteration or two at most. With four the iterations of the H-He LTE model run far off before they come back.
+
+The correction and the linearization discretize the radiative equilibrium differently, so with the corrections kept on
+each undoes the other, and the changes stay at some 1e-3 to 1e-2. `Corrected()` therefore makes them only until a
+change of temperature is below `Δmaxtemp`, and in no iteration from `ngstart` on. The converged model is then that of
+the iterations without them, to about 1e-5. `Tlusty208()` makes them in every iteration, with TLUSTY's slips, which take
+the model far from radiative equilibrium (see *Bugs and limitations*).
+
+A correction changes a temperature by no more than the factor `limittemp`, and from the correction `ngtemp` on, and
+every `ngtempstep` after it, the temperatures are extrapolated (Ng). It is for stars, without molecules, and with
+`converge(Rybicki(), …)` as well. TLUSTY's hydrostatic correction of the densities within it (`IHECOR`) and its list of
+transitions to leave out of the heating (read from `fort.2`) are not ported.
+
 ### The Rybicki scheme
 
 `converge(Rybicki(), spec, atoms, abund, model, freq; kw...)` iterates a stellar atmosphere with the

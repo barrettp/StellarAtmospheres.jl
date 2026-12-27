@@ -104,6 +104,9 @@ the program; see [Design](design.md).
 | the Rybicki scheme solves for the temperature corrections without scaling the rows of its matrix (`LINEQS`), which differ by some 20 orders of magnitude: in the first iteration of the H-He model out of LTE those of the outer 14 depths are round-off, up to 9 times the temperature, in place of -5% | not reproduced, also with `Tlusty208()`: rows and columns are scaled |
 | out of LTE, the Rybicki scheme starts an iteration with radiative rates from the opacities of the model before the last correction, with the Boltzmann factors of the new temperatures (`INILAM` calls `RATES1` without `OPAINI`): after one iteration of the H-He model the densities differ by 2% and some populations by a factor of up to 3.5 | not reproduced, also with `Tlusty208()`: the opacities of the model |
 | out of LTE, the Rybicki scheme takes the collisional rates of an iteration from the model before its first hydrostatic step (`COLRAT`, which `INILAM` sets), through the lambda iterations and the closing `RYBHEQ`: after one iteration of the H-He model densities differ by 1% and populations by 10%, after three temperatures by 8% | not reproduced, also with `Tlusty208()`: those of the current model. With TLUSTY's choice the 10000 K white dwarf takes 74 iterations in place of 50, and does not converge without molecules |
+| the temperature correction of Unsöld and Lucy (`LUCY`, `itlucy`) sets no optical depth scale of its own, so every frequency is solved on that of the last one whose opacities were computed: in the H-He models the surface goes from 28,000 to 43,000 K in LTE and from 26,000 to 212,000 K out of LTE, further iterations reach 960,000 K, and the model with lines stops in an error | each frequency on its own |
+| the same correction leaves Rayleigh scattering out of the extinction, though not out of the scattering (`OPACFL`) | in both |
+| it integrates the error of the flux over the interval below each depth point, for fluxes of the interval above | over the interval above |
 
 Not reproduced: the iterations of complete linearization with a matrix of their own leave out an opacity table beyond its
 highest frequency, where the formal solutions take its 1 cm²/g (5e-7 of the opacity there). `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
@@ -117,7 +120,8 @@ are fewer than about 1e-10 of the hydrogen their number, and with it the excited
 ## Convergence with `Corrected()`
 
 The LTE models with the iron lines (the B star's Fe III to V, and the made-up Fe III) diverge from the grey model, which
-`Tlusty208()` does not. From a saved LTE model they converge.
+`Tlusty208()` does not. From a saved LTE model they converge. The made-up Fe III also converges from the grey model with
+the temperature corrections of Unsöld and Lucy (`nlucy = 2`); the B star has not been tried with them.
 
 In the Rybicki scheme with molecules, and with an opacity table, the exact temperature derivatives overshoot from the grey
 model, and the iterations diverge. `Corrected()` therefore keeps TLUSTY's divisor for such models. It sets only the
@@ -164,4 +168,5 @@ IX do not reach there.
 | Rybicki scheme | the extended scheme (`ifryb` 2 and 3), microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
 | Iterations | the acceleration of the lambda iterations in complete linearization (`iacpp`, which the default of two lambda iterations does not reach), and repeated acceleration (`iacdp`) |
+| Temperature correction (`nlucy`) | the hydrostatic correction of the densities (`ihecor`), the transitions left out of the heating (`fort.2`), disks, molecules |
 | Spectrum synthesis | everything but the spectrum of a star from a model with populations, with its continuum, the lines of hydrogen and He II, and metal lines: the special profiles of He I lines and of the He II lines of the list, the satellites of the Lyman and Balmer lines and the Lyα wing with helium, the Stark tables of Gomez and, for hydrogen, of Schoening and Butler, the lines of hydrogen beyond 50 µm that have a list of their own, in non-LTE the levels given by the list, the matching of superlevels by their parity and the special profiles and escape probabilities of non-LTE lines, lines of the elements above zinc, the partition functions that Synspec has for the highest ions of carbon, nitrogen and oxygen, binary molecular line lists, disks, models without populations other than Kurucz's, spectra at air wavelengths and angle-dependent intensities |

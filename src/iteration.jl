@@ -181,6 +181,10 @@ With `fixmodel = true` (`ifixmo`) the total particle density, the temperature an
 (`freq` as [`sample`](@ref)`(spec, atoms, table)` gives it, with its `table` keyword): the gas is composed once, from
 the `model`, and keeps that composition. With [`Tlusty208`](@ref) no iteration after the 18th is
 complete because of the extrapolation schedule.
+
+With `nlucy > 0` each Λ iteration is followed by that many corrections of the temperature by the procedure of Unsöld
+and Lucy (`itlucy`), a help to a poor starting model; `Corrected()` stops them once the temperatures have nearly
+settled. It is for stars, without molecules or a held structure.
 """
 function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances, model::Model{T},
                   freq::Frequencies;
@@ -190,9 +194,12 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                   popzch::Real = 1e-15, zeroiter::Integer = 1, nλ::Integer = 2, Δmaxtemp::Real = 0.01,
                   nλtemp::Integer = 1, ngformal::Integer = 7, bergfc::Real = 1.0,
                   profiles::Union{Nothing,LineProfiles} = nothing, fixmodel::Bool = false,
-                  table::Union{Nothing,Symbol} = nothing,
+                  table::Union{Nothing,Symbol} = nothing, nlucy::Integer = 0,
                   kw...) where {T}
     vet(freq, atoms, table)
+    nlucy >= 0 || throw(ArgumentError("the number of temperature corrections is negative: nlucy = $nlucy"))
+    nlucy == 0 || !fixmodel ||
+        throw(ArgumentError("a held structure (fixmodel) takes no temperature correction (nlucy)"))
     hold(spec, atoms, abund, model, freq; fixmodel)
     ngstart == 0 || ngstart >= NG_EARLIEST ||
         throw(ArgumentError("the extrapolation needs $NG_EARLIEST iterations: ngstart = $ngstart"))
@@ -223,6 +230,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
     matrix = nothing
     converged = false
     loops = nλ                          # the Λ iterations of each iteration
+    corrections = nlucy                 # the temperature corrections after each of them
     groups = spec.lte ? linearize(atoms) : lump(atoms)
 
     # what iteration i does: whether it reuses the matrix, still empties populations and still chooses the levels
@@ -230,7 +238,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
                (; reused, kept = !reused && (ngstart == 0 || i < ngstart), zeroing = i <= zeroiter))
     relax(model, p, loops) =
         relax!(s, method, spec, atoms, abund, model, grid; kw..., profiles = held, iron = iron[], loops, p..., popzero,
-               bergfc, composition)
+               bergfc, composition, nlucy = corrections, limittemp)
     # reused: TLUSTY then takes the opacities of the formal solutions, whose electron scattering is Thomson's, and not
     # those of the derivatives (ALISK2 in place of ALIST2)
     left = (;)                          # what the last linearization leaves for the next
@@ -281,6 +289,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         push!(history, Iteration{T}(change, temperature, p.reused, extrapolated))
         model = remake(model, c.ψ, l)
         temperature < Δmaxtemp && (loops = nλtemp)
+        corrections = retain(b, corrections, i, temperature; ngstart, Δmaxtemp)
         if profiles === nothing && held !== nothing      # the profiles of the superlines follow the temperature
             moved = findall(x -> abs(x) >= SUPERLINE_CHANGE, view(c.change, number + TEMPERATURE_ROW, :))
             renew!(held, spec, atoms, abund, model, grid, moved; bergfc, kw...)
