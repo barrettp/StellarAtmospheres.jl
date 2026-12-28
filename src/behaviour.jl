@@ -2,10 +2,10 @@
 # own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the Fortran
 # programs choose `Tlusty302()` or `Tlusty208()`. The methods that differ are in the files that use them: `select` and
 # `differentiate` (partition.jl), `rescale` and `carry` (atoms.jl), `completes` (populations.jl), `edge`, `reaches` and
-# `repeated` (opacity.jl), `retains` (ltegrey.jl), `extent` (profiles.jl), `displace` (convection.jl), `foresee`
+# `repeated` and `extinguish!` (opacity.jl), `retains` (ltegrey.jl), `extent` (profiles.jl), `displace` (convection.jl), `foresee`
 # (disk.jl) and `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
 # `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and
-# `mute` (table.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# `mute` (table.jl and opacity.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
@@ -81,6 +81,7 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - beyond the frequencies of an opacity table, the logarithm of its opacity is put to zero in place of the opacity,
   which leaves 1 cm²/g;
 - in a model with an opacity table, He I and H₂ have no Rayleigh scattering, as their frequency is never set;
+- the Rosseland mean of the grey model and of a disk slab leaves the Rayleigh scattering out of the extinction;
 - with a table beside explicit levels, Simpson's correction of the quadrature weights goes over the unevenly spaced
   frequencies of the table, where some weights come out negative;
 - a model without populations starts the Rybicki scheme out of LTE with no atoms in the levels above the reference
@@ -106,8 +107,8 @@ is evaluated; the heights are replaced up to the first depth at which they do no
 force in every iteration; no scattering counts in the net cooling; the force of lines is measured against the
 gravity at its own depth; the points left out of it are chosen, the extrapolated mean intensities taken and an
 extrapolated level group shared out, from the model itself; every group whose levels are all left out of the rate
-equations is pinned to its population; there is no opacity beyond the frequencies of an opacity table; and He I and H₂
-scatter in a model with a table.
+equations is pinned to its population; there is no opacity beyond the frequencies of an opacity table; He I and H₂
+scatter in a model with a table; and every Rosseland mean counts the Rayleigh scattering.
 """
 struct Corrected <: Behaviour end
 

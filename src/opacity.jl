@@ -409,6 +409,10 @@ end
 # the same as OPADD keeps it
 scatter(atom::Integer, ν::Real) = store(behaviour(), scatter(atom, ν, constants().LIGHT_SP))
 
+# the He I cross-section that a model takes, which SYNSPEC does not cut
+mute(::Behaviour, ::Type{<:Program}, ν::Real, σ::Real) = σ
+mute(::Tlusty302, ::Type{Structure}, ν::Real, σ::Real) = ν > RAYLEIGH_HE_CUT ? zero(σ) : σ
+
 """
     CrossSections{T}
 
@@ -469,7 +473,7 @@ They keep the physical constants and the behaviour that are in effect when they 
 """
 function tabulate(atoms::Atoms{R}, ν::AbstractVector; program::Type{<:Program} = Structure) where {R}
     T = promote_type(R, float(eltype(ν)))
-    b = behaviour()
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     transitions = [k for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
     n = length(transitions)
     σ = zeros(T, length(ν), n)
@@ -489,7 +493,8 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector; program::Type{<:Program} 
     end
     rayleigh = zeros(T, length(ν), 3)
     for (ij, fr) in enumerate(ν)
-        rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), scatter(2, fr), scatter(MolecularHydrogen(), fr)
+        helium = mute(b, program, fr, scatter(2, fr))
+        rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), helium, scatter(MolecularHydrogen(), fr)
     end
     CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged, falses(n), nothing)
 end
@@ -702,6 +707,13 @@ function detach!(a::AbstractVector, e::AbstractVector, ion::IonLevels, table::Cr
         e[i] += off
     end
 end
+
+# The extinction that the means of OPACF0 take. That of `sweep!` has no scattering but Thomson's, as TLUSTY 208 had it
+function extinguish!(::Behaviour, c::Continuum, ne::Real)
+    c.abso .+= c.scat .- ne * constants().THOMSON
+    c
+end
+extinguish!(::Tlusty208, c::Continuum, ne::Real) = c
 
 """
     average(ν, w, c::Continuum, T) -> (rosseland, planck)

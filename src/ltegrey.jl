@@ -99,6 +99,7 @@ function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Rea
         held[id] = perturb(Structure, atoms, pop)
         c = absorb(atoms, crosssections, T, s.nₑ, pop, wop, wn, g, sbf; ffedge, bergfc, irsct, irsche, iophmi, iophem,
                    ioph2p, s.neutrals, cold...)
+        extinguish!(behaviour(), c, s.nₑ)
         ross, _ = average(view(freq.ν, points), view(freq.w, points), c, T)
         ross / s.rho
     end
