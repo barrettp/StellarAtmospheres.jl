@@ -1152,6 +1152,19 @@ end
     nl = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec).spec
     b = assemble(nl; dir = REF)
     h = sample(nl, b)
+    # among sampled points a superline reaches from below the edge of its level to the lower end of the line before it
+    @testset "marks of superlines" begin
+        S = StellarAtmospheres
+        marks, bottom = S.mark(b, [1, 2], fill(1e-3, 4), 35000.0, 0.0)
+        superlines = findall(t -> abs(t.mode) == 2, b.transitions)
+        @test length(superlines) == 3
+        for k in superlines
+            edge = b.transitions[S.seek(b, b.transitions[k].lower)].ν
+            top, low = filter(m -> m.k == k, marks)
+            @test top.ν == S.spell(S.behaviour(), S.SAMPLING_BELOW) * edge
+            @test low.ν == bottom[k] == last(S.locate(b, k - 1, 35000.0, 0.0))
+        end
+    end
     @testset "lines against TLUSTY" begin
         p = row("P")
         @test length(h) == length(p) == 3146 && h.continuum == 128
@@ -2001,6 +2014,8 @@ end
         @test S.reaches(Corrected(), S.Structure, 11.0, 1.0)
         @test S.repeated(Tlusty302(), S.Structure, 0.9) == 0.9 && S.repeated(Tlusty302(), S.Synthesis, 0.9) == 1
         @test !S.completes(Tlusty302()) && S.completes(Tlusty208()) && S.completes(Corrected())
+        @test S.incline(Tlusty302(), 2.0) == -1 == S.incline(Corrected(), 2.0) && S.incline(Tlusty208(), 2.0) == 2
+        @test S.statistical(Tlusty302()) == 1 && S.statistical(Corrected()) == 2
         @test S.spell(Tlusty302(), 4 / 3) == Float32(4 / 3) && S.store(Tlusty302(), 4 / 3) == 4 / 3
     end
     # the H-He O star of TLUSTY's test cases, by 3.02 as released: its LTE-grey start and converged LTE model
@@ -3931,6 +3946,12 @@ end
     @test_throws ArgumentError converge(Rybicki(), spec, a, x.abund, x.start, sections; x.kw...)    # explicit levels
     frequencies = StellarAtmospheres.sample(helium, a; hkw...)
     @test_throws ArgumentError converge(Rybicki(), spec, x.atoms, x.abund, x.start, frequencies; x.kw...)
+
+    # 3.02 divides the displacements in temperature by that of each depth, with molecules and with a table too
+    for s in (sections, tabulate(x.atoms, [1.0e15]))
+        @test StellarAtmospheres.scaling(s, Tlusty302(), true) === Tlusty302()
+        @test StellarAtmospheres.scaling(s, Corrected(), true) === Tlusty208()
+    end
 
     # the surface row of the matrix holds the derivative of the transfer equation with respect to the temperature below
     nd = 3
