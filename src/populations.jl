@@ -7,18 +7,52 @@ const HM_CB0 = 8.59e14
 const HM_F23 = degrade(-2 / 3)
 const HM_A = degrade(0.09)
 const HM_XMAX = 2.154e4
+const HM_SPHERE = 4.189           # 4π/3, the volume of the sphere of a perturbing neutral
+const HM_RADIUS = 5.29e-9         # the Bohr radius of TLUSTY, in cm
+const HM_SYNTHESIS = 5.29177e-9   # that of SYNSPEC, which is also the right one
+
+# The probability that the neutrals, of density `perturbers`, leave a level n of an ion of charge z: the radius of the
+# level and that of a neutral in its ground level fill the volume that no perturber may enter (Hummer and Mihalas 1988).
+# TLUSTY 3.02 and SYNSPEC 2.01 take for every ion the radius of hydrogen's level; 208 and Synspec 54 have no such term
+survive(::Behaviour, ::Type{<:Program}, n::Real, z::Real, perturbers::Real) =
+    exp(-4π / 3 * perturbers * (HM_SYNTHESIS * (1 + n * n / z))^3)
+survive(::Tlusty208, ::Type{<:Program}, n::Real, z::Real, perturbers::Real) = 1.0
+# WNSTOR writes the volume in double precision for hydrogen, the function WN in single for the other ions
+survive(b::Tlusty302, ::Type{Structure}, n::Real, z::Real, perturbers::Real) =
+    exp(-(z == 1 ? HM_SPHERE : spell(b, HM_SPHERE)) * perturbers * (HM_RADIUS * (1 + n * n))^3)
+survive(b::Tlusty302, ::Type{<:Synthesis}, n::Real, z::Real, perturbers::Real) =
+    exp(-spell(b, HM_SPHERE) * perturbers * (spell(b, HM_SYNTHESIS) * (1 + n * n))^3)
+
+# the elements whose neutrals perturb: H and He, of which TLUSTY 3.02 takes H alone
+perturbing(::Behaviour, ::Type{<:Program}) = (1, 2)
+perturbing(::Tlusty302, ::Type{Structure}) = (1,)
+
+"""
+    perturb(program, atoms, populations) -> density
+    perturb(program, atoms, model, id) -> density
+
+The number density of the neutral atoms that dissolve the levels of others, for [`weigh`](@ref): that of the ground
+levels of H I and He I among the explicit levels, for `program` [`Structure`](@ref) (TLUSTY) or [`Synthesis`](@ref)
+(SYNSPEC). TLUSTY 3.02 counts H I only. 0 without such levels, or for a model without populations.
+"""
+function perturb(program::Type{<:Program}, atoms::Atoms, populations::AbstractVector)
+    elements = perturbing(behaviour(), program)
+    sum(ion -> ion.iz == 1 && ion.atom in elements ? populations[ion.nfirst] : 0.0, atoms.ions; init = 0.0)
+end
 
 # Occupation probabilities, Saha-Boltzmann factors and LTE populations of the explicit levels,
 # after WNSTOR, SABOLF and STEQEQ (with LTE = .TRUE.) of TLUSTY.
 
 """
-    occupy(ne, T; bergfc = 1.0) -> (wnhint, a)
+    occupy(ne, T; bergfc = 1.0, perturbers = 0.0, program = Structure) -> (wnhint, a)
 
 Occupation probabilities `wnhint[n]` of the hydrogenic levels `n = 1:MAXLEVEL` (Hummer and Mihalas 1988, eqs. 4.26
 and 4.39, with an approximate `Q(β)` by Hummer), for electron density `ne` and temperature `T`, together with
-the correlation parameter `a`. `bergfc` scales the microfield parameter. This is the first part of `WNSTOR`.
+the correlation parameter `a`. `bergfc` scales the microfield parameter. `perturbers` is the density of the neutrals of
+[`perturb`](@ref), which dissolve levels too, as `program` takes them. This is the first part of `WNSTOR`.
 """
-function occupy(ne::Real, T::Real; bergfc::Real = 1.0)
+function occupy(ne::Real, T::Real; bergfc::Real = 1.0, perturbers::Real = 0.0, program::Type{<:Program} = Structure)
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     p1, p2, p3, p4, p5 = HM_P
     tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
     cb = cb0 * bergfc
@@ -34,18 +68,19 @@ function occupy(ne::Real, T::Real; bergfc::Real = 1.0)
         xi2 = 1 / (xn * xn)
         beta = beta0 * xkn * xi2 * xi2
         f = (c1 * beta * beta * beta) / (1 + c2 * beta * sqrt(beta))
-        wnhint[n] = f / (1 + f)
+        wnhint[n] = f / (1 + f) * survive(b, program, xn, 1, perturbers)
     end
     wnhint, a
 end
 
 """
-    occupy(xn, a, ne, z; bergfc = 1.0) -> w
+    occupy(xn, a, ne, z; bergfc = 1.0, perturbers = 0.0, program = Structure) -> w
 
 Occupation probability of the hydrogenic level with real quantum number `xn` of an ion of charge `z` (function
 `WN`), for correlation parameter `a`.
 """
-function occupy(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
+function occupy(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0, perturbers::Real = 0.0,
+                  program::Type{<:Program} = Structure)
     p1, p2, p3, p4, p5 = HM_P
     tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
     cb = cb0 * bergfc
@@ -55,26 +90,26 @@ function occupy(xn::Real, a::Real, ne::Real, z::Real; bergfc::Real = 1.0)
     c1 = p1 * (x + p5 * (z - 1) * a * a * a)
     c2 = p2 * x
     f = (c1 * beta * beta * beta) / (1 + c2 * beta * sqrt(beta))
-    f / (1 + f)
+    f / (1 + f) * survive(behaviour()::Union{Corrected,Tlusty302,Tlusty208}, program, xn, z, perturbers)
 end
 
 """
-    weigh(atoms, ne, T; bergfc = 1.0, iron = nothing, depth = 0) -> (wop, wnhint)
+    weigh(atoms, ne, T; bergfc = 1.0, iron = nothing, depth = 0, perturbers = 0.0, program = Structure) -> (wop, wnhint)
 
 Occupation probabilities `wop` of the explicit levels (the rest of `WNSTOR`): hydrogenic levels (`Occupation`)
 get the occupation probability of their quantum number, merged and other levels get 1. The superlevels of the
 iron-peak ions get 1 too, as in LTE, unless the `iron` sections of the lines (see [`blanket`](@ref)) are given: then they
 get those that `blanket` made for the model, at `depth`. Levels of those ions that the data file leaves without the
-code of superlevels (`IFWOP = 2`) keep 1.
+code of superlevels (`IFWOP = 2`) keep 1. `perturbers` and `program` are those of [`occupy`](@ref).
 """
 function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, iron::Union{Nothing,IronSections} = nothing,
-               depth::Integer = 0)
-    wnhint, a = occupy(ne, T; bergfc)
+               depth::Integer = 0, perturbers::Real = 0.0, program::Type{<:Program} = Structure)
+    wnhint, a = occupy(ne, T; bergfc, perturbers, program)
     wop = ones(length(atoms.levels))
     for (i, l) in enumerate(atoms.levels)
         l.mode isa Occupation || continue
         z = atoms.ions[l.ion].iz
-        wop[i] = z == 1 ? wnhint[l.n] : occupy(Float64(l.n), a, ne, Float64(z); bergfc)
+        wop[i] = z == 1 ? wnhint[l.n] : occupy(Float64(l.n), a, ne, Float64(z); bergfc, perturbers, program)
     end
     if iron !== nothing && depth > 0
         for (k, w) in iron.wop
@@ -178,18 +213,27 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
     sbf, usum, g, dusumdT, dusumdne
 end
 
+# the perturbers of new populations: TLUSTY takes those of the populations before them; a first pass without any gives
+# the ground levels of the new ones closely enough
+presume(::Tlusty, before::Real, atoms::Atoms, abund::Abundances, id, ne, T, heavy; bergfc::Real) = before
+presume(::Behaviour, before::Real, atoms::Atoms, abund::Abundances, id, ne, T, heavy; bergfc::Real) =
+    perturb(Structure, atoms, populate(atoms, abund, id, ne, T, heavy; bergfc, occupation = weigh(atoms, ne, T; bergfc)))
+
 """
-    populate(atoms, abundances, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20) -> Vector
+    populate(atoms, abundances, id, ne, T, heavy; bergfc = 1.0, popzer = 1e-20, perturbers = 0.0) -> Vector
 
 LTE populations of the explicit levels at depth `id`, for electron density `ne`, temperature `T` and density
 `heavy` of the particles other than electrons. Within an atom the populations follow from the Saha-Boltzmann
 factors, and are normalized so that all levels, including the upper sums, add up to the abundance of the atom.
-`occupation` is that of [`weigh`](@ref), which TLUSTY can have at an earlier electron density.
+`occupation` is that of [`weigh`](@ref), which TLUSTY can have at an earlier electron density. `perturbers` is the
+neutral density of the populations that the depth had before, which TLUSTY takes; `Corrected()` takes that of these.
 Populations below `popzer` of the atom's total are set to zero, together with the levels of an ion below a
 zero one, as `STEQEQ` does at the start of a model (`ITER = 0`).
 """
 function populate(atoms::Atoms, abund::Abundances, id::Integer, ne::Real, T::Real, heavy::Real;
-                     bergfc::Real = 1.0, popzer::Real = 1e-20, occupation = weigh(atoms, ne, T; bergfc))
+                     bergfc::Real = 1.0, popzer::Real = 1e-20, perturbers::Real = 0.0,
+                     occupation = weigh(atoms, ne, T; bergfc, perturbers = presume(behaviour(), perturbers, atoms,
+                                                                                  abund, id, ne, T, heavy; bergfc)))
     wop, wnhint = occupation
     sbf, usum, _ = balance(atoms, ne, T, wnhint)
     pop = zeros(length(atoms.levels))

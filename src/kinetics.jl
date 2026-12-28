@@ -188,7 +188,7 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
     (; atoms, abund, levels, R) = c
     T, ne = p.T[d], p.ne[d]
     pop = view(p.popul, :, d)
-    wop, wnhint = weigh(atoms, ne, T; bergfc, iron = s.iron, depth = d)
+    wop, wnhint = weigh(atoms, ne, T; bergfc, iron = s.iron, depth = d, perturbers = perturb(Structure, atoms, pop))
     sbf, _, g = balance(atoms, ne, T, wnhint)
     collisional = collide(atoms, ne, T; bergfc, hcollisions, wnhint, iron = s.iron)
     δT = COLLISION_STEP * T

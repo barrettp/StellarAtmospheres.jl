@@ -543,7 +543,7 @@ function shape(::Sampled, ::Superline, atoms::Atoms, k::Integer, ν::AbstractVec
     φ = zeros(length(ν), length(run.model.dm))
     for id in axes(φ, 2)
         T, ne = run.model.temp[id], run.model.elec[id]
-        wn, _ = occupy(ne, T; run.bergfc)
+        wn, _ = occupy(ne, T; run.bergfc, perturbers = perturb(Structure, atoms, run.model, id))
         φ[:, id] .= superpose(lower, upper, ν, T, ne, run.ξ, wn, run.crossover)
     end
     φ

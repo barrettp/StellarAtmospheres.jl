@@ -7,3 +7,5 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `hhe/grey.7`: the LTE-grey model that `hhe35lt.5` starts from (`NITER=0`).
 - `hhe/hhe35lt.7`: the converged LTE model.
 - `hhe/hhe35nc.7`: the converged non-LTE continuum model, which the tests do not compare yet.
+- `hhe/occupation.txt`: occupation probabilities that `WNSTOR` computes at two depths of the grey model of an A star,
+  written by a copy of 3.02 with print statements added to that routine; its model is that of 3.02 as released.

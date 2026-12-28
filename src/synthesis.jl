@@ -185,7 +185,7 @@ function absorb(spec::Spec, atoms::Atoms, table::CrossSections, model::Model; if
     gas = equilibrate(spec, model; molecules, gas, kw...)
     sources = choose(spec; bergfc, ifmoff, hminus, heminus, rayleighH, rayleighHe, h2plus)
     settled = settle(gas, model)
-    χ, η, σ = opacify(atoms, table, settled; neutrals = unleveled(gas), sources...)
+    χ, η, σ = opacify(atoms, table, settled; program = Synthesis, neutrals = unleveled(gas), sources...)
     overcount!(χ, σ, behaviour(), spec, atoms, table, settled; rayleighH, gas, kw...)
     molecular!(χ, η, σ, gas, atoms, table, settled; heminus, rayleighHe, kw...)
     χ, η, σ

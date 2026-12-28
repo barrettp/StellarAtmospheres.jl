@@ -36,6 +36,9 @@ end
 Model(m::Model, popul::AbstractMatrix) =
     Model(m.dm, m.temp, m.elec, m.dens; totn = m.totn, zd = m.zd, popul)
 
+perturb(program::Type{<:Program}, atoms::Atoms, model::Model, id::Integer) =
+    size(model.popul, 1) == length(atoms.levels) ? perturb(program, atoms, view(model.popul, :, id)) : 0.0
+
 "Number of depth points."
 Base.count(m::Model) = length(m.dm)
 "Number of levels with populations in the model (0 for a model without populations)."

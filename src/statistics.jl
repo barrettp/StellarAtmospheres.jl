@@ -40,11 +40,12 @@ function populate(atoms::Atoms, abund::Abundances, model::Model, radiative::Rate
     pop = zeros(length(atoms.levels), nd)
     for id in 1:nd
         T, ne = model.temp[id], model.elec[id]
-        wop, wnhint = weigh(atoms, ne, T; bergfc, iron, depth = id)
+        wop, wnhint = weigh(atoms, ne, T; bergfc, iron, depth = id, perturbers = perturb(Structure, atoms, model, id))
         sbf, usum, _ = balance(atoms, ne, T, wnhint)
         colliding = colliders.elec[id], colliders.temp[id]
         collisional = collide(atoms, colliding...; bergfc, hcollisions, iron,
-                              wnhint = last(weigh(atoms, colliding...; bergfc)))
+                              wnhint = last(weigh(atoms, colliding...; bergfc,
+                                                  perturbers = perturb(Structure, atoms, colliders, id))))
         rates = Rates(view(radiative.up, :, id), view(radiative.down, :, id))
         for chain in chains
             span = first(chain).nfirst:last(chain).nnext

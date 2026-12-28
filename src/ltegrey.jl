@@ -83,17 +83,20 @@ end
 
 # The Rosseland opacity per gram of a depth of the grey model: that of the continua of the LTE populations at the
 # frequencies of `freq` (OPACF0 and MEANOP). TLUSTY takes their occupation probabilities at the electron density of the
-# equation of state
+# equation of state and with the neutrals of the populations that the depth had last, which `held` keeps
 function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Real, popzero::Real, ffedge::Bool, cold,
-                  irsct::Bool, irsche::Bool, iophmi::Bool, iophem::Bool, ioph2p::Bool, kw...)
+                  irsct::Bool, irsche::Bool, iophmi::Bool, iophem::Bool, ioph2p::Bool, held::Vector{Float64}, kw...)
     crosssections = tabulate(atoms, freq.ν)     # the same at all depths
     # the points of the mean. TLUSTY computes the profiles of the lines that have points there, but not their
     # populations, so that its grey model has no line opacity (OPACF0)
     points = gauge(behaviour(), freq)
     function (id, T, s)
-        wop, wn = weigh(atoms, s.ne, T; bergfc)
+        heavy = s.rho / work.wmm[id]
+        perturbers = presume(behaviour(), held[id], atoms, work, id, s.nₑ, T, heavy; bergfc)
+        wop, wn = weigh(atoms, s.ne, T; bergfc, perturbers)
         sbf, _, g = balance(atoms, s.nₑ, T, wn)
-        pop = populate(atoms, work, id, s.nₑ, T, s.rho / work.wmm[id]; bergfc, popzer = popzero, occupation = (wop, wn))
+        pop = populate(atoms, work, id, s.nₑ, T, heavy; bergfc, popzer = popzero, occupation = (wop, wn))
+        held[id] = perturb(Structure, atoms, pop)
         c = absorb(atoms, crosssections, T, s.nₑ, pop, wop, wn, g, sbf; ffedge, bergfc, irsct, irsche, iophmi, iophem,
                    ioph2p, s.neutrals, cold...)
         ross, _ = average(view(freq.ν, points), view(freq.w, points), c, T)
@@ -104,7 +107,7 @@ end
 # that of an opacity table, over all its frequencies (MEANOPT)
 function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayleigh::Union{Nothing,Symbol},
                   rayleighHe::Bool,
-                  cold, kw...)
+                  cold, kw...)                       # a table has no levels to dissolve
     c = Continuum(length(sections.table.ν))
     rayleighH2 = get(cold, :rayleighH2, 0)      # hot stars have no molecular sources
     function (id, T, s)
@@ -234,7 +237,8 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     warm = star.teff > NO_MOLECULES_TEFF
     cold = enable(star; rayleighH2, h2minus, ch, oh, ciah2h2, ciah2he, ciah2h, ciahhe, induced = work.induced)
 
-    rosseland = appraise(freq, atoms, work; bergfc, popzero, ffedge = ifmoff, cold, irsct = rayleighH,
+    held = zeros(nd)                           # the perturbing neutrals of each depth
+    rosseland = appraise(freq, atoms, work; bergfc, popzero, held, ffedge = ifmoff, cold, irsct = rayleighH,
                          irsche = rayleighHe, iophmi = hminus, iophem = heminus, ioph2p = !warm && h2plus,
                          rayleigh, rayleighHe)
 
@@ -418,12 +422,12 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
             resolves(freq) && molecular(work, temp[id]) && conserve &&
                 (elec[id] = refine(work, id, temp[id], dens[id], elec[id]; pressures))
             popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
-                                       bergfc = bergfc, popzer = popzero)
+                                       bergfc = bergfc, popzer = popzero, perturbers = held[id])
         end
         return Model(dm, temp, elec, dens; totn, popul)
     end
 
-    retains(behaviour(), idepth) && return leave(atoms, work, depth, temp0, elec0, dens0, nd0; bergfc, popzero)
+    retains(behaviour(), idepth) && return leave(atoms, work, depth, temp0, elec0, dens0, nd0; bergfc, popzero, held)
 
     # part 3: interpolation to the depth scale of the following calculation
     tauf, taul, tau2 = τ₁, τₙ, τₙ - 1
@@ -457,7 +461,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     for id in 1:nd0
         work.molecules && settle!(behaviour(), composition, id, temp[id], dens[id], elec, totn, resolves(freq))
         popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
-                                   bergfc = bergfc, popzer = popzero)
+                                   bergfc = bergfc, popzer = popzero, perturbers = held[id])
     end
     Model(dm, temp, elec, dens; totn, popul)
 end
@@ -468,14 +472,15 @@ retains(::Behaviour, idepth::Symbol) = false
 retains(::Tlusty302, idepth::Symbol) = idepth === :rosseland
 
 # the model on the integration grid
-function leave(atoms::Atoms, work, depth, temp, elec, dens, nd::Integer; bergfc::Real, popzero::Real)
+function leave(atoms::Atoms, work, depth, temp, elec, dens, nd::Integer; bergfc::Real, popzero::Real,
+               held::Vector{Float64})
     length(depth) == nd ||
         throw(ArgumentError("TLUSTY 3.02 leaves a grey model on the greynd depths of its integration, which is not reproduced"))
     totn = dens ./ work.wmm[1:nd] .+ elec
     popul = zeros(length(atoms.levels), nd)
     for id in 1:nd
         popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
-                                   bergfc = bergfc, popzer = popzero)
+                                   bergfc = bergfc, popzer = popzero, perturbers = held[id])
     end
     Model(depth, temp, elec, dens; totn, popul)
 end

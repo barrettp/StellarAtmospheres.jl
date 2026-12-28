@@ -10,12 +10,16 @@ Each row is something that TLUSTY 3.02, or for spectra SYNSPEC 2.01, does, and w
 not been measured with them.
 
 `Tlusty302()` does what the left column says, as far as the port goes: the H-He LTE-grey model of 35000 K then agrees
-with TLUSTY 3.02 to 5e-6, and the converged LTE model to 0.02% in density and 0.5% in the populations. It does not yet
-have the changes of 3.02 to the occupation probabilities (a term for neutral perturbers), to the Rayleigh scattering of a
-model with a table and to the collisional rates, nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
+with TLUSTY 3.02 to 5e-6, and the converged LTE model to 0.02% in density and 0.5% in the populations. Cooler grey models
+differ more, by 0.6% in density at 10000 K, for a reason not yet found. It does not yet have the changes of 3.02 to the
+Rayleigh scattering of a model with a table and to the collisional rates, nor those of SYNSPEC 2.01 to the He II lines and
+to H₂-H absorption.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
+| the neutral atoms that dissolve the upper levels are those of H I alone, where SYNSPEC 2.01 counts He I too (`WNSTOR`) | H I and He I |
+| the radius of the level n of every ion, which those neutrals may not come into, is that of hydrogen's, n² (`WNSTOR`, `WN`, also SYNSPEC 2.01) | n²/z |
+| the density of those neutrals is that of the populations before the ones that are computed, and zero at the start of a model | that of the populations computed |
 | Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
 | the temperature derivative of an Irwin partition function is zero, because `PARTF` tests `dut`, which it has just set to zero, in place of `du0`. It enters the linearization, not the converged model | from d ln U / d ln T of the table |
 | line profiles (`PRFLIN`), iron cross-sections (`SIGFE`) and the 4π/c of the heights of a disk (`PZEVLD`) are rounded to single precision | double precision |
