@@ -12,7 +12,7 @@ struct Scale{V}
     χ::V                            # the extinction at the last frequency, per cm, or nothing: each frequency its own
 end
 
-rescale(::Corrected, spec, atoms, table, model; kw...) = Scale(nothing)
+rescale(::Behaviour, spec, atoms, table, model; kw...) = Scale(nothing)
 rescale(::Tlusty208, spec, atoms, table, model; kw...) =
     Scale(first(opacify(spec, atoms, table, model; kw...))[end, :])
 
@@ -29,7 +29,7 @@ end
 
 # the term of the integral of the flux error that the depth `id` adds, of the integrand g at the depth points. The fluxes
 # of TLUSTY are those between a point and the one above it, but it integrates over the interval below the point.
-increment(::Corrected, m::AbstractVector, g::AbstractVector, id::Integer) = (m[id] - m[id-1]) * g[id]
+increment(::Behaviour, m::AbstractVector, g::AbstractVector, id::Integer) = (m[id] - m[id-1]) * g[id]
 increment(::Tlusty208, m::AbstractVector, g::AbstractVector, id::Integer) =
     id == length(m) ? zero(eltype(g)) : (m[id+1] - m[id]) / 2 * (g[id] + g[id+1])
 
@@ -108,7 +108,7 @@ end
 # `Corrected()` therefore makes them only until the temperatures have nearly settled, and in no iteration from `ngstart`
 # on, where the extrapolations begin. TLUSTY makes them in every iteration.
 retain(::Tlusty208, nlucy::Integer, i::Integer, change::Real; ngstart::Integer, Δmaxtemp::Real) = nlucy
-retain(::Corrected, nlucy::Integer, i::Integer, change::Real; ngstart::Integer, Δmaxtemp::Real) =
+retain(::Behaviour, nlucy::Integer, i::Integer, change::Real; ngstart::Integer, Δmaxtemp::Real) =
     change < Δmaxtemp || 0 < ngstart <= i + 1 ? zero(nlucy) : nlucy
 
 # The model after `nlucy` corrections of its temperature. `entering` is the model that the latest Λ iteration started

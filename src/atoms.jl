@@ -123,7 +123,11 @@ end
 # Whether the scaling for the charge is applied to the cross-section at threshold, which has been computed (`fresh`)
 # or is left from the previous continuum. `RDATA` of TLUSTY scales it in both cases.
 rescale(::Corrected, fresh::Bool) = fresh
-rescale(::Tlusty208, fresh::Bool) = true
+rescale(::Tlusty, fresh::Bool) = true
+
+# the cross-section, before the scaling for the charge, of a continuum without a threshold to compute it from
+carry(::Behaviour, previous::Real) = previous
+carry(::Tlusty302, previous::Real) = one(previous)
 
 # Oscillator strength of a transition to a merged level: the rest of the series up to MAXLEVEL.
 function fuse(nlow::Integer, njm1::Integer)
@@ -312,9 +316,7 @@ function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, tabl
                     zz = float(ions[levs[ii].ion].iz)
                     xq = nquant(ii)
                     fresh = fr0 > 0 && xq > 0
-                    if fresh
-                        sig0 = RDATA_SIGMA0 * zz * zz / (fr0 * 1e-16)^3 / xq^5
-                    end
+                    sig0 = fresh ? RDATA_SIGMA0 * zz * zz / (fr0 * 1e-16)^3 / xq^5 : carry(behaviour(), sig0)
                     if rescale(behaviour(), fresh)
                         zz > 1.9 && (sig0 *= 2)
                         zz > 2.9 && (sig0 *= 1.5)

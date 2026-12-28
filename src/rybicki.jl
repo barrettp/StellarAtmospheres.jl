@@ -42,7 +42,7 @@ end
 # reference level empty, and their lines without opacity in the first Λ iteration.
 strand(::Behaviour, ::Populations, atoms::Atoms, model::Model) = model
 
-function strand(::Tlusty208, ::Statistical, atoms::Atoms, model::Model)
+function strand(::Tlusty, ::Statistical, atoms::Atoms, model::Model)
     popul = copy(model.popul)
     for chain in group(atoms), id in eachindex(model.dm)
         span = first(chain).nfirst:last(chain).nnext
@@ -62,7 +62,7 @@ end
 acquire(b::Behaviour, ::Populations, abund::Abundances, atoms::Atoms, model::Model; conserve::Bool = conserves(b, 1)) =
     react!(Composition(abund; conserve), atoms, model)
 
-function acquire(b::Tlusty208, ::Statistical, abund::Abundances, atoms::Atoms, model::Model; conserve::Bool = true)
+function acquire(b::Tlusty, ::Statistical, abund::Abundances, atoms::Atoms, model::Model; conserve::Bool = true)
     s = Composition(abund; conserve)
     for id in eachindex(model.dm)
         T, ne = model.temp[id], model.elec[id]
@@ -118,7 +118,7 @@ planckian(::Statistical, molecules::Bool) = molecules
 
 # the temperature that OPACTR divides the displacements by: that of the depth, but TLUSTY leaves in `T` the deepest one,
 # the last that its loops set
-unit(::Corrected, T::AbstractVector, id::Integer) = T[id]
+unit(::Behaviour, T::AbstractVector, id::Integer) = T[id]
 unit(::Tlusty208, T::AbstractVector, id::Integer) = T[end]
 
 # the behaviour that this divisor follows. It sets only the matrix of an iteration, not the model that it converges to.
@@ -126,6 +126,8 @@ unit(::Tlusty208, T::AbstractVector, id::Integer) = T[end]
 # iterations diverge, and TLUSTY's divisor, which makes the derivatives of the upper depths smaller, lets them converge
 scaling(::CrossSections, b::Behaviour, molecules::Bool) = molecules ? Tlusty208() : b
 scaling(::TableSections, b::Behaviour, molecules::Bool) = Tlusty208()
+scaling(::CrossSections, b::Tlusty302, molecules::Bool) = b
+scaling(::TableSections, b::Tlusty302, molecules::Bool) = b
 
 # the gas pressure of the model displaced in temperature by the fraction δ: the radiative force follows the fourth power
 # of the temperature (`grd` is the acceleration at the first depth and the flux difference elsewhere)
@@ -147,7 +149,7 @@ function hydrostatic(dm::AbstractVector, grd::AbstractVector, gravity::Real, sca
     pg
 end
 
-least(::Tlusty208, pg::Real, floor::Real) = pg
+least(::Tlusty, pg::Real, floor::Real) = pg
 least(::Corrected, pg::Real, floor::Real) = max(pg, floor)
 
 """
@@ -201,7 +203,7 @@ end
 # molecules, and the abundances of the explicit atoms, of a gas 1% hotter.
 expose(::Corrected, table, atoms::Atoms, c::Composition, displaced::Composition, model::Model; kw...) =
     model, scatterers(table, c)
-function expose(::Tlusty208, table, atoms::Atoms, c::Composition, displaced::Composition, model::Model; bergfc::Real,
+function expose(::Tlusty, table, atoms::Atoms, c::Composition, displaced::Composition, model::Model; bergfc::Real,
                 popzero::Real, populations::Populations)
     c.abund.molecules || return model, scatterers(table, c)
     popul, neutrals = copy(model.popul), copy(c.neutrals)
@@ -453,7 +455,7 @@ end
 
 # TLUSTY takes the extrapolated temperatures as they come, which can leave the range of its partition functions; the
 # corrected behaviour keeps them within the factor `limit` of the temperatures of the iteration
-bound(::Tlusty208, new::AbstractVector, old::AbstractVector, limit::Real) = new
+bound(::Tlusty, new::AbstractVector, old::AbstractVector, limit::Real) = new
 bound(::Corrected, new::AbstractVector, old::AbstractVector, limit::Real) = clamp.(new, old ./ limit, old .* limit)
 
 const RADIATION_CLAMP = 0.2       # the largest relative change of the temperature that scales the radiative force (RYBCHN)

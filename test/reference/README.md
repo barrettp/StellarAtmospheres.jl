@@ -1,6 +1,6 @@
 # Reference files
 
-The tests compare this package with TLUSTY 208, the model-atmosphere program of I. Hubeny and T. Lanz. Much of what is
+The tests compare this package with TLUSTY 208 (and with 3.02 in `../reference302`), the model-atmosphere program of I. Hubeny and T. Lanz. Much of what is
 in this folder comes from TLUSTY, and **those files are not covered by the MIT license of this repository**. The copy of
 TLUSTY that they come from holds no license file or terms, so the rights to them remain with its authors and with the
 authors of the data that it distributes. Hubeny, TLUSTY's developer, has confirmed that the program has no license and

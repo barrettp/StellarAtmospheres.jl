@@ -89,7 +89,7 @@ end
 
 # Below the shortest wavelength TLUSTY reads past the table: a wavelength of zero, and in place of the row after the
 # last the first row of the next column
-spill(::Corrected, i, j, λ, θ) = 0.0
+spill(::Behaviour, i, j, λ, θ) = 0.0
 function spill(::Tlusty208, i, j, λ, θ)
     past(j) = (k = (j - 1) * size(H2MINUS, 1) + i + 1; k <= length(H2MINUS) ? H2MINUS[k] : 0.0)
     θs, λs = H2MINUS_THETA, H2MINUS_WAVELENGTH
@@ -120,7 +120,7 @@ CH molecules; zero from 9000 K on and outside 2 to 10.5 eV. TLUSTY computes it a
 """
 absorb(m::Methylidyne, ν::Real, T::Real) = absorb(behaviour(), m, ν, T)
 
-absorb(::Tlusty208, ::Methylidyne, ν::Real, T::Real) = 0.0
+absorb(::Tlusty, ::Methylidyne, ν::Real, T::Real) = 0.0
 absorb(::Corrected, m::Methylidyne, ν::Real, T::Real) = first(section(m, ν, T))
 
 """
@@ -133,7 +133,7 @@ the opacity some hundred to some thousand times too large; [`Tlusty208`](@ref) r
 """
 absorb(m::Hydroxyl, ν::Real, T::Real) = absorb(behaviour(), m, ν, T)
 
-absorb(::Tlusty208, m::Hydroxyl, ν::Real, T::Real) = prod(section(m, ν, T))
+absorb(::Tlusty, m::Hydroxyl, ν::Real, T::Real) = prod(section(m, ν, T))
 absorb(::Corrected, m::Hydroxyl, ν::Real, T::Real) = first(section(m, ν, T))
 
 # the cross-section and the partition function of CH and of OH, zero outside their tables
@@ -189,7 +189,7 @@ end
 # Above the temperatures of a table TLUSTY interpolates in the wavenumber even outside the table. Above the last row it
 # reads a wavenumber of zero and, as the absorption there, the first wavenumber.
 beyond(::Corrected, table::Induced, i, j, f) = CIA_NEGLIGIBLE
-function beyond(::Tlusty208, table::Induced, i, j, f)
+function beyond(::Tlusty, table::Induced, i, j, f)
     x = table.wavenumber
     i == 0 && return CIA_NEGLIGIBLE
     t = (f - x[i]) / (0 - x[i])
@@ -232,7 +232,7 @@ enable(object::Object; rayleighH2::Bool = true, h2minus::Bool = true, ch::Bool =
 # Above the temperatures of the H₂-H table TLUSTY returns without setting the absorption, which then is that of the
 # source before, and adds it again
 stale(::Corrected, last::Real) = 0.0
-stale(::Tlusty208, last::Real) = last
+stale(::Tlusty, last::Real) = last
 
 # What the molecules add to the absorption that is emitted as it is (AB0) and to that of which the stimulated emission
 # is still to be taken out (AB1), for the hydrogen and helium atoms `ah` and `ahe`

@@ -94,7 +94,7 @@ end
 
 # `INISET`, in its units: wavelengths in nm and frequencies in Hz. An interval starts with the lines of the one before
 # that are at its start or beyond.
-function tile(::Tlusty208, lines::AbstractVector{SelectedLine{R}}, first::R, last::R; spacing::R, cutoff::Real,
+function tile(::Tlusty, lines::AbstractVector{SelectedLine{R}}, first::R, last::R; spacing::R, cutoff::Real,
                speed::Real, nfreqs::Integer) where {R}
     cnm = constants().LIGHT / 10
     start, stop = first / 10, last / 10

@@ -103,7 +103,7 @@ export Hermite, Discontinuous, Spectrum, synthesize, broaden, SpectralLine, Line
        StarkLines, Gas, ExomolTable, MolecularLine, MolecularLineList, SelectedMolecularLine
 export Keywords, KEYWORDS, tabulate, Levels, hasmolecules, isdisk
 export Constants, constants, constants!
-export Behaviour, Tlusty208, Corrected, behaviour, behaviour!
+export Behaviour, Tlusty, Tlusty302, Tlusty208, Corrected, behaviour, behaviour!
 export Level, Transition, Atoms, assemble, isline
 export measure, quantize
 

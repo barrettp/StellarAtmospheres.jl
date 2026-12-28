@@ -84,7 +84,7 @@ end
 
 # the displacement of the lower pressure point; `TRMDER` of TLUSTY has that of the temperature
 displace(::Corrected, dift::Real, difp::Real) = difp
-displace(::Tlusty208, dift::Real, difp::Real) = dift
+displace(::Tlusty, dift::Real, difp::Real) = dift
 
 """
     differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = true, anerel = 0)
@@ -182,7 +182,7 @@ end
 # The excess Δ − Δ_E of the true gradient over that of the elements, the square of the root of x² + b x = ddel. CONVEC
 # takes it as the difference b²/2 + ddel - b √(b²/4 + ddel), which where b² is much larger than ddel is only the round-off.
 exceed(::Corrected, b::Real, ddel::Real) = (ddel / (b / 2 + sqrt(b * b / 4 + ddel)))^2
-function exceed(::Tlusty208, b::Real, ddel::Real)
+function exceed(::Tlusty, b::Real, ddel::Real)
     d = b * b / 2
     max(d + ddel - b * sqrt(d / 2 + ddel), 0.0)
 end

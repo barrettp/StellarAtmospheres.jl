@@ -286,7 +286,7 @@ function fraction(xgrad::Real, d::Integer)
     xgrad in (0, -1, -2) ||
         throw(ArgumentError("linearizing further frequencies of strong lines (xgrad = $xgrad) is not implemented"))
     table = FORCE_LIMITS[1-Int(xgrad)]
-    store(behaviour(), table[min(d, length(table))])
+    spell(behaviour(), table[min(d, length(table))])
 end
 
 # The gravity at each depth against which RADPRE measures the radiative force. TLUSTY takes what its variable GRAV holds,
@@ -294,14 +294,14 @@ end
 # depths, `gravity`.
 oppose(::Behaviour, star::Star, model::Model, gravity::Real) = fill(weigh(star), length(model.dm))
 oppose(::Corrected, disk::Disk, model::Model, gravity::Real) = weigh(disk) .* model.zd
-oppose(::Tlusty208, disk::Disk, model::Model, gravity::Real) = fill(float(gravity), length(model.dm))
+oppose(::Tlusty, disk::Disk, model::Model, gravity::Real) = fill(float(gravity), length(model.dm))
 
 # The model of which TLUSTY uses what it computed for the last Λ iteration, although the populations have changed since:
 # the `entering` model, if there was one. RADPRE takes its opacities to choose the points that it leaves out, and INILAM
 # the ratios of its levels to share an extrapolated total among them.
 lag(::Corrected, model::Model, entering) = model
-lag(::Tlusty208, model::Model, ::Nothing) = model
-lag(::Tlusty208, model::Model, entering::Model) = entering
+lag(::Tlusty, model::Model, ::Nothing) = model
+lag(::Tlusty, model::Model, entering::Model) = entering
 
 # Whether each frequency counts in the radiative force at each depth (RADPRE): where the force per unit mass exceeds the
 # allowed fraction of the gravity, the points of lines are left out, the largest contributions first, until it does not.
@@ -343,7 +343,7 @@ end
 # The scattering that the net cooling leaves out of the extinction, of all of it (s) and that of the electrons alone (sₑ).
 # TLUSTY's ALIFR1 leaves out only the latter, and so counts Rayleigh scattering as absorption, where ALIFRK, which takes
 # its place in an iteration that reuses a matrix, and BRE at the linearized frequencies leave out all of it.
-exclude(::Corrected, s, sₑ, reused::Bool) = s
+exclude(::Behaviour, s, sₑ, reused::Bool) = s
 exclude(::Tlusty208, s, sₑ, reused::Bool) = reused ? s : sₑ
 
 # add the frequency with weight w, at which the electron scattering cross-section is σₑ, to the sums at the depth id

@@ -30,7 +30,7 @@ Base.show(io::IO, g::Gradient) = print(io, "Gradient(", size(g.χ, 1), " variabl
 # The cross-section of the electron scattering in the linearized equations. COMSET gives the array SIGEC, which OPACFD
 # uses, the Klein-Nishina correction of first order even without Compton scattering (ICOMPT = 0); OPACF1, which the
 # formal solutions of the lambda iterations use, keeps the Thomson cross-section.
-scatter(::Corrected, ν::Real) = constants().THOMSON
+scatter(::Behaviour, ν::Real) = constants().THOMSON
 scatter(::Tlusty208, ν::Real) = constants().THOMSON * (1 - 2 * COMPTON * ν)
 
 """

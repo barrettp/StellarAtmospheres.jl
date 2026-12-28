@@ -117,7 +117,7 @@ end
 # whether the point where the profile passes from the Doppler core to the wings is left as it was: TLUSTY leaves it for
 # a narrow Doppler core even when the profile then needs it, which happens for He II
 keep(::Corrected, βD::Real, a::Real) = βD < STARK_DOPPLER.width && a <= STARK_DOPPLER.exponent
-keep(::Tlusty208, βD::Real, a::Real) = βD < STARK_DOPPLER.width
+keep(::Tlusty, βD::Real, a::Real) = βD < STARK_DOPPLER.width
 
 # (ADH, DIVH) of DIVSTR for the Doppler width βD in β units: the measure of the width, and the β at which the profile
 # passes from the Doppler core to the Stark wings, `previous` if it is not computed
@@ -229,7 +229,7 @@ end
 
 # whether the profile of a line is computed at every depth. TLUSTY has no other for a tabulated profile, which is
 # empty where its line does not vary with depth
-varies(::Tlusty208, t::Transition) = t.sampling.varying
+varies(::Tlusty, t::Transition) = t.sampling.varying
 varies(::Corrected, t::Transition) = t.sampling.varying || t.profile isa Tabulated
 
 shape(p::Profile, ν::AbstractVector, Δν::Real, line, gas) =
@@ -238,7 +238,12 @@ shape(p::Profile, ν::AbstractVector, Δν::Real, line, gas) =
 # the atom that sets the size of a level in the van der Waals width: TLUSTY takes its number among the explicit atoms
 # where it means the atomic number
 rank(::Corrected, atoms::Atoms, atom::Integer) = atom
-rank(::Tlusty208, atoms::Atoms, atom::Integer) = findfirst(==(atom), unique(i.atom for i in atoms.ions))
+rank(::Tlusty, atoms::Atoms, atom::Integer) = findfirst(==(atom), unique(i.atom for i in atoms.ions))
+
+# the squared radius of a level of squared size `size²` for the van der Waals width, by the rank of its atom
+extent(::Behaviour, i::Integer, size²::Real, z::Integer) = i < 21 ? 2.5 * (size² / z)^2 : i < 45 ? (45.0 - i) / z : 0.5
+# TLUSTY 3.02 takes the atom of rank 2 for He, and gives it no width by hydrogen and helium
+extent(::Tlusty302, i::Integer, size²::Real, z::Integer) = i == 2 ? 0.0 : extent(Corrected(), i, size², z)
 
 # the damping width of a line to the level `upper` at temperature T and electron, H and He densities (DOPGAM)
 function damp(profile::Voigt, atoms::Atoms, upper::Level, ν₀::Real, T::Real, ne::Real, nh::Real, nhe::Real)
@@ -257,7 +262,7 @@ function damp(profile::Voigt, atoms::Atoms, upper::Level, ν₀::Real, T::Real, 
     collisions = (T * VDW_TEMPERATURE)^VDW_EXPONENT * (nh + VDW_HELIUM * nhe)
     if d.ΓvdW >= 0
         i = rank(behaviour(), atoms, upper.atom)
-        radius² = i < 21 ? 2.5 * (size² / z)^2 : i < 45 ? (45.0 - i) / z : 0.5
+        radius² = extent(behaviour(), i, size², z)
         Γ + collisions * VDW_WIDTH * radius²^VDW_RADIUS_EXPONENT
     else
         Γ + collisions * exp(K.LN10 * d.ΓvdW)
@@ -484,7 +489,7 @@ emitters(atoms::Atoms, ::Nothing, T::Real, pop::AbstractVector, wop::AbstractVec
 # (LASER, which drops the line) starts after 100 iterations by default. Here such a line neither absorbs nor amplifies;
 # it keeps its spontaneous emission, and the opacity is continuous in the populations.
 quench(::Corrected, absorption::Real, stimulated::Real) = max(absorption, stimulated)
-quench(::Tlusty208, absorption::Real, stimulated::Real) = absorption
+quench(::Tlusty, absorption::Real, stimulated::Real) = absorption
 
 # add the lines that act at the point ij, of frequency ν and Boltzmann factor x, to the absorption a and the emission e,
 # and report each one to the tally, which knows the point as i

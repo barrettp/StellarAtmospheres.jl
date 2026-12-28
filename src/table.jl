@@ -96,7 +96,7 @@ end
 
 # the logarithm of the opacity at a frequency outside the table. TLUSTY puts the logarithm, not the opacity, to zero.
 missingopacity(::Corrected) = NO_OPACITY      # not -Inf, whose differences are not numbers
-missingopacity(::Tlusty208) = 0.0
+missingopacity(::Tlusty) = 0.0
 
 """
     sample(table::OpacityTable; nfreqtable = 0) -> (; ν, w)
@@ -185,7 +185,7 @@ end
 
 # TLUSTY takes the frequency of He and H₂ from a variable that it never sets (RAYLEIGH), which leaves them without
 # Rayleigh scattering
-mute(::Corrected, density) = density
+mute(::Behaviour, density) = density
 mute(::Tlusty208, density) = zero(density)
 
 """
@@ -247,7 +247,7 @@ function absorb!(c::Continuum, s::TableSections, T::Real, ρ::Real, ne::Real, ne
     length(c.abso) == length(c.emis) == length(c.scat) == n ||
         throw(DimensionMismatch("one coefficient for each frequency of the table"))
     K = constants()
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     hydrogen = rayleigh === :analytic ? neutrals.hydrogen : 0.0
     helium = rayleigh === :analytic && rayleighHe ? mute(b, neutrals.helium) : 0.0
     h2 = rayleigh === :analytic && rayleighH2 ? mute(b, neutrals.h2) : 0.0
@@ -295,7 +295,7 @@ end
 # iterations that reuse a matrix (OPACF1), add neither.
 stray!(σ::AbstractMatrix, ::Behaviour, background, neutrals, model; kw...) = σ
 
-function stray!(σ::AbstractMatrix, ::Tlusty208, s::TableSections, neutrals::AbstractVector{Neutrals}, model;
+function stray!(σ::AbstractMatrix, ::Tlusty, s::TableSections, neutrals::AbstractVector{Neutrals}, model;
                 rayleigh::Union{Nothing,Symbol} = :analytic)
     admit(:rayleigh, rayleigh) === :analytic || return σ
     for id in eachindex(model.dm), ij in eachindex(s.ν)

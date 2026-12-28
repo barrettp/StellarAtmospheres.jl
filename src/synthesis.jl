@@ -198,15 +198,15 @@ unleveled(gas::Gas) = [gas.molecular[id] ? Neutrals(; hydrogen = gas.hydrogen[id
 
 # the hydrogen atoms that collide: Synspec takes all its particles but electrons over those per hydrogen nucleus
 collider(::Tlusty208, gas::Gas, id::Integer) = gas.nuclei[id]
-collider(::Corrected, gas::Gas, id::Integer) = gas.hydrogen[id]
+collider(::Behaviour, gas::Gas, id::Integer) = gas.hydrogen[id]
 
 # what Synspec adds to the helium atoms of the ground level, whose place it gives to those of the equilibrium
-surplus(::Tlusty208, atoms::Real, level::Real) = atoms - level
+surplus(::Tlusty, atoms::Real, level::Real) = atoms - level
 surplus(::Corrected, atoms::Real, level::Real) = 0.0
 
 # the absorption induced by collisions of H₂ and H, whose table ends at 2500 K: above it Synspec takes its highest
 # temperature, and the structure of a model nothing
-collide(::Tlusty208, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) = absorb(table, ν, T, n₁, n₂)
+collide(::Tlusty, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) = absorb(table, ν, T, n₁, n₂)
 collide(::Corrected, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) =
     T > maximum(table.T) ? 0.0 : absorb(table, ν, T, n₁, n₂)
 
@@ -221,7 +221,7 @@ function molecular!(χ::AbstractMatrix, η::AbstractMatrix, σ::AbstractMatrix, 
     induced = gas.induced
     induced === nothing && (ciah2h2 || ciah2he || ciah2h || ciahhe) &&
         throw(ArgumentError("collision-induced absorption needs the tables: give `dir` with data/CIA_*.dat, or switch it off"))
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     spread(length(model.dm)) do id, _
         gas.molecular[id] || return
@@ -280,7 +280,7 @@ const HIGH_LEVEL = 8
 
 # Synspec finds the high levels by their place i among all the levels, not by their quantum number
 reach(::Corrected, level::Level, i::Integer) = level.n >= HIGH_LEVEL ? HIGH_REACH : PSEUDO_REACH
-reach(::Tlusty208, level::Level, i::Integer) = i >= HIGH_LEVEL ? HIGH_REACH : PSEUDO_REACH
+reach(::Tlusty, level::Level, i::Integer) = i >= HIGH_LEVEL ? HIGH_REACH : PSEUDO_REACH
 
 # the frequency at which the pseudo-continuum of the level i ends, unless `set` gives it, as a frequency or a wavelength
 function cut(b::Behaviour, level::Level, i::Integer; set::Real = 0.0)
@@ -292,7 +292,8 @@ end
 prolong(x::XSection, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real, νcut::Real) =
     absorb(x, atoms, tr, level, ion, ν)
 prolong(x::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real, νcut::Real) =
-    absorb(x, atoms, tr, level, ion, ν; decay = level.atom == 1 && tr.lower > ion.nfirst + 2 ? νcut : 0.0)
+    absorb(x, atoms, tr, level, ion, ν; decay = level.atom == 1 && tr.lower > ion.nfirst + 2 ? νcut : 0.0,
+           program = Synthesis)
 
 # the cross-sections σ of such a continuum at the frequencies ν; the kind of cross-section is known here
 function dissolve!(σ::AbstractVector, b::Behaviour, x::XSection, atoms::Atoms, tr::Transition, ν::AbstractVector,
@@ -308,7 +309,7 @@ end
 # give the levels of H I and He II in the table the pseudo-continua of Synspec; `cutlym` and `cutbal` set where those of
 # the first two levels of H I end
 function dissolve!(table::CrossSections, atoms::Atoms; νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0, kw...)
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     for (j, k) in enumerate(table.transitions)
         tr = atoms.transitions[k]
         level = atoms.levels[tr.lower]
@@ -326,7 +327,7 @@ end
 # equilibrium at the local temperature, which emit their absorption times the Planck function
 adapt!(::Behaviour, table::CrossSections, atoms::Atoms; kw...) = dissolve!(table, atoms; kw...)
 
-function adapt!(::Tlusty208, table::CrossSections, atoms::Atoms; kw...)
+function adapt!(::Tlusty, table::CrossSections, atoms::Atoms; kw...)
     dissolve!(table, atoms; kw...)
     for (j, k) in enumerate(table.transitions)
         x = atoms.transitions[k].data.xsection
@@ -354,7 +355,7 @@ function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::Abstra
     all(>(0), λ) || throw(ArgumentError("wavelengths must be positive"))
     light = constants().LIGHT
     ν = light ./ λ
-    χ, η, σ = absorb(spec, atoms, adapt!(behaviour(), tabulate(atoms, ν), atoms; kw...), model; kw...)
+    χ, η, σ = absorb(spec, atoms, adapt!(behaviour(), tabulate(atoms, ν; program = Synthesis), atoms; kw...), model; kw...)
 
     H = similar(ν)
     emerge!(H, Val(length(model.dm)), Angles(nμ), ν, model, χ, η, σ)

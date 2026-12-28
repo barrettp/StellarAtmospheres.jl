@@ -58,7 +58,7 @@ function Gas(spec::Spec{<:Real,<:Star}, model::Model; kw...)
     partitions = exomol(get(kw, :dir, root()))
     molecular_irwin = remap(irwin, IRWIN_ROWS)
     teff = emit(spec.object)
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
 
     spread(nd) do id, _
         mixed[id] || return
@@ -112,7 +112,7 @@ function stages(b::Behaviour, m::Mixture, irwin::IrwinTable, i::Integer, n::Inte
     end
     x
 end
-third(::Tlusty208) = 2
+third(::Tlusty) = 2
 third(::Corrected) = 3
 
 # the gas of a spectrum, if it has molecules, and the model that goes with it

@@ -91,8 +91,8 @@ excitation(::Type{StarkLines{2}}) = HELIUM_EXCITATION
 # how many of the explicit levels of the ion give the population of their quantum number: Synspec leaves out the last
 # level of hydrogen, whatever it is
 resolved(::Behaviour, ::Type{<:StarkLines}, levels) = count(l -> !(l.mode isa MergedLevel), levels)
-resolved(::Tlusty208, ::Type{StarkLines{1}}, levels) = length(levels) - 1
-resolved(::Tlusty208, ::Type{StarkLines{2}}, levels) = length(levels)
+resolved(::Tlusty, ::Type{StarkLines{1}}, levels) = length(levels) - 1
+resolved(::Tlusty, ::Type{StarkLines{2}}, levels) = length(levels)
 
 # the occupation probabilities of the principal quantum numbers (WNSTOR)
 occupations(::Type{StarkLines{1}}, ne::Real, T::Real) = view(occupy(ne, T)[1], 1:ladder(StarkLines{1}))
@@ -103,7 +103,7 @@ end
 
 # Synspec has no hydrogen lines without explicit hydrogen
 present(::Behaviour, ::Type{<:StarkLines}, ion) = true
-present(::Tlusty208, ::Type{StarkLines{1}}, ion) = ion !== nothing
+present(::Tlusty, ::Type{StarkLines{1}}, ion) = ion !== nothing
 
 function StarkLines{Z}(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model, tables; vturb::Real, kw...) where {Z}
     H = StarkLines{Z}
@@ -152,7 +152,7 @@ end
 
 # Synspec tabulates the He II line 3 → 5 but does not use its table
 discard!(::Behaviour, h::StarkLines) = h
-function discard!(::Tlusty208, h::StarkLines{2})
+function discard!(::Tlusty, h::StarkLines{2})
     delete!(h.tables, (3, 5))
     delete!(h.profiles, (3, 5))
     h
@@ -341,7 +341,7 @@ end
 
 # above the temperatures of its table Synspec takes the width of He II that it had last
 reuse(::Behaviour, βD::Real, state) = switch(βD, 2, state[2])
-reuse(::Tlusty208, βD::Real, state) = state
+reuse(::Tlusty, βD::Real, state) = state
 
 # whether a line at λ₀ without a table is counted between λ₁ and λ₂
 reaches(λ₀::Real, λ₁::Real, λ₂::Real, above::Real, below::Real) =
@@ -492,7 +492,7 @@ end
 
 # Synspec takes the wavelength of a point from its frequency with a speed of light in single precision
 stretch(::Behaviour) = 1.0
-stretch(::Tlusty208) = degrade(SERIES_LIGHT) / SERIES_LIGHT
+stretch(::Tlusty) = degrade(SERIES_LIGHT) / SERIES_LIGHT
 
 # add to the extinction χ and the emissivity η at the wavelengths λ and depth id those of the lines of h. `work` holds
 # three vectors as long as λ: where the profiles are taken, and their sums for absorption and emission

@@ -54,13 +54,13 @@ function mark(atoms::Atoms, elements::AbstractVector{<:Integer}, step::AbstractV
             (continuum != 0 && previous !== nothing && isline(previous) && abs(previous.mode) == 1) ||
                 throw(ArgumentError("transition $k: a superline needs a continuum and a line before it"))
             bottom[k] = last(locate(atoms, k - 1, teff, ξ))
-            push!(marks, Mark(store(b, SAMPLING_BELOW) * edge, k, atom), Mark(bottom[k], k, ends))
+            push!(marks, Mark(spell(b, SAMPLING_BELOW) * edge, k, atom), Mark(bottom[k], k, ends))
             continue
         end
         own = locate(atoms, k, teff, ξ)
         top, bottom[k] = first(own), last(own)
         wide = log(top) - log(bottom[k]) > SAMPLING_REACH * step[atom]
-        top > edge > t.ν && (top = store(b, SAMPLING_BELOW) * edge)
+        top > edge > t.ν && (top = spell(b, SAMPLING_BELOW) * edge)
         push!(marks, Mark(t.ν, k, atom), Mark(top, k, wide ? n + atom : atom), Mark(bottom[k], k, ends))
         wide && push!(marks, Mark(exp(log(t.ν) + SAMPLING_REACH * step[atom]), k, atom),
                       Mark(exp(log(t.ν) - SAMPLING_REACH * step[atom]), k, n + atom))
@@ -74,7 +74,7 @@ end
 function march!(ν::AbstractVector, marks::AbstractVector{<:Mark}, atoms::Atoms, step::AbstractVector,
                 floor::AbstractVector, bottom::AbstractVector, natom::Integer, νstart::Real, νcoarse::Real, νmin::Real)
     b = behaviour()
-    above, below = store(b, SAMPLING_ABOVE), store(b, SAMPLING_BELOW)
+    above, below = spell(b, SAMPLING_ABOVE), spell(b, SAMPLING_BELOW)
     nt = length(atoms.transitions)
     top, stop, centre = zeros(Int, nt), zeros(Int, nt), zeros(Int, nt)
     order = arrange(step)                        # the spacings from the narrowest, as at the start
@@ -216,8 +216,8 @@ function head(edges::AbstractVector, νmax::Real, νstart::Real, ntail::Integer,
     end
     il = 1
     while il <= length(edges) && edges[il] > νstart
-        segment!(store(b, SAMPLING_ABOVE) * edges[il])
-        push!(ν, store(b, SAMPLING_BELOW) * edges[il])
+        segment!(spell(b, SAMPLING_ABOVE) * edges[il])
+        push!(ν, spell(b, SAMPLING_BELOW) * edges[il])
         push!(w, 0.0)
         d = (ν[end-1] - ν[end]) / 2
         w[end-1] += d

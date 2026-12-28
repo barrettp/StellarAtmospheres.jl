@@ -47,7 +47,7 @@ end
 
 # the last iteration that is complete because it follows an extrapolation
 horizon(::Corrected) = typemax(Int)
-horizon(::Tlusty208) = NG_LAST_COMPLETE
+horizon(::Tlusty) = NG_LAST_COMPLETE
 
 # whether iteration i starts from extrapolated variables
 isaccelerated(i; ngstart, ngstep) =
@@ -109,7 +109,7 @@ const SUPERLINE_CHANGE = 1e-3
 # (IROSET), as they do for TLUSTY: made for every model they change with the selection of the lines and the iterations
 # do not converge.
 freeze(::Corrected, profiles) = nothing
-freeze(::Tlusty208, profiles) = profiles
+freeze(::Tlusty, profiles) = profiles
 
 # the grid and the line profiles of the iterations that start from `model`: those that TLUSTY selects before its first
 # iteration (LINSEL), unless `profiles` gives them for the grid as it is

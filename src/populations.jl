@@ -87,6 +87,10 @@ function weigh(atoms::Atoms, ne::Real, T::Real; bergfc::Real = 1.0, iron::Union{
     wop, wnhint
 end
 
+# TLUSTY 3.02 leaves every upper sum zero: `SABOLF` skips them for each ion, by a test that always holds
+completes(::Behaviour) = true
+completes(::Tlusty302) = false
+
 """
     balance(atoms, ne, T, wnhint) -> (sbf, usum, g, dusumdT, dusumdne)
 
@@ -130,6 +134,7 @@ function balance(atoms::Atoms, ne::Real, T::Real, wnhint::AbstractVector)
             dssbf -= sbf[i] * (uh + levels[i].E / tk) / T
         end
         levels[nlst].mode isa MergedLevel && continue
+        completes(behaviour())::Bool || continue
         if ion.iz == 0
             continue                                # explicit H⁻ has no upper sum
         elseif ion.iupsum == 0                      # exact: partition function of the ion

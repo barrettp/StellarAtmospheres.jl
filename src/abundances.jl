@@ -72,7 +72,7 @@ const TRACE_ABUNDANCE = degrade(1.0e-10)      # of an element that the input doe
 # The abundance of an element relative to hydrogen in the default table. TLUSTY 208 has 9.99 where it means -9.99 for
 # actinium, a lost minus sign; Synspec 54 has -9.99.
 cite(e::Element, ::Behaviour) = 10.0^(e.asplund2005 - 12)
-cite(e::Element, ::Tlusty208) = 10.0^((e.Z == ACTINIUM ? -e.asplund2005 : e.asplund2005) - 12)
+cite(e::Element, ::Tlusty) = 10.0^((e.Z == ACTINIUM ? -e.asplund2005 : e.asplund2005) - 12)
 
 const ACTINIUM = 89
 

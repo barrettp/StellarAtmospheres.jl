@@ -30,9 +30,11 @@ that its literals have, and the tests use it to reproduce the Fortran program.
 
 ## Behaviour where TLUSTY slips
 
-Apart from the constants, `behaviour()` says what the code does where TLUSTY 208 departs from what it evidently means to
-compute: `Corrected()`, the default, or `Tlusty208()`, which reproduces the program. The tests compare with TLUSTY under
-`Tlusty208()` and `Constants(:tlusty)`. Each difference is [listed with the bugs](bugs.md).
+Apart from the constants, `behaviour()` says what the code does where TLUSTY departs from what it evidently means to
+compute: `Corrected()`, the default, `Tlusty302()`, which reproduces TLUSTY 3.02 (and SYNSPEC 2.01), or `Tlusty208()`,
+which reproduces TLUSTY 208. The port is moving from 208 to 3.02: most tests still compare with 208 under `Tlusty208()`,
+and those of the models of 3.02 under `Tlusty302()`, both with `Constants(:tlusty)`. The slips of 3.02 are
+[listed with the bugs](bugs.md).
 
 The atomic model, the frequency grid and a table of cross-sections (`tabulate`) keep the behaviour they were built with.
 Coefficients and parameters that TLUSTY writes as single-precision literals are data, and keep that precision in both.

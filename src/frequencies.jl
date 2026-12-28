@@ -93,7 +93,7 @@ Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " point
 
 # The points of the grid that the Rosseland mean of the grey model of a star is taken over. MEANOP stops at the continuum
 # points, whose weights are those of the whole grid, so that its integral has gaps where the points of lines are
-gauge(::Corrected, freq) = eachindex(freq.ν)
+gauge(::Behaviour, freq) = eachindex(freq.ν)
 gauge(::Tlusty208, freq) = 1:freq.continuum
 
 """
@@ -195,7 +195,7 @@ at the series limit `νlim` (`ODFHYS`).
 spread(p::Sampling, ν₀::Real, Δν::Real) = [ν₀ - Δν * x for x in space(p)]
 
 function spread(s::Superline, ν₀::Real, Δν::Real, νlim::Real)
-    below = store(behaviour(), BELOW_LIMIT)     # a single-precision literal in TLUSTY, so that it is 1 there
+    below = spell(behaviour(), BELOW_LIMIT)     # a single-precision literal in TLUSTY, so that it is 1 there
     third = 1 / 3
     n₁, n₂, n₃ = s.n
     Δ₁, Δ₂, Δ₃ = s.Δx
@@ -246,14 +246,14 @@ end
 
 # TLUSTY's correction from the top takes a step beyond the last point of a grid without edges or lines that has an even
 # number of points, and its correction from the bottom then goes over the whole grid a second time
-overrun(::Tlusty208, n::Integer) = n
+overrun(::Tlusty, n::Integer) = n
 overrun(::Corrected, n::Integer) = n - 1
-repeats(::Tlusty208) = true
+repeats(::Tlusty) = true
 repeats(::Corrected) = false
 
 # whether the grid point `p` (0 for none) of a line, one past the continuum points, ends Simpson's correction
 halts(::Corrected, p::Integer, continuum::Integer, kept::AbstractVector{Bool}) = p > continuum
-halts(::Tlusty208, p::Integer, continuum::Integer, kept::AbstractVector{Bool}) = p > continuum && kept[p]
+halts(::Tlusty, p::Integer, continuum::Integer, kept::AbstractVector{Bool}) = p > continuum && kept[p]
 
 # The quadrature weights of the grid (`SRTFRQ`): half the distance between the two neighbours in frequency, with
 # Simpson's correction from both ends as far as the first line or ionization edge
@@ -268,7 +268,7 @@ function reweigh!(w::AbstractVector, ν::AbstractVector, wch::AbstractVector, or
         below = p == n ? n : points[i+1]
         w[order[p]] = (ν[order[above]] - ν[order[below]]) / 2
     end
-    fth = store(b, 4 / 3)
+    fth = spell(b, 4 / 3)
     sixth = 1 / 6
     # correct the pairs of intervals with the middle points `middle`; false if a line or an edge stops it
     function correct!(middle, step, outer)
@@ -323,7 +323,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     nlevel = length(levels)
     dfedg = Float64(Float32(0.01))
     third = 1 / 3
-    fth = store(behaviour(), 4 / 3)
+    fth = spell(behaviour(), 4 / 3)
     nend = ntail
     nfreqc = nfread
     njc = nfreqc ÷ 5
@@ -561,7 +561,7 @@ function widen(table::OpacityTable, ν::AbstractVector{T}, wch::AbstractVector; 
 end
 
 # the flags that stop Simpson's correction: at every point of the grid of a table it is the trapezoidal rule
-uneven(::Tlusty208, ν::AbstractVector) = zero(ν)
+uneven(::Tlusty, ν::AbstractVector) = zero(ν)
 uneven(::Corrected, ν::AbstractVector) = one.(ν)
 
 # the treatment of a grid with the frequencies of its opacity table, if it has one

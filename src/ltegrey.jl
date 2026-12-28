@@ -423,6 +423,8 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
         return Model(dm, temp, elec, dens; totn, popul)
     end
 
+    retains(behaviour(), idepth) && return leave(atoms, work, depth, temp0, elec0, dens0, nd0; bergfc, popzero)
+
     # part 3: interpolation to the depth scale of the following calculation
     tauf, taul, tau2 = τ₁, τₙ, τₙ - 1
     g = spec.grid
@@ -460,10 +462,28 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     Model(dm, temp, elec, dens; totn, popul)
 end
 
+# Whether part 3 of the grey model is skipped. TLUSTY 3.02 tests `IDEPTH.EQ.1` where it means `.LE.1`, so with the
+# default depth scale the model stays on the grid that it was integrated on.
+retains(::Behaviour, idepth::Symbol) = false
+retains(::Tlusty302, idepth::Symbol) = idepth === :rosseland
+
+# the model on the integration grid
+function leave(atoms::Atoms, work, depth, temp, elec, dens, nd::Integer; bergfc::Real, popzero::Real)
+    length(depth) == nd ||
+        throw(ArgumentError("TLUSTY 3.02 leaves a grey model on the greynd depths of its integration, which is not reproduced"))
+    totn = dens ./ work.wmm[1:nd] .+ elec
+    popul = zeros(length(atoms.levels), nd)
+    for id in 1:nd
+        popul[:, id] = populate(atoms, work, id, elec[id], temp[id], dens[id] / work.wmm[id];
+                                   bergfc = bergfc, popzer = popzero)
+    end
+    Model(depth, temp, elec, dens; totn, popul)
+end
+
 # The gas at a depth of the final grid, whose temperature and density are interpolated, when the model has molecules.
 # TLUSTY keeps the mean mass and the abundances of the depth of the same number of the integration grid and, where the
 # mean mass follows the molecules, takes a new electron density from the equilibrium.
-function settle!(::Tlusty208, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn, repeat::Bool)
+function settle!(::Tlusty, s::Composition, id::Integer, T::Real, ρ::Real, elec, totn, repeat::Bool)
     repeat && molecular(s.abund, T) && s.conserve &&
         (elec[id] = refine(s.abund, id, T, ρ, elec[id]; pressures = s.pressures))
     nothing

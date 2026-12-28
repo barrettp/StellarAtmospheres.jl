@@ -61,7 +61,7 @@ The effective temperature that the defaults depending on it see. TLUSTY sets the
 switches off the molecular opacities of hot stars before it has computed the temperature of a disk, which it takes as 0.
 """
 foresee(::Behaviour, o::Object) = emit(o)
-foresee(::Tlusty208, ::Disk) = 0.0
+foresee(::Tlusty, ::Disk) = 0.0
 
 "The default of `cfrmax`: the grid starts at this multiple of the highest threshold frequency, if 8×10¹¹ Teff is below it."
 margin(::Star) = 2.0

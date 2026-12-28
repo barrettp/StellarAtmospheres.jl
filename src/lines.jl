@@ -196,7 +196,7 @@ end
 # out of `table` and returns the switches of the sources to leave out.
 omit!(::Behaviour, table::CrossSections, atoms::Atoms) = (;)
 
-function omit!(::Tlusty208, table::CrossSections, atoms::Atoms)
+function omit!(::Tlusty, table::CrossSections, atoms::Atoms)
     for (j, k) in enumerate(table.transitions)
         atoms.transitions[k].data.xsection isa Precomputed && fill!(view(table.σ, :, j), 0)
     end
@@ -231,7 +231,8 @@ velocity of an atom of mass 12 and the turbulent velocity `vturb` (km/s). The ot
 
 Lines of hydrogen are left out, since their profiles are computed apart (see [`StarkLines`](@ref)), and so are those of
 He II with `ionizedhelium = true`, and those of the elements above zinc, for which there are no partition functions
-yet. With [`Tlusty208`](@ref) the Doppler width of every line is that at the start of the spectrum.
+yet. With [`Tlusty208`](@ref) the Doppler width of every line is that at the start of the spectrum, and with
+[`Tlusty302`](@ref) that of every line of a molecule.
 
 With `nlte`, the default for a model that is not in LTE, a line of an ion with explicit levels, other than of hydrogen
 and helium, is assigned to the levels that hold its energies, as Synspec assigns it (`NLTSET`), and takes their
@@ -252,7 +253,7 @@ function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, mod
     # the smaller of the thermal opacities of the continuum at both ends of the spectrum
     ν = [K.LIGHT / first, K.LIGHT / last]
     gas = equilibrate(spec, model; molecules, gas, kw...)
-    table = dissolve!(tabulate(atoms, ν), atoms; kw...)
+    table = dissolve!(tabulate(atoms, ν; program = Synthesis), atoms; kw...)
     omitted = omit!(behaviour(), table, atoms)
     χ, _, σ = absorb(spec, atoms, table, model; kw..., molecules, gas, omitted...)
     continuum = min(χ[1, depth] - σ[1, depth], χ[2, depth] - σ[2, depth])
