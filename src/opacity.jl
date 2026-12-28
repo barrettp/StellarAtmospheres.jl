@@ -14,6 +14,7 @@ const GFREE_G5 = (6.70e-3, 1.12e-2)
 const MEGABARN = 1e-18               # cm² per 10⁻¹⁸ cm², the unit of the tabulated cross-sections
 const HEPHOT_EDGE = -0.001           # tolerance of the threshold in log10 frequency (HEPHOT)
 const HELIUM_WEIGHT_TOLERANCE = 0.01 # added to the statistical weight before it is truncated to an integer
+const GAUNT_REACH = 10.0
 const PSEUDO_CONTINUUM_WIDTH = degrade(0.95)   # the Gaunt factor of the hydrogenic cross-section is interpolated between this fraction of the edge and the edge
 const PSEUDO_CONTINUUM_DECAY = 1.25  # the cross-section of the pseudo-continuum of H I above n = 2 decays to zero over this factor in frequency
 const FREQUENCY_UNIT = 1e-15         # frequencies are scaled to 10¹⁵ Hz in the Planck function
@@ -234,10 +235,24 @@ absorb(xsection::XSection, atoms::Atoms, tr::Transition, level::Level, ion::IonL
 # ground level, when it tabulates the cross-sections, so that the decay starts at the third level; and it reads `FR0PC`
 # with the level number, which gives the edge of another transition.
 edge(::Corrected, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > ion.nfirst + 2 ? tr.νcut : 0.0
-edge(::Tlusty208, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > 2 ? atoms.transitions[tr.lower].νcut : 0.0
+edge(::Tlusty, atoms::Atoms, tr::Transition, ion::IonLevels) = tr.lower > 2 ? atoms.transitions[tr.lower].νcut : 0.0
+
+# TLUSTY 3.02 gives a hydrogenic continuum no Gaunt factor from GAUNT_REACH times its edge on, though the fit of the
+# factor holds to about 30 times; SYNSPEC 2.01 takes it at every frequency
+reaches(::Behaviour, ::Type{<:Program}, ν::Real, edge::Real) = true
+reaches(::Tlusty302, ::Type{Structure}, ν::Real, edge::Real) = ν < GAUNT_REACH * edge
+
+# TLUSTY 3.02 takes the Gaunt factor of the edge twice just below it
+repeated(::Behaviour, ::Type{<:Program}, g::Real) = one(g)
+repeated(::Tlusty302, ::Type{Structure}, g::Real) = g
+
+# a cross-section as the program takes it
+evaluate(::Type{<:Program}, x::XSection, args...) = absorb(x, args...)
+evaluate(program::Type{<:Program}, x::Hydrogenic, args...) = absorb(x, args...; program)
 
 function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level, ion::IonLevels, ν::Real;
-                decay::Real = level.atom == 1 ? edge(behaviour(), atoms, tr, ion) : 0.0)
+                decay::Real = level.atom == 1 ? edge(behaviour(), atoms, tr, ion) : 0.0,
+                program::Type{<:Program} = Structure)
     K = constants()
     ch = Float64(ion.iz * ion.iz)
     iq = level.n
@@ -245,11 +260,12 @@ function absorb(xsection::Hydrogenic, atoms::Atoms, tr::Transition, level::Level
     if xsection.exact
         frd = tr.ν
         fr0l = PSEUDO_CONTINUUM_WIDTH * frd
+        b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
         if ν >= frd
-            σ *= correct(Gaunt(iq), ν / ch)
+            reaches(b, program, ν, frd) && (σ *= correct(Gaunt(iq), ν / ch))
         elseif ν >= fr0l
             gau0 = correct(Gaunt(iq), frd / ch)
-            σ *= (ν - fr0l) / (frd - fr0l) * (gau0 - 1.0) + 1.0
+            σ *= ((ν - fr0l) / (frd - fr0l) * (gau0 - 1.0) + 1.0) * repeated(b, program, gau0)
         end
     end
     if level.atom == 1 && ν < tr.ν
@@ -433,25 +449,25 @@ Base.show(io::IO, x::CrossSections) =
 # the cross-sections of one continuum at the frequencies ν. The kind of cross-section is known here, so that evaluating
 # it allocates nothing.
 function evaluate!(σ::AbstractVector, xsection::X, atoms::Atoms, tr::Transition, ν::AbstractVector, mode::Integer,
-                   b::B) where {X<:XSection,B<:Behaviour}
+                   b::B, program::Type{<:Program}) where {X<:XSection,B<:Behaviour}
     level = atoms.levels[tr.lower]
     ion = atoms.ions[level.ion]
     for (ij, fr) in enumerate(ν)
         fr < tr.νcut && continue
         s = mode == 0 && fr < tr.ν && below(xsection) ? 0.0 :
-            ion.iz == 0 ? absorb(AnionBoundFree(), fr) : absorb(xsection, atoms, tr, level, ion, fr)
+            ion.iz == 0 ? absorb(AnionBoundFree(), fr) : evaluate(program, xsection, atoms, tr, level, ion, fr)
         σ[ij] = store(b, s)
     end
     σ
 end
 
 """
-    tabulate(atoms, ν) -> CrossSections
+    tabulate(atoms, ν; program = Structure) -> CrossSections
 
 The cross-sections of the continua of `atoms` at the frequencies `ν`, computed once for all depth points of a model.
 They keep the physical constants and the behaviour that are in effect when they are computed.
 """
-function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
+function tabulate(atoms::Atoms{R}, ν::AbstractVector; program::Type{<:Program} = Structure) where {R}
     T = promote_type(R, float(eltype(ν)))
     b = behaviour()
     transitions = [k for (k, tr) in enumerate(atoms.transitions) if !isline(tr) && tr.mode != 0]
@@ -469,7 +485,7 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector) where {R}
         end
         xsection = tr.data.xsection
         xsection isa UserDefined && throw(ArgumentError("user-supplied cross-sections are not supported"))
-        evaluate!(view(σ, :, j), xsection, atoms, tr, ν, pseudo[j] ? 1 : 0, b)
+        evaluate!(view(σ, :, j), xsection, atoms, tr, ν, pseudo[j] ? 1 : 0, b, program)
     end
     rayleigh = zeros(T, length(ν), 3)
     for (ij, fr) in enumerate(ν)
@@ -565,7 +581,7 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
     bn = K.BN
     gf = fit(T)
     # named, so that the calls that take it at every point of the loop below are not dispatched at run time
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     (; abso, emis, scat) = c
     for i in eachindex(points)
         abso[i] = ne * thomson

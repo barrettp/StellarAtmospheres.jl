@@ -70,7 +70,7 @@ end
 const VO_MOLECULE = 30                     # its Tsuji index
 
 # the coefficients of a molecule, or nothing; TLUSTY takes for VO the row of CrO, the one below
-coefficients(::Tlusty208, t::IrwinTable, tsuji::Integer) = get(t.molecule, tsuji, nothing)
+coefficients(::Tlusty, t::IrwinTable, tsuji::Integer) = get(t.molecule, tsuji, nothing)
 function coefficients(::Corrected, t::IrwinTable, tsuji::Integer)
     tsuji == VO_MOLECULE && haskey(t.molecule, tsuji) && IRWIN_ROWS[tsuji] <= length(t.rows) && return t.rows[IRWIN_ROWS[tsuji]]
     get(t.molecule, tsuji, nothing)

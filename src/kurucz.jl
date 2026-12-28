@@ -61,7 +61,7 @@ Base.read(path::AbstractString, ::Type{Kurucz}) = open(io -> read(io, Kurucz), p
 
 # the first depth that is taken: a slash too many in the format of INKUR skips the outermost one
 surface(::Corrected) = 1
-surface(::Tlusty208) = 2
+surface(::Tlusty) = 2
 
 """
     Model(kurucz, spec, atoms; bergfc = 1, popzero = 1e-20, kw...) -> Model

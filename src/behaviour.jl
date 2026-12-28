@@ -1,17 +1,35 @@
-# Where TLUSTY 208 departs from what it evidently means to compute, the code can do either. Which one is a setting of
-# its own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the
-# Fortran program choose `Tlusty208()`. The methods that differ are in the files that use them: `select` and
-# `differentiate` (partition.jl), `rescale` (atoms.jl), `edge` (opacity.jl), `displace` (convection.jl), `foresee`
+# Where TLUSTY departs from what it evidently means to compute, the code can do either. Which one is a setting of its
+# own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the Fortran
+# programs choose `Tlusty302()` or `Tlusty208()`. The methods that differ are in the files that use them: `select` and
+# `differentiate` (partition.jl), `rescale` and `carry` (atoms.jl), `completes` (populations.jl), `edge`, `reaches` and
+# `repeated` (opacity.jl), `retains` (ltegrey.jl), `extent` (profiles.jl), `displace` (convection.jl), `foresee`
 # (disk.jl) and `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
-# `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and `mute`
-# (table.jl), and `store`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and
+# `mute` (table.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
 
-What the code does where TLUSTY 208 departs from its evident intention: [`Tlusty208`](@ref) or [`Corrected`](@ref).
+What the code does where TLUSTY departs from its evident intention: [`Tlusty302`](@ref), [`Tlusty208`](@ref) or
+[`Corrected`](@ref).
 """
 abstract type Behaviour end
+
+"""
+    Tlusty <: Behaviour
+
+The behaviour of TLUSTY itself. A slip that 3.02 and 208 both have has its method for `Tlusty`; one that 3.02 fixed or
+removed has it for [`Tlusty208`](@ref) alone.
+"""
+abstract type Tlusty <: Behaviour end
+
+"""
+    Tlusty302()
+
+Reproduce TLUSTY 3.02 as released, slips included, and for spectra SYNSPEC 2.01. The move from 208 is not complete: see
+the slip table of the documentation for what is not yet reproduced.
+"""
+struct Tlusty302 <: Tlusty end
 
 """
     Tlusty208()
@@ -70,7 +88,7 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - out of LTE with molecules, the Rybicki scheme keeps the mean mass of the molecules of the model that it starts from,
   which it solves before it switches particle conservation off.
 """
-struct Tlusty208 <: Behaviour end
+struct Tlusty208 <: Tlusty end
 
 """
     Corrected()
@@ -126,32 +144,36 @@ function behaviour(f, b::Behaviour)
     end
 end
 
-"The value of `x` after TLUSTY has kept it in a single-precision array; unchanged if the behaviour is `Corrected()`."
+"The value of `x` after TLUSTY 208 has kept it in a single-precision array that 3.02 has in double precision."
 store(::Tlusty208, x::Real) = degrade(x)
-store(::Corrected, x::Real) = x
+store(::Behaviour, x::Real) = x
+
+"The value of `x` where TLUSTY writes it as a single-precision literal."
+spell(::Tlusty, x::Real) = degrade(x)
+spell(::Behaviour, x::Real) = x
 
 # Whether the first point of the grid is linearized for a continuum of an opacity-sampling grid with the linearized
 # points `points`: INIFRC counts from a point of each level that it has not set there
-takes(::Tlusty208, points::AbstractUnitRange) = last(points) >= 100 || (first(points) == 0 && !isempty(points))
+takes(::Tlusty, points::AbstractUnitRange) = last(points) >= 100 || (first(points) == 0 && !isempty(points))
 takes(::Corrected, points::AbstractUnitRange) = false
 
 "The binding energy `E` in units of kT, given `b` = 1/kT, as used for the states of the merged level of hydrogen."
-reckon(::Tlusty208, E::Real, b::Real) = E / b
+reckon(::Tlusty, E::Real, b::Real) = E / b
 reckon(::Corrected, E::Real, b::Real) = E * b
 
 "How much of the excitation `q` into the merged level of hydrogen is added to the ionization as well."
-recount(::Tlusty208, q::Real) = q
+recount(::Tlusty, q::Real) = q
 recount(::Corrected, q::Real) = zero(q)
 
 "The states that the rate into an averaged He I level of principal quantum number `n` is taken from, for `from`."
-redirect(::Tlusty208, from, n::Integer) = n == 2 ? (1,) : from
+redirect(::Tlusty, from, n::Integer) = n == 2 ? (1,) : from
 redirect(::Corrected, from, n::Integer) = from
 
 "The square of the charge that binds the upper levels of an ion whose outer electron sees the charge `z`."
-attract(::Tlusty208, z::Integer) = 1
+attract(::Tlusty, z::Integer) = 1
 attract(::Corrected, z::Integer) = z^2
 
 "The least Gaunt factor `ḡ` of a line with collision code 0."
 admit(::Corrected, ḡ::Real) = ḡ
-admit(::Tlusty208, ::Real) =
+admit(::Tlusty, ::Real) =
     throw(ArgumentError("TLUSTY 208 gives no upward rate to a line with collision code 0, which is not reproduced"))

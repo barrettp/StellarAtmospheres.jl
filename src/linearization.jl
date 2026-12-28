@@ -55,7 +55,7 @@ const DIFFERENCE_STEP = 1.01                     # factor of the argument of the
 # the frequency that goes with the k-th linearized mean intensity where BRTE compares intensities: TLUSTY takes the
 # k-th frequency of the whole grid instead of that of the point
 pick(::Corrected, ν, points) = ν[points]
-pick(::Tlusty208, ν, points) = ν[eachindex(points)]
+pick(::Tlusty, ν, points) = ν[eachindex(points)]
 
 # A derivative that TLUSTY, built to keep local variables, leaves out because a variable that it needs has no value
 # yet: BHE and BHED never set the switches GN and GP of their density columns (the radiative force at the surface, and
@@ -63,24 +63,24 @@ pick(::Tlusty208, ν, points) = ν[eachindex(points)]
 # the place NZD of the height only after its surface row,
 # which therefore lacks that column in the first iteration, and RHSGEN, which computes the right-hand side of an iteration
 # that reuses a matrix, never sets the height of the radiative force at the surface of a disk.
-keep(::Corrected, x) = x
+keep(::Behaviour, x) = x
 keep(::Tlusty208, x) = zero(x)
 
 # The column mass that decides which law of the viscosity holds for the fraction of the energy released above the point
 # `mid` halfway to the point `m`: VISINI takes the law of the point.
-decide(::Corrected, m, mid) = mid
+decide(::Behaviour, m, mid) = mid
 decide(::Tlusty208, m, mid) = m
 
 # The derivative of the column of `overlie` where the surface is at or below the height of the radiative force: BHED takes
 # the value of the function there in place of its derivative, which is -1.
-incline(::Corrected, F) = -one(F)
+incline(::Behaviour, F) = -one(F)
 incline(::Tlusty208, F) = F
 
 # The depth down to which the heights of `elevate` are replaced, given those at which they fail to increase, from the
 # central plane up: the first of these. PZEVLD goes on to the last depth before the next one, and to the surface if
 # there is none.
 divert(::Corrected, failures) = isempty(failures) ? 0 : first(failures)
-function divert(::Tlusty208, failures)
+function divert(::Tlusty, failures)
     isempty(failures) && return 0
     length(failures) == 1 ? 1 : failures[2] + 1
 end
@@ -134,7 +134,7 @@ function elevate(disk::Disk, model::Model, e, g, J, fK, wmm::AbstractVector; ite
         for k in axes(g, 1)
             force += g[k, d] * (fK[k, d] * J[k, d] - fK[k, d-1] * J[k, d-1])
         end
-        half[d] = (P[d] - P[d-1] + store(behaviour(), K.PCK) * force) / (m[d] - m[d-1]) / weigh(disk)
+        half[d] = (P[d] - P[d-1] + spell(behaviour(), K.PCK) * force) / (m[d] - m[d-1]) / weigh(disk)
     end
     # the heights at the points whose means with those above and below are these, from the central plane up
     for d in nd-1:-1:1

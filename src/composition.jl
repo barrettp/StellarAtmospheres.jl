@@ -26,7 +26,7 @@ Base.copy(s::Composition) =
 
 # whether the mean mass follows the molecules: TLUSTY leaves that of the atoms with the Rybicki scheme (`ifryb > 0`)
 conserves(::Corrected, rybicki) = true
-conserves(::Tlusty208, rybicki) = rybicki === nothing
+conserves(::Tlusty, rybicki) = rybicki === nothing
 
 # the neutrals that the opacity of the iterations takes: without molecules it takes none
 scatterers(s::Composition) = s.abund.molecules ? s.neutrals : nothing
@@ -88,7 +88,7 @@ function spectators(atoms::Atoms, c::Abundances, id::Integer, T::Real, ne::Real,
 end
 
 # the neutral hydrogen and helium per reference atom
-unbound(::Tlusty208, c::Abundances, id::Integer, T::Real, ne::Real) =
+unbound(::Tlusty, c::Abundances, id::Integer, T::Real, ne::Real) =
     (c.nominal[1, id], length(c) > 1 ? c.nominal[2, id] : 0.0)
 function unbound(::Corrected, c::Abundances, id::Integer, T::Real, ne::Real)
     rr = last(ionize(c, id, T, ne))

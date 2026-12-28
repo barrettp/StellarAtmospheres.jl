@@ -1989,6 +1989,41 @@ end
     end
 end
 
+@testset "TLUSTY 3.02" begin
+    S = StellarAtmospheres
+    @testset "switches" begin
+        @test S.retains(Tlusty302(), :rosseland) && !S.retains(Tlusty302(), :standard)
+        @test !S.retains(Tlusty208(), :rosseland) && !S.retains(Corrected(), :rosseland)
+        @test S.extent(Tlusty302(), 2, 1.0, 1) == 0 && S.extent(Tlusty208(), 2, 1.0, 1) == 2.5
+        @test S.carry(Tlusty302(), 3.0) == 1 && S.carry(Tlusty208(), 3.0) == 3
+        @test S.reaches(Tlusty302(), S.Structure, 9.0, 1.0) && !S.reaches(Tlusty302(), S.Structure, 11.0, 1.0)
+        @test S.reaches(Tlusty302(), S.Synthesis, 11.0, 1.0) && S.reaches(Tlusty208(), S.Structure, 11.0, 1.0)
+        @test S.reaches(Corrected(), S.Structure, 11.0, 1.0)
+        @test S.repeated(Tlusty302(), S.Structure, 0.9) == 0.9 && S.repeated(Tlusty302(), S.Synthesis, 0.9) == 1
+        @test !S.completes(Tlusty302()) && S.completes(Tlusty208()) && S.completes(Corrected())
+        @test S.spell(Tlusty302(), 4 / 3) == Float32(4 / 3) && S.store(Tlusty302(), 4 / 3) == 4 / 3
+    end
+    # the H-He O star of TLUSTY's test cases, by 3.02 as released: its LTE-grey start and converged LTE model
+    @testset "hhe35lt" begin
+        dir = joinpath(@__DIR__, "reference302", "hhe")
+        close(m, r, tol) = all(isapprox.(m, r; rtol = tol))
+        behaviour(Tlusty302()) do
+            spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+            a = assemble(spec; dir = REF, kw...)
+            freq = sample(spec, a; kw...)
+            abund = compose(spec; dir = REF, kw...)
+            m, r = solve(spec, a, abund, freq; kw...), read(joinpath(dir, "grey.7"), Model)
+            @test all(close(getfield(m, k), getfield(r, k), 5e-6) for k in (:dm, :temp, :elec, :dens))
+            @test close(m.popul, r.popul, 1e-5)
+            c, r = converge(Feautrier(), spec, a, abund, freq; kw...), read(joinpath(dir, "hhe35lt.7"), Model)
+            @test c.converged
+            @test all(close(getfield(c.model, k), getfield(r, k), 5e-4) for k in (:dm, :temp, :elec, :dens))
+            @test close(c.model.popul, r.popul, 1e-2)
+            @test_throws ArgumentError solve(spec, a, abund, freq; kw..., greynd = 100)
+        end
+    end
+end
+
 @testset "Convergence" begin
     spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
     a = assemble(spec; dir = REF, kw...)

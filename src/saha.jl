@@ -93,7 +93,7 @@ const BOLTZMANN_INVERSE = 11605.0                                # K per eV, as 
 
 # the cutoff quantum number over (T / ne)^(1/4)
 delimit(::Behaviour) = HM_XMAX
-delimit(::Tlusty208) = SYNSPEC_XMAX
+delimit(::Tlusty) = SYNSPEC_XMAX
 
 const SPECTRAL_STAGES = 9                                        # that Synspec counts for an element (MION0)
 

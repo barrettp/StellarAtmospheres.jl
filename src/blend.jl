@@ -39,7 +39,7 @@ end
 # the Voigt function of a spectrum: that of TLUSTY, or Kurucz's as Synspec has it
 convolve(::Behaviour, v::Real, a::Real) = convolve(v, a)
 
-function convolve(::Tlusty208, v::Real, a::Real)
+function convolve(::Tlusty, v::Real, a::Real)
     small, middle, sum_limit = degrade(0.2), degrade(1.4), degrade(3.2)
     table(v) = VOIGT_TABLE[floor(Int, v * VOIGT_STEPS + 1.5)]
     if a < small
@@ -67,23 +67,23 @@ end
 # the Doppler width of a line of an element of atomic weight A, over its frequency
 doppler(::Behaviour, T::Real, A::Real, vturb::Real) =
     sqrt(2 * constants().BOLTZMANN * T / (A * ATOMIC_MASS) + (vturb * 1.0e5)^2) / constants().LIGHT_CGS
-doppler(::Tlusty208, T::Real, A::Real, vturb::Real) =
+doppler(::Tlusty, T::Real, A::Real, vturb::Real) =
     INVERSE_LIGHT * sqrt(TWICE_BOLTZMANN_AMU * T / A + (vturb * 1.0e5)^2)
 
 damping(::Behaviour, Γ::Real, Δν::Real) = Γ / (4π * Δν)
-damping(::Tlusty208, Γ::Real, Δν::Real) = Γ * INVERSE_FOURPI / Δν
+damping(::Tlusty, Γ::Real, Δν::Real) = Γ * INVERSE_FOURPI / Δν
 
 # neutral hydrogen from its number over the partition function, for a model without explicit hydrogen; Synspec takes the
 # number over the partition function itself
 statistical(::Behaviour) = 2
-statistical(::Tlusty208) = 1
+statistical(::Tlusty) = 1
 
 # the stimulated emission and the Planck function at the frequency ν, in the units of the opacity of the continuum
 stimulated(ν::Real, T::Real) = -expm1(-constants().HK * ν / T)
 thermalemission(ν::Real, T::Real) = constants().BN * (ν * 1.0e-15)^3 / expm1(constants().HK * ν / T)
 
 # the neutral hydrogen atoms of a gas with molecules; Synspec takes all its particles but protons for them
-neutral(::Tlusty208, gas::Gas, id::Integer, protons::Real) = gas.nuclei[id] - protons
+neutral(::Tlusty, gas::Gas, id::Integer, protons::Real) = gas.nuclei[id] - protons
 neutral(::Corrected, gas::Gas, id::Integer, protons::Real) = gas.hydrogen[id]
 
 # What the lines need of the gas at each depth: the atoms of each stage over their partition functions, and the
@@ -309,7 +309,7 @@ function synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, λ::Abstra
     ν = constants().LIGHT ./ λ
     gas = equilibrate(spec, model; molecules, gas, kw...)
     kw = (; kw..., molecules, gas)
-    χ, η, σ = absorb(spec, atoms, adapt!(behaviour(), tabulate(atoms, ν), atoms; kw...), model; kw...)
+    χ, η, σ = absorb(spec, atoms, adapt!(behaviour(), tabulate(atoms, ν; program = Synthesis), atoms; kw...), model; kw...)
     absorb!(χ, η, λ, lines, spec, atoms, model; kw...)
     molecular = select(bands, spec, atoms, model, λ; kw...)
     isempty(molecular) || absorb!(χ, η, λ, molecular, spec, atoms, model; kw...)
@@ -328,7 +328,7 @@ synthesize(spec::Spec{T,<:Star}, atoms::Atoms, model::Model, grid::SpectralGrid;
 synthesize(::Behaviour, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGrid; kw...) =
     synthesize(spec, atoms, model, grid.λ, grid.lines; kw...)
 
-function synthesize(::Tlusty208, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGrid; nμ::Integer = 3,
+function synthesize(::Tlusty, spec::Spec, atoms::Atoms, model::Model, grid::SpectralGrid; nμ::Integer = 3,
                     strength::Real = 1.0e-4, vturb::Real = 2.0, ionizedhelium::Bool = false, cutoff::Real = 10.0,
                     bands = nothing, molecules::Bool = false, gas::Union{Nothing,Gas} = nothing, kw...)
     kept = [listed(l.line, ionizedhelium) for l in grid.lines]
@@ -345,7 +345,7 @@ function synthesize(::Tlusty208, spec::Spec, atoms::Atoms, model::Model, grid::S
     middle = (grid.λ[1] + grid.λ[end]) / 20                  # nm
     for (points, members) in zip(grid.intervals, grid.members)
         ends = [ν[first(points)], ν[last(points)]]
-        χ, η, σ = absorb(spec, atoms, adapt!(Tlusty208(), tabulate(atoms, ends), atoms; kw...), model; kw...)
+        χ, η, σ = absorb(spec, atoms, adapt!(Tlusty208(), tabulate(atoms, ends; program = Synthesis), atoms; kw...), model; kw...)
         χₕ, ηₕ = zeros(length(points), length(model.dm)), zeros(length(points), length(model.dm))
         for h in stark
             blend!(χₕ, ηₕ, view(grid.λ, points), h)

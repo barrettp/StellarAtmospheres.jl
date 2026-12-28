@@ -152,7 +152,7 @@ function select(lines::MolecularLineList{R}, spec::Spec{<:Real,<:Star}, atoms::A
     K = constants()
 
     ν = [K.LIGHT / first, K.LIGHT / last]
-    χ, _, σ = absorb(spec, atoms, dissolve!(tabulate(atoms, ν), atoms; kw...), model; kw..., gas)
+    χ, _, σ = absorb(spec, atoms, dissolve!(tabulate(atoms, ν; program = Synthesis), atoms; kw...), model; kw..., gas)
     continuum = min(χ[1, depth] - σ[1, depth], χ[2, depth] - σ[2, depth])
 
     T = model.temp[depth]
@@ -182,7 +182,7 @@ select(lines::AbstractVector{<:SelectedMolecularLine}, spec::Spec{<:Real,<:Star}
        λ::AbstractVector{<:Real}; kw...) = lines
 
 anchor(::Behaviour, line::MolecularLine, first::Real) = line.λ
-anchor(::Tlusty208, line::MolecularLine, first::Real) = first
+anchor(::Tlusty, line::MolecularLine, first::Real) = first
 
 # MOLSET finds the point nearest to a molecular line one point at a time, INISET that to an atomic line two at a time
 pace(::SelectedMolecularLine) = 1

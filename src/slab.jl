@@ -22,11 +22,11 @@ const ISOTROPIC_EDDINGTON = 1 / 3                # K/J of an isotropic radiation
 # The Eddington factor H/J at the surface enters the temperature as 1/√3 of a ratio γH. TLUSTY has 0.57735 for 1/√3 in
 # the radiation pressure and the temperature, and 0.57753, a misprint, where it computes γH from the flux.
 project(::Tlusty208) = (; pressure = 0.57735, temperature = degrade(0.57735), flux = 0.57753)
-project(::Corrected) = (; pressure = 1 / sqrt(3), temperature = 1 / sqrt(3), flux = 1 / sqrt(3))
+project(::Behaviour) = (; pressure = 1 / sqrt(3), temperature = 1 / sqrt(3), flux = 1 / sqrt(3))
 
 # whether a given disk temperature holds, leaving no temperature correction: TLUSTY corrects the temperatures anyway,
 # which ends in not-a-numbers
-hold(::Corrected, Tdisk::Real) = Tdisk > 0
+hold(::Behaviour, Tdisk::Real) = Tdisk > 0
 hold(::Tlusty208, Tdisk::Real) = false
 
 # the complementary error function, by the rational approximation of TLUSTY's ERFCX

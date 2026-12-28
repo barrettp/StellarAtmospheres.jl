@@ -45,7 +45,7 @@ function Base.read(dir::AbstractString, ::Type{ExomolTable})
 end
 
 # Synspec takes the line of the file for the whole kelvins of the temperature
-function lookup(::Tlusty208, T::Vector{Float64}, U::Vector{Float64}, t::Real)
+function lookup(::Tlusty, T::Vector{Float64}, U::Vector{Float64}, t::Real)
     k = searchsortedlast(T, floor(t))
     k == 0 ? 0.0 : U[k]
 end

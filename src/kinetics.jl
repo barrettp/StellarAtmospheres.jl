@@ -174,7 +174,7 @@ excluded(s::Kinetics, n::Integer, d::Integer) = s.zeroed[n, d]
 # gives one only to the levels of atoms none of whose levels are lumped (IIEXP > 0); in the others the sums of the
 # approximate lambda operator are all that is left of the equation, which is then nearly singular.
 ispinned(::Corrected, atoms::Atoms, members) = true
-function ispinned(::Tlusty208, atoms::Atoms, members)
+function ispinned(::Tlusty, atoms::Atoms, members)
     atom(level) = atoms.ions[level.ion].atom
     own = atom(atoms.levels[first(members)])
     !any(l -> l.group < SHARED_GROUP && atom(l) == own, atoms.levels)

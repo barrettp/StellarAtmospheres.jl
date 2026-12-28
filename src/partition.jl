@@ -56,13 +56,13 @@ const SCANDIUM, CALCIUM = 21, 20
 
 # the table that the standard evaluation reads for an ion; `PARTF` of TLUSTY reads that of Ca III for Sc II
 select(::Corrected, atom::Integer, stage::Integer) = PARTITIONS[atom].stages[stage]
-select(::Tlusty208, atom::Integer, stage::Integer) =
+select(::Tlusty, atom::Integer, stage::Integer) =
     atom == SCANDIUM && stage == 2 ? PARTITIONS[CALCIUM].stages[3] : PARTITIONS[atom].stages[stage]
 
 # the temperature derivative of an Irwin partition function `u`, from `dulog` = d ln u / d ln T; `PARTF` of TLUSTY
 # leaves it zero, since it tests `dut`, which it has just set to zero, in place of `du0`
 differentiate(::Corrected, u::Real, dulog::Real, T::Real) = u * dulog / T
-differentiate(::Tlusty208, u::Real, dulog::Real, T::Real) = zero(u * dulog / T)
+differentiate(::Tlusty, u::Real, dulog::Real, T::Real) = zero(u * dulog / T)
 
 """
     partition(atom, stage, T, ne, xmax; irwin = false) -> (u, dudT, dudne)

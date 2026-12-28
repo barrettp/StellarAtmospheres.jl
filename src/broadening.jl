@@ -74,7 +74,7 @@ segment(x::AbstractVector, v::Real) = min(searchsortedfirst(view(x, 2:length(x))
 # The value at x from those at x₁ and x₂. INTHYD fits a parabola through three points but sets two: the third is zero in
 # x and in y, which interpolates y/x linearly in place of y
 interpolate(::Corrected, x₁::Real, y₁::Real, x₂::Real, y₂::Real, x::Real) = y₁ + (y₂ - y₁) * (x - x₁) / (x₂ - x₁)
-interpolate(::Tlusty208, x₁::Real, y₁::Real, x₂::Real, y₂::Real, x::Real) =
+interpolate(::Tlusty, x₁::Real, y₁::Real, x₂::Real, y₂::Real, x::Real) =
     x * (y₁ / x₁ * (x₂ - x) + y₂ / x₂ * (x - x₁)) / (x₂ - x₁)
 
 # the logarithm of the profile at the wavelength i of the table, for the logarithms lt of the temperature and le of the

@@ -2,7 +2,7 @@
 
 # the population n of the lower level of a continuum that ionizes to a level of occupation probability w. The rate
 # matrix multiplies the upward rates by w, which TLUSTY leaves out of their derivatives.
-crowd(::Corrected, n, w) = n * w
+crowd(::Behaviour, n, w) = n * w
 crowd(::Tlusty208, n, w) = n
 
 # what the rates of the transitions at depth `id` need: the populations that absorb and emit in each continuum and in

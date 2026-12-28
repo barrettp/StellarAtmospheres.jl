@@ -67,7 +67,7 @@ end
 
 # The opacity distribution function at the points ν of the superline: the cross-sections σ of the mesh in increasing
 # order, each over the width of its point, from the highest frequency of the line down.
-function distribute(::Corrected, ν::AbstractVector, mesh::AbstractVector, σ::AbstractVector)
+function distribute(::Behaviour, ν::AbstractVector, mesh::AbstractVector, σ::AbstractVector)
     N = length(mesh)
     width(i) = (mesh[max(i - 1, 1)] - mesh[min(i + 1, N)]) / 2
     order = sortperm(σ)

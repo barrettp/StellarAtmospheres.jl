@@ -63,15 +63,15 @@ end
 
 # the relative change of all pressures, summed, that ends the iterations; TLUSTY stops far from the solution, as each
 # step is only half of the Newton step
-tolerance(::Tlusty208, ::Structure) = degrade(0.001)
-tolerance(::Tlusty208, ::Synthesis) = degrade(1.0e-5)
+tolerance(::Tlusty, ::Structure) = degrade(0.001)
+tolerance(::Tlusty, ::Synthesis) = degrade(1.0e-5)
 tolerance(::Corrected, ::Program) = 1e-10
 
 # the helium atoms per hydrogen atom in the first guess of the pressure of hydrogen, which stands for all other elements.
 # Synspec takes helium alone, but its gas has the others too
 helium(::Behaviour, ::Structure, c::Abundances, k::Integer) = c.ytot[k] - 1
 helium(::Behaviour, p::Synthesis, c::Abundances, k::Integer) = sum(view(p.abundances, 2:EQUILIBRIUM_ELEMENTS))
-helium(::Tlusty208, p::Synthesis, c::Abundances, k::Integer) = p.abundances[2] / p.abundances[1]
+helium(::Tlusty, p::Synthesis, c::Abundances, k::Integer) = p.abundances[2] / p.abundances[1]
 
 """
     Mixture
@@ -100,35 +100,35 @@ end
 Base.show(io::IO, m::Mixture) = print(io, "Mixture(elec = ", m.elec, ", dens = ", m.dens, ")")
 
 # TLUSTY takes the abundances and the helium of one depth for all, those of its first call, which is at the surface
-composition(::Tlusty208, id::Integer) = 1
+composition(::Tlusty, id::Integer) = 1
 composition(::Corrected, id::Integer) = id
 
 # TLUSTY starts from the pressures of its last call, which are those of `pressures`; without them it starts from nothing
-initialize!(::Tlusty208, P, fictitious) = fill!(P, FICTITIOUS_FLOOR)
+initialize!(::Tlusty, P, fictitious) = fill!(P, FICTITIOUS_FLOOR)
 initialize!(::Corrected, P, fictitious) = P .= max.(fictitious, FICTITIOUS_FLOOR)
 
 # the mass in the translational partition function of the electron; TLUSTY leaves the mass of the last element there,
 # which is uranium
-electronmass(::Tlusty208) = ELEMENTS[EQUILIBRIUM_ELEMENTS].weight
+electronmass(::Tlusty) = ELEMENTS[EQUILIBRIUM_ELEMENTS].weight
 electronmass(::Corrected) = ELECTRON_MASS
 
 # TLUSTY counts a doubly ionized atom as one charge, and so does Synspec
-multiplicity(::Tlusty208) = 1
+multiplicity(::Tlusty) = 1
 multiplicity(::Corrected) = 2
 
 # What the positive molecular ions, of the pressure p, add to the square of the electron pressure. TLUSTY drops them (it
 # sums their pressure, SPNPLU, and does not use it); Synspec adds the pressure without the electron pressure
-cationic(::Tlusty208, ::Structure, p::Real, pe::Real) = 0.0
-cationic(::Tlusty208, ::Synthesis, p::Real, pe::Real) = p
+cationic(::Tlusty, ::Structure, p::Real, pe::Real) = 0.0
+cationic(::Tlusty, ::Synthesis, p::Real, pe::Real) = p
 cationic(::Corrected, ::Program, p::Real, pe::Real) = p * pe
 
 # TLUSTY leaves the doubly ionized atoms out of the particles, the mass, the energy and the entropy (ANION2, which
 # nothing reads)
-counts(::Tlusty208) = false
+counts(::Tlusty) = false
 counts(::Corrected) = true
 
 # the term of the internal degrees of freedom in the entropy of one particle; TLUSTY multiplies d ln u / d ln T by k T²
-internal(::Tlusty208, dulog::Real, T::Real) = constants().BOLTZMANN * T * T * dulog
+internal(::Tlusty, dulog::Real, T::Real) = constants().BOLTZMANN * T * T * dulog
 internal(::Corrected, dulog::Real, T::Real) = dulog
 
 # the fictitious pressure of hydrogen (atoms, molecules and protons together) from the gas pressure, with helium `heh`
@@ -161,7 +161,7 @@ end
 # `pg`, from the guesses in `P` and `pe`; `partial` receives the pressures of the molecules
 function russell!(P, partial::AbstractVector, table::MoleculeTable, c::Abundances, irwin::IrwinTable, xkp, xk2,
                   program::Program, k::Integer, T::Real, pg::Real, pe::Real, fresh::Bool)
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     θ = RUSSELL_THETA / T
     tk = 1 / (T * RUSSELL_BOLTZMANN)
     logk = [evalpoly(θ, m.coef) for m in table.molecules]
@@ -233,7 +233,7 @@ concentration(p::Synthesis, c::Abundances, i::Integer, k::Integer) = p.abundance
 # density of a species of mass `m` in hydrogen masses, `u` its partition function and `dulog` d ln u / d ln T
 function accrue(sums::NTuple{3,Float64}, nuclei::Real, lnkT::Real, n::Real, m::Real, u::Real, dulog::Real, T::Real)
     particles, entropy, mass = sums
-    s = lnkT - log(n) + log(u) + 1.5 * log(m) + ENTROPY_CONSTANT + internal(behaviour()::Union{Corrected,Tlusty208}, dulog, T)
+    s = lnkT - log(n) + log(u) + 1.5 * log(m) + ENTROPY_CONSTANT + internal(behaviour()::Union{Corrected,Tlusty302,Tlusty208}, dulog, T)
     (particles + n / nuclei, entropy + s * n, mass + n * m)
 end
 
@@ -257,7 +257,7 @@ function associate(c::Abundances, id::Integer, T::Real, N::Real, ne::Real;
     pressures === nothing || length(pressures) == EQUILIBRIUM_ELEMENTS ||
         throw(DimensionMismatch("pressures must have $EQUILIBRIUM_ELEMENTS elements"))
     K = constants()
-    b = behaviour()::Union{Corrected,Tlusty208}
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     tk = 1 / (T * K.BOLTZMANN)
     P = zero(MVector{EQUILIBRIUM_ELEMENTS,Float64})
     fresh = pressures === nothing || iszero(pressures)
@@ -361,7 +361,7 @@ function restore!(c::Abundances, id::Integer)
     c.wmm[id] = c.wmy[id] * constants().HMASS / c.ytot[id]
     revert!(behaviour(), c, id)
 end
-revert!(::Tlusty208, c::Abundances, id::Integer) = c
+revert!(::Tlusty, c::Abundances, id::Integer) = c
 function revert!(::Corrected, c::Abundances, id::Integer)
     c.abundance[:, id] .= view(c.nominal, :, id)
     c

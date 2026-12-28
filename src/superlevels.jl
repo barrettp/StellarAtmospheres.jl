@@ -25,7 +25,7 @@ const IRON_GAMMA = degrade(0.05)               # Γ of that formula, and the nor
 const IRON_GAUNT = 0.25                        # the least Gaunt factor of the strengths from the lines
 
 # the arithmetic of the arrays of TLUSTY, which are single precision (VDOP, AGAM, SIG0 and SIGFE)
-single(::Tlusty208) = Float32
+single(::Tlusty) = Float32
 single(::Corrected) = Float64
 
 # the ionization limit of an ion of the iron group, in cm⁻¹
@@ -230,7 +230,7 @@ end
 # The lines add to the strength of the pair (even, odd) of superlevels only, the first index being the even one. TLUSTY
 # takes the strength of the pair (lower, upper) in the order of energy, so that where an odd superlevel is below an even
 # one it leaves them out.
-reflect(::Tlusty208, omes::AbstractMatrix, i::Integer, j::Integer) = omes[i, j]
+reflect(::Tlusty, omes::AbstractMatrix, i::Integer, j::Integer) = omes[i, j]
 reflect(::Corrected, omes::AbstractMatrix, i::Integer, j::Integer) = omes[min(i, j), max(i, j)]
 
 # the collision strengths of every pair of levels of the list, the same for all (LEVCD): 8.63e-6 Γ exp(-ΔE/kTeff) / √Teff,
