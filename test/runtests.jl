@@ -1294,6 +1294,23 @@ end
                   for (k, ij, id, φ) in S)
         @test all(k -> issorted(stored(fixed, k)[1:end-1, 35]), superlines)     # a distribution function
     end
+    # on a grid of opacity sampling a merged superline is summed at the points themselves, and the neutrals dissolve its
+    # upper levels as they do elsewhere
+    @testset "sampled superlines" begin
+        S = StellarAtmospheres
+        k = findfirst(t -> S.isline(t) && t.data.superline !== nothing, a.transitions)
+        ν = freq.ν[freq.range[k]]
+        popul = copy(model.popul)
+        popul[a.ions[1].nfirst, :] .= 1e18           # H I
+        crowded = Model(model, popul)
+        φ(b, m) = behaviour(b) do
+            run = S.prepare(spec, abund, m; ξ = 0.0, bergfc = 1.0)
+            S.shape(S.Sampled(Int[], Int[], 0.0, 0.0, 0.0), a.transitions[k].data.superline, a, k, ν, run)
+        end
+        thin, dense = φ(Tlusty302(), model), φ(Tlusty302(), crowded)
+        @test size(dense) == (length(ν), nd) && all(dense .<= thin) && sum(dense) < 0.99 * sum(thin)
+        @test φ(Tlusty208(), crowded) == φ(Tlusty208(), model)
+    end
     @testset "line selection" begin
         expected(i0, i1) = i0 == 0 ? (1:0) : Int(i0):Int(i1)
         selected, kept = select(Feautrier(), spec, a, model, freq, profiles; kw...)
