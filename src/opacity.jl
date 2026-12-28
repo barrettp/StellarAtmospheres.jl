@@ -709,10 +709,7 @@ function detach!(a::AbstractVector, e::AbstractVector, ion::IonLevels, table::Cr
 end
 
 # The extinction that the means of OPACF0 take. That of `sweep!` has no scattering but Thomson's, as TLUSTY 208 had it
-function extinguish!(::Behaviour, c::Continuum, ne::Real)
-    c.abso .+= c.scat .- ne * constants().THOMSON
-    c
-end
+extinguish!(::Behaviour, c::Continuum, ne::Real) = (c.abso .+= c.scat .- ne * constants().THOMSON; c)
 extinguish!(::Tlusty208, c::Continuum, ne::Real) = c
 
 """
