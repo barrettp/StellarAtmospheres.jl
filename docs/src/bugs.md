@@ -11,7 +11,7 @@ not been measured with them.
 
 `Tlusty302()` does what the left column says, as far as the port goes: the H-He LTE-grey model of 35000 K then agrees
 with TLUSTY 3.02 to 5e-6, and the converged LTE model to 0.02% in density and 0.5% in the populations. Cooler grey models
-differ more, by 0.6% in density at 10000 K, for a reason not yet found. It does not yet have the changes of 3.02 to the
+differ more, by 0.7% in density at 10000 K, for a reason not yet found. It does not yet have the changes of 3.02 to the
 Rayleigh scattering of a model with a table and to the collisional rates, nor those of SYNSPEC 2.01 to the He II lines and
 to H₂-H absorption.
 
