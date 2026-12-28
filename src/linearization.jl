@@ -505,7 +505,7 @@ function constrain!(M::BlockTridiagonal, b, d, p, atoms::Atoms, abund::Abundance
     charge_row = number + ELECTRON_ROW
     temp = number + TEMPERATURE_ROW
 
-    _, wnhint = weigh(atoms, ne, T; bergfc)
+    _, wnhint = weigh(atoms, ne, T; bergfc, perturbers = perturb(Structure, atoms, pop))
     _, usum, _, dusumdT, dusumdne = balance(atoms, ne, T, wnhint)
     R = relate(atoms, levels, T, ne, pop)
 

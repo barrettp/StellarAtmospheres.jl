@@ -101,7 +101,7 @@ function shape(::Superline, atoms::Atoms, k::Integer, ν::AbstractVector, run)
     φ = zeros(length(ν), length(run.model.dm))
     for id in axes(φ, 2)
         T, ne = run.model.temp[id], run.model.elec[id]
-        wn, _ = occupy(ne, T; run.bergfc)
+        wn, _ = occupy(ne, T; run.bergfc, perturbers = perturb(Structure, atoms, run.model, id))
         σ = superpose(lower, upper, mesh, T, ne, run.ξ, wn, run.crossover)
         φ[:, id] .= distribute(behaviour(), ν, mesh, σ)
     end

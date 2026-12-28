@@ -87,7 +87,8 @@ function restate(r::Rates, atoms::Atoms, from::Model, to::Model; bergfc::Real)
     for id in eachindex(to.dm)
         factor = map((from, to)) do m
             T, ne = m.temp[id], m.elec[id]
-            sbf, _, g = balance(atoms, ne, T, last(weigh(atoms, ne, T; bergfc)))
+            wnhint = last(weigh(atoms, ne, T; bergfc, perturbers = perturb(Structure, atoms, m, id)))
+            sbf, _, g = balance(atoms, ne, T, wnhint)
             [invert(atoms, t, T, ne, sbf, g) for t in atoms.transitions]
         end
         for k in axes(down, 1)
@@ -449,7 +450,8 @@ end
 # the model with the LTE populations of its temperatures and densities
 function occupy(atoms::Atoms, abund::Abundances, model::Model; bergfc::Real = 1.0, popzero::Real = 1e-20)
     popul = reduce(hcat, [populate(atoms, abund, id, model.elec[id], model.temp[id], model.dens[id] / abund.wmm[id];
-                                   bergfc, popzer = popzero) for id in eachindex(model.dm)])
+                                   bergfc, popzer = popzero,
+                                   perturbers = perturb(Structure, atoms, model, id)) for id in eachindex(model.dm)])
     Model(model.dm, model.temp, model.elec, model.dens; model.totn, model.zd, popul)
 end
 

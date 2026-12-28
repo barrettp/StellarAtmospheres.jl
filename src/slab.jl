@@ -139,13 +139,15 @@ end
 
 function populate!(s::Slab, gas::Medium, id::Integer)
     s.popul[:, id] = populate(gas.atoms, gas.abund, id, s.elec[id], s.temp[id], s.dens[id] / gas.abund.wmm[id];
-                              bergfc = gas.sources.bergfc, popzer = gas.popzero)
+                              bergfc = gas.sources.bergfc, popzer = gas.popzero,
+                              perturbers = perturb(Structure, gas.atoms, view(s.popul, :, id)))
 end
 
 # the Rosseland and Planck opacities per gram of one depth from its populations (OPACF0 and MEANOP)
 function average(gas::Medium, s::Slab, id::Integer)
     T, ne = s.temp[id], s.elec[id]
-    wop, wn = weigh(gas.atoms, ne, T; bergfc = gas.sources.bergfc)
+    wop, wn = weigh(gas.atoms, ne, T; bergfc = gas.sources.bergfc,
+                    perturbers = perturb(Structure, gas.atoms, view(s.popul, :, id)))
     sbf, _, g = balance(gas.atoms, ne, T, wn)
     c = absorb(gas.atoms, gas.table, T, ne, view(s.popul, :, id), wop, wn, g, sbf; gas.sources...)
     κR, κP = average(gas.table.ν, gas.weights, c, T)

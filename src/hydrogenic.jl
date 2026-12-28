@@ -95,10 +95,10 @@ resolved(::Tlusty, ::Type{StarkLines{1}}, levels) = length(levels) - 1
 resolved(::Tlusty, ::Type{StarkLines{2}}, levels) = length(levels)
 
 # the occupation probabilities of the principal quantum numbers (WNSTOR)
-occupations(::Type{StarkLines{1}}, ne::Real, T::Real) = view(occupy(ne, T)[1], 1:ladder(StarkLines{1}))
-function occupations(::Type{StarkLines{2}}, ne::Real, T::Real)
+occupations(::Type{StarkLines{1}}, ne::Real, T::Real; kw...) = view(occupy(ne, T; kw...)[1], 1:ladder(StarkLines{1}))
+function occupations(::Type{StarkLines{2}}, ne::Real, T::Real; kw...)
     a = occupy(ne, T)[2]
-    [occupy(Float64(n), a, ne, 2.0) for n in 1:ladder(StarkLines{2})]
+    [occupy(Float64(n), a, ne, 2.0; kw...) for n in 1:ladder(StarkLines{2})]
 end
 
 # Synspec has no hydrogen lines without explicit hydrogen
@@ -115,7 +115,7 @@ function StarkLines{Z}(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model, ta
     population, occupation = zeros(nmax, nd), zeros(nmax, nd)
     for id in 1:nd
         T, ne = model.temp[id], model.elec[id]
-        occupation[:, id] .= occupations(H, ne, T)
+        occupation[:, id] .= occupations(H, ne, T; program = Synthesis, perturbers = perturb(Synthesis, atoms, model, id))
         present(behaviour(), H, ion) || continue
         next = ion === nothing ? inventory(spec, composed, model, id)[Z][Z+1] : model.popul[ion.nlast+1, id]
         lte = SAHA_PAIR * ne * next / T / sqrt(T)

@@ -115,7 +115,8 @@ end
 # LTE the totals of the level groups shared among their levels as in the model (INILAM)
 function distribute(::Thermal, atoms::Atoms, abund::Abundances, model::Model, ψ, offset, groups, temp, elec, dens;
                     bergfc, popzero)
-    reduce(hcat, [populate(atoms, abund, id, elec[id], temp[id], dens[id] / abund.wmm[id]; bergfc, popzer = popzero)
+    reduce(hcat, [populate(atoms, abund, id, elec[id], temp[id], dens[id] / abund.wmm[id]; bergfc, popzer = popzero,
+                           perturbers = perturb(Structure, atoms, model, id))
                   for id in eachindex(temp)])
 end
 

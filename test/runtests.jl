@@ -2018,7 +2018,34 @@ end
         @test S.statistical(Tlusty302()) == 1 && S.statistical(Corrected()) == 2
         @test S.spell(Tlusty302(), 4 / 3) == Float32(4 / 3) && S.store(Tlusty302(), 4 / 3) == 4 / 3
     end
-    # the H-He O star of TLUSTY's test cases, by 3.02 as released: its LTE-grey start and converged LTE model
+    # the neutrals dissolve the upper levels: WNSTOR's probabilities at two depths of an A star
+    @testset "neutral perturbers" begin
+        rows = filter(!startswith("#"), readlines(joinpath(@__DIR__, "reference302", "hhe", "occupation.txt")))
+        @test length(rows) == 2
+        behaviour(Tlusty302()) do
+            for row in rows
+                ne, T, N, w8, w12, z8 = parse.(Float64, split(row))
+                w, a = occupy(ne, T; perturbers = N)
+                @test [w[8], w[12], occupy(8.0, a, ne, 2.0; perturbers = N)] ≈ [w8, w12, z8] rtol = 1e-6
+                @test occupy(ne, T)[1][12] - w12 > 1e-5w12     # without them
+            end
+        end
+        survive(b, program, z) = S.survive(b, program, 10, z, 1e16)
+        @test survive(Tlusty208(), S.Structure, 1) == 1
+        @test survive(Corrected(), S.Structure, 1) == survive(Corrected(), S.Synthesis, 1)
+        @test survive(Corrected(), S.Structure, 1) < survive(Corrected(), S.Structure, 2) < 1
+        @test survive(Tlusty302(), S.Structure, 1) ≈ survive(Tlusty302(), S.Structure, 2) rtol = 1e-6
+        @test survive(Tlusty302(), S.Synthesis, 1) ≈ survive(Corrected(), S.Synthesis, 1) rtol = 1e-3
+        spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+        a = assemble(spec; dir = REF, kw...)
+        pop = zeros(length(a.levels))
+        for ion in a.ions
+            ion.iz == 1 && (pop[ion.nfirst] = ion.atom)    # 1 for H I, 2 for He I
+        end
+        @test behaviour(() -> S.perturb(S.Structure, a, pop), Tlusty302()) == 1
+        @test behaviour(() -> S.perturb(S.Synthesis, a, pop), Tlusty302()) == 3
+        @test behaviour(() -> S.perturb(S.Structure, a, pop), Corrected()) == 3
+    end
     @testset "hhe35lt" begin
         dir = joinpath(@__DIR__, "reference302", "hhe")
         close(m, r, tol) = all(isapprox.(m, r; rtol = tol))
@@ -3752,7 +3779,8 @@ end
         theirs = read(joinpath(dir, "approx.7"), Model)            # TLUSTY's, with molecules
         @test largest(c.model, theirs, :temp) < 1e-3 && largest(c.model, theirs, :dens) < 1e-3
         @test largest(c.model, theirs, :elec) < 1e-2 && populations(c.model, theirs) < 2e-2
-        # the two behaviours then differentiate alike, but for TLUSTY's divisor: the temperature of the deepest depth
+        # the two behaviours then differentiate alike, but for TLUSTY's divisor, the temperature of the deepest depth, and
+        # for the neutrals that dissolve levels, which 208 lacks and which change the derivatives here by less than 1e-4
         atoms = assemble(spec; dir = REF, kw..., hydrogenprofile = nothing)
         freq = sample(spec, atoms; kw..., hydrogenprofile = nothing)
         abund = compose(spec; dir = REF, kw..., molecules = false)
@@ -3764,7 +3792,7 @@ end
         end
         ours, theirs = slope(DEFAULT_BEHAVIOUR), slope(Tlusty208())
         for f in (:dχ, :dη)
-            @test getfield(ours, f) .* m.temp' ≈ getfield(theirs, f) .* m.temp[end]
+            @test getfield(ours, f) .* m.temp' ≈ getfield(theirs, f) .* m.temp[end] rtol = 1e-3
         end
     end
 
