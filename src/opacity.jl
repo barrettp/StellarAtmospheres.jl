@@ -310,17 +310,18 @@ function correct(gf::NTuple{7}, x::Real)
 end
 
 """
-    dissolve(ν, ν0, z, ne, T; bergfc = 1.0) -> Float64
+    dissolve(ν, ν0, z, ne, T; bergfc = 1.0, correlation = 0.09) -> Float64
 
 Fraction of the photoionization cross-section of a hydrogenic level of an ion of charge `z` (edge frequency `ν0`) that
 remains below the edge, `1 - w`, where `w` is the occupation probability of the level that the photon energy corresponds to
 (subroutines `DWNFR0` and `DWNFR1`). Used for the pseudo-continuum, `|mode| = 5` or 15 in the transition.
+`correlation` is the coefficient of the correlation parameter of the plasma, `correlation nₑ^(1/6) / √T`.
 """
-function dissolve(ν::Real, ν0::Real, z::Integer, ne::Real, T::Real; bergfc::Real = 1.0)
+function dissolve(ν::Real, ν0::Real, z::Integer, ne::Real, T::Real; bergfc::Real = 1.0, correlation::Real = HM_A)
     ν >= ν0 && return 1.0
     p1, p2, p4, p5 = HM_P[1], HM_P[2], HM_P[4], HM_P[5]
     tkn, ckn, cb0, f23 = HM_TKN, HM_CKN, HM_CB0, HM_F23
-    acor = HM_A * exp((1 / 6) * log(ne)) / sqrt(T)
+    acor = correlation * exp((1 / 6) * log(ne)) / sqrt(T)
     x = exp(p4 * log(1 + acor))
     dwc2 = p2 * x
     dwc1 = p1 * (x + p5 * (z - 1.0) * (acor * acor * acor))
@@ -385,7 +386,8 @@ function section(table, ij::Integer, j::Integer, dissolved, ne::Real, T::Real; b
     m = table.merged[j]
     if m == 0
         σ = table.σ[ij, j]
-        σ > 0 && table.pseudo[j] && (σ *= dissolve(table.ν[ij], table.edge[j], table.charge[j], ne, T; bergfc))
+        σ > 0 && table.pseudo[j] &&
+            (σ *= dissolve(table.ν[ij], table.edge[j], table.charge[j], ne, T; bergfc, table.correlation))
         return σ
     end
     ν = table.ν[ij]
@@ -409,6 +411,10 @@ end
 # the same as OPADD keeps it
 scatter(atom::Integer, ν::Real) = store(behaviour(), scatter(atom, ν, constants().LIGHT_SP))
 
+# the coefficient of the correlation parameter of the pseudo-continua, which SYNSPEC 2.01 puts to zero (DWNFR0)
+correlate(::Behaviour, ::Type{<:Program}) = HM_A
+correlate(::Tlusty302, ::Type{<:Synthesis}) = 0.0
+
 # the He I cross-section that a model takes, which SYNSPEC does not cut
 mute(::Behaviour, ::Type{<:Program}, ν::Real, σ::Real) = σ
 mute(::Tlusty302, ::Type{Structure}, ν::Real, σ::Real) = ν > RAYLEIGH_HE_CUT ? zero(σ) : σ
@@ -423,6 +429,7 @@ pseudo-continuum edge. The column of a merged level is zero, since its cross-sec
 H₂.
 For each continuum, `edge` is its edge frequency, `charge` that of its ion, `pseudo` whether it has a
 pseudo-continuum and `merged` the number of its merged level, 0 if it is not one.
+`correlation` is the coefficient that [`dissolve`](@ref) takes for the pseudo-continua.
 [`tabulate`](@ref) computes them.
 """
 struct CrossSections{T<:Real,B}
@@ -433,6 +440,7 @@ struct CrossSections{T<:Real,B}
     edge::Vector{T}
     charge::Vector{Int}
     pseudo::BitVector
+    correlation::T
     merged::Vector{Int}
     thermal::BitVector               # continua that absorb and emit as levels in equilibrium would
     background::B                    # an opacity table at these frequencies, or nothing
@@ -440,12 +448,13 @@ end
 
 # the cross-sections with an opacity table as their background
 shroud(x::CrossSections, background) =
-    CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.merged, x.thermal, background)
+    CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.correlation, x.merged,
+                  x.thermal, background)
 
 # the cross-sections at some of the frequencies
 Base.getindex(x::CrossSections, points::AbstractVector{<:Integer}) =
     CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :], x.edge, x.charge, x.pseudo,
-                  x.merged, x.thermal, subset(x.background, points))
+                  x.correlation, x.merged, x.thermal, subset(x.background, points))
 
 Base.show(io::IO, x::CrossSections) =
     print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
@@ -496,7 +505,8 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector; program::Type{<:Program} 
         helium = mute(b, program, fr, scatter(2, fr))
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), helium, scatter(MolecularHydrogen(), fr)
     end
-    CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, merged, falses(n), nothing)
+    CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, T(correlate(b, program)), merged,
+                  falses(n), nothing)
 end
 
 """

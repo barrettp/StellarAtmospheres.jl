@@ -2086,6 +2086,21 @@ end
             @test all(isapprox.(m.popul, r.popul; rtol = 1e-5))
         end
     end
+    # SYNSPEC 2.01 puts the correlation parameter of its pseudo-continua to zero, which 54 did not. In the grey model of
+    # 15000 K that lowers the flux redward of the Balmer edge by up to 1%
+    @testset "pseudo-continua of SYNSPEC 2.01" begin
+        @test S.correlate(Tlusty302(), S.Synthesis) == 0
+        @test S.correlate(Tlusty302(), S.Structure) == S.HM_A == S.correlate(Tlusty208(), S.Synthesis)
+        rows = [parse.(Float64, split(l)) for l in eachline(joinpath(@__DIR__, "reference302", "hhe", "cool.cont"))]
+        λ, H = first.(rows), last.(rows)
+        behaviour(Tlusty302()) do
+            input = replace(read(joinpath(REF, "hhe", "hhe35lt.5"), String), "35000." => "15000.")
+            spec, kw = read(IOBuffer(input), Spec; dir = joinpath(REF, "hhe"))
+            a = assemble(spec; dir = REF, kw...)
+            m = read(joinpath(@__DIR__, "reference302", "hhe", "cool.7"), Model)
+            @test all(isapprox.(synthesize(spec, a, m, λ; kw...).H, H; rtol = 2e-4))
+        end
+    end
     @testset "hhe35lt" begin
         dir = joinpath(@__DIR__, "reference302", "hhe")
         close(m, r, tol) = all(isapprox.(m, r; rtol = tol))
@@ -3245,8 +3260,9 @@ end
 
 const Partial = ForwardDiff.Dual{<:ForwardDiff.Tag{<:Frozen}}
 
-StellarAtmospheres.dissolve(ν::Real, ν0::Real, z::Integer, ne::Partial, T::Partial; bergfc::Real = 1.0) =
-    StellarAtmospheres.dissolve(ν, ν0, z, ForwardDiff.value(ne), ForwardDiff.value(T); bergfc)
+StellarAtmospheres.dissolve(ν::Real, ν0::Real, z::Integer, ne::Partial, T::Partial; bergfc::Real = 1.0,
+                            correlation::Real = 0.09) =
+    StellarAtmospheres.dissolve(ν, ν0, z, ForwardDiff.value(ne), ForwardDiff.value(T); bergfc, correlation)
 StellarAtmospheres.fit(T::Partial) = StellarAtmospheres.fit(ForwardDiff.value(T))
 Base.merge(atoms::StellarAtmospheres.Atoms, T::Partial, wnhint::AbstractVector, g::AbstractVector) =
     merge(atoms, ForwardDiff.value(T), wnhint, g)

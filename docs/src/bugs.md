@@ -11,6 +11,7 @@ not been measured with them.
 
 `Tlusty302()` does what the left column says, as far as the port goes: H-He LTE-grey models from 10000 K to 35000 K then
 agree with TLUSTY 3.02 to 1e-5, and the converged LTE model of 35000 K to 2e-4 in density and 5e-3 in the populations.
+The continuum spectrum of the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to 1e-4.
 It does not yet have the changes of 3.02 to the Rayleigh scattering of a model with a table and to the collisional rates,
 nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
 
@@ -20,6 +21,7 @@ nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
 | the neutral atoms that dissolve the upper levels are those of H I alone, where SYNSPEC 2.01 counts He I too (`WNSTOR`) | H I and He I |
 | the radius of the level n of every ion, which those neutrals may not come into, is that of hydrogen's, n² (`WNSTOR`, `WN`, also SYNSPEC 2.01) | n²/z |
 | the density of those neutrals is that of the populations before the ones that are computed, and zero at the start of a model | that of the populations computed |
+| the pseudo-continua of a spectrum take no correlation of the plasma, whose parameter is put to zero (`DWNFR0` of SYNSPEC 2.01): up to 1% in the flux of an A or B star redward of the Balmer edge | the parameter of the structure, as in TLUSTY and Synspec 54 |
 | Sc II has the partition-function table of Ca III | its own table (at 5000 K: 23 instead of 1) |
 | the temperature derivative of an Irwin partition function is zero, because `PARTF` tests `dut`, which it has just set to zero, in place of `du0`. It enters the linearization, not the converged model | from d ln U / d ln T of the table |
 | line profiles (`PRFLIN`), iron cross-sections (`SIGFE`) and the 4π/c of the heights of a disk (`PZEVLD`) are rounded to single precision | double precision |
