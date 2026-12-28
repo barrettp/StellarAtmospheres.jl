@@ -9,14 +9,14 @@ Each row is something that TLUSTY 3.02, or for spectra SYNSPEC 2.01, does, and w
 (`Corrected()`); see [Design](design.md). The rows come from reading their sources, and most of the sizes quoted have
 not been measured with them.
 
-`Tlusty302()` does what the left column says, as far as the port goes: the H-He LTE-grey model of 35000 K then agrees
-with TLUSTY 3.02 to 5e-6, and the converged LTE model to 0.02% in density and 0.5% in the populations. Cooler grey models
-differ more, by 0.7% in density at 10000 K, for a reason not yet found. It does not yet have the changes of 3.02 to the
-Rayleigh scattering of a model with a table and to the collisional rates, nor those of SYNSPEC 2.01 to the He II lines and
-to H₂-H absorption.
+`Tlusty302()` does what the left column says, as far as the port goes: H-He LTE-grey models from 10000 K to 35000 K then
+agree with TLUSTY 3.02 to 1e-5, and the converged LTE model of 35000 K to 2e-4 in density and 5e-3 in the populations.
+It does not yet have the changes of 3.02 to the Rayleigh scattering of a model with a table and to the collisional rates,
+nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
+| He I has no Rayleigh scattering above 8×10¹⁴ Hz at the explicit frequencies of a model atmosphere (`OPADD0`) | at every frequency |
 | the neutral atoms that dissolve the upper levels are those of H I alone, where SYNSPEC 2.01 counts He I too (`WNSTOR`) | H I and He I |
 | the radius of the level n of every ion, which those neutrals may not come into, is that of hydrogen's, n² (`WNSTOR`, `WN`, also SYNSPEC 2.01) | n²/z |
 | the density of those neutrals is that of the populations before the ones that are computed, and zero at the start of a model | that of the populations computed |

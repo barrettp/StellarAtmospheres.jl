@@ -104,6 +104,7 @@ const KOESTER_FIRST = Int[1, 2, 6]
 # Rayleigh scattering by He I: the fit and the frequency above which it stays constant
 const RAYLEIGH_HE = (degrade(5.484e-14), degrade(2.44e5), degrade(5.94e10), degrade(2.90e5))
 const RAYLEIGH_HE_MAX = degrade(5.150e15)
+const RAYLEIGH_HE_CUT = 8e14      # TLUSTY 3.02 has none above it at explicit frequencies (OPADD0), Hz
 
 # He⁻ free-free absorption (OPADD): the coefficients of 1/ν⁰, 1/ν and 1/ν² in the three terms
 const HEMINUS_FF = ((3.397e-46, -5.216e-31, 7.039e-15), (-4.116e-42, 1.067e-26, 8.135e-11), (5.081e-37, -8.724e-23, -5.659e-8))

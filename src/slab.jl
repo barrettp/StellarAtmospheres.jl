@@ -150,6 +150,7 @@ function average(gas::Medium, s::Slab, id::Integer)
                     perturbers = perturb(Structure, gas.atoms, view(s.popul, :, id)))
     sbf, _, g = balance(gas.atoms, ne, T, wn)
     c = absorb(gas.atoms, gas.table, T, ne, view(s.popul, :, id), wop, wn, g, sbf; gas.sources...)
+    extinguish!(behaviour(), c, ne)
     κR, κP = average(gas.table.ν, gas.weights, c, T)
     κR / s.dens[id], κP / s.dens[id]
 end

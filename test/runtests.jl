@@ -930,7 +930,9 @@ end
             # the mean mass is that of the gas with its molecules
             @test largest(c.model, r, :dens, upper) > 0.1
             # above 5000 K the extrapolation of temperatures crosses the limit of the molecules
-            c5, p5 = iterate_to("mild.5")
+            # its grey start counts the Rayleigh scattering in the mean, from which it takes more than the 30 iterations
+            # that are the default
+            c5, p5 = iterate_to("mild.5"; niter = 40)
             @test c5.converged
             @test all(f -> abs(f - 1) < 5e-3, flux(c5.model, p5))     # worst where the temperature jumps
         end
@@ -2062,6 +2064,27 @@ end
         @test behaviour(() -> S.perturb(S.Structure, a, pop), Tlusty302()) == 1
         @test behaviour(() -> S.perturb(S.Synthesis, a, pop), Tlusty302()) == 3
         @test behaviour(() -> S.perturb(S.Structure, a, pop), Corrected()) == 3
+    end
+    # 3.02 counts the Rayleigh scattering of H I in the Rosseland mean, which 208 did not, and has none of He I in the
+    # far ultraviolet. Both matter in a grey model of 15000 K
+    @testset "Rayleigh scattering" begin
+        ν = [7e14, 9e14]
+        @test S.mute(Tlusty302(), S.Structure, ν[1], 1.0) == 1 && S.mute(Tlusty302(), S.Structure, ν[2], 1.0) == 0
+        @test S.mute(Tlusty302(), S.Synthesis, ν[2], 1.0) == 1 == S.mute(Corrected(), S.Structure, ν[2], 1.0)
+        for b in (Corrected(), Tlusty302(), Tlusty208())
+            c = S.Continuum(ones(2), zeros(2), fill(3.0, 2))
+            S.extinguish!(b, c, 0.0)
+            @test c.abso == fill(b isa Tlusty208 ? 1.0 : 4.0, 2)
+        end
+        behaviour(Tlusty302()) do
+            input = replace(read(joinpath(REF, "hhe", "hhe35lt.5"), String), "35000." => "15000.")
+            spec, kw = read(IOBuffer(input), Spec; dir = joinpath(REF, "hhe"))
+            a = assemble(spec; dir = REF, kw...)
+            m = solve(spec, a, compose(spec; dir = REF, kw...), sample(spec, a; kw...); kw...)
+            r = read(joinpath(@__DIR__, "reference302", "hhe", "cool.7"), Model)
+            @test all(all(isapprox.(getfield(m, k), getfield(r, k); rtol = 5e-6)) for k in (:dm, :temp, :elec, :dens))
+            @test all(isapprox.(m.popul, r.popul; rtol = 1e-5))
+        end
     end
     @testset "hhe35lt" begin
         dir = joinpath(@__DIR__, "reference302", "hhe")
