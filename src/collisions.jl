@@ -267,7 +267,8 @@ function collide!(q, ::NeutralHydrogen, atoms::Atoms, ion::IonLevels, T, table; 
     count = ion.nlast - ion.nfirst + 1
     merged = levels[ion.nlast].mode isa MergedLevel
     explicit = merged ? count - 1 : count               # levels that are single states
-    highest = merged ? MAXLEVEL : ion.icup > 0 ? ion.icup : count
+    top = climb(behaviour(), ion)
+    highest = merged ? MAXLEVEL : top > 0 ? top : count
     for i in 1:count
         lower = ion.nfirst + i - 1
         continuum = get(table, (lower, ion.nnext), 0)
@@ -422,13 +423,18 @@ function collide!(q, ::IonizedHelium, atoms::Atoms, ion::IonLevels, T, table; kw
     q
 end
 
+# The quantum number up to which excitation above the explicit levels counts as ionization (ICUP). 3.02 counts none:
+# COLH no longer takes it for hydrogen, and COLIS leaves out the loop for the heavier elements
+climb(::Behaviour, ion::IonLevels) = ion.icup
+climb(::Tlusty302, ::IonLevels) = 0
+
 # excitation of `level` to the hydrogen-like levels above the last explicit one of its ion, up to ICUP, which is
 # counted as ionization; `b` = 1/kT
 function excite(level::Level, atoms::Atoms, ion::IonLevels, T::Real, b::Real)
     K = constants()
     n = level.n
     total = 0.0
-    for m in atoms.levels[ion.nlast].n+1:ion.icup
+    for m in atoms.levels[ion.nlast].n+1:climb(behaviour(), ion)
         u = (level.E - K.EH * attract(behaviour(), ion.iz) / m^2) * b
         0 < u <= EXPONENT_CUT || continue
         f = m <= TABULATED ? HYDROGENIC_OSCILLATOR[n, m] : HYDROGENIC_OSCILLATOR[n, TABULATED] * (TABULATED / m)^3

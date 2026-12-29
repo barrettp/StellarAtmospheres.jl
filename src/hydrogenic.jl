@@ -34,6 +34,12 @@ const INVERSE_SERIES_LIGHT = degrade(1.0f0 / 2.997925f18)
 const DENSITY_EXCESS = degrade(1.01)                  # of the logarithm of the highest density of a table
 const HELIUM_HEATING = degrade(2.42e-8)               # the temperature that a microturbulent velocity² adds, He II
 const HELIUM_WAVELENGTH = (degrade(227.838), degrade(227.7776))     # the He II limit: series to 2, and beyond
+const SYNSPEC_HELIUM = degrade(227.9384)                # what SYNSPEC 2.01 takes for the first of them
+
+# the He II limit of the series from the level i. SYNSPEC 2.01 takes 227.9384 Å for all of them in vacuum wavelengths
+tune(::Behaviour, i::Integer) = HELIUM_WAVELENGTH[i <= 2 ? 1 : 2]
+tune(::Tlusty302, i::Integer) = SYNSPEC_HELIUM
+
 # the He II lines that have tables, in the order of `he2prf.dat`, and their oscillator strengths
 const HELIUM_TABLES = ((2, 3), (3, 5), (3, 6), (3, 7), (3, 8), (3, 9), (3, 10), (3, 4), (4, 8), (4, 9), (4, 10),
                        (4, 11), (4, 12), (4, 13), (4, 14), (4, 15), (4, 5), (4, 6), (4, 7))
@@ -201,7 +207,7 @@ function Base.read(path::AbstractString, ::Type{StarkTable}, ::Type{Schoening})
                 end
             end
             Δλ = log10.(max.(offsets, TABLE_CORE))
-            λ₀ = HELIUM_WAVELENGTH[line[1] <= 2 ? 1 : 2] / (1 / line[1]^2 - 1 / line[2]^2)
+            λ₀ = tune(behaviour(), line[1]) / (1 / line[1]^2 - 1 / line[2]^2)
             x = P[nλ, 1, 1] + 2.5 * log10(max(offsets[nλ], TABLE_CORE)) + degrade(31.831) - ne[1] - 2 * log10(λ₀)
             K = exp(STARK_ASYMPTOTE[3] * (x - degrade(0.176)) * STARK_LN10)
             tables[line] = StarkTable(Δλ, T, ne, P, K)
@@ -316,7 +322,7 @@ end
 
 # the profile of He II at one depth (INTHE2)
 function tabulate!(out::AbstractVector, h::StarkLines{2}, s::StarkTable, (i, j), id::Integer, state)
-    λ₀ = HELIUM_WAVELENGTH[i <= 2 ? 1 : 2] / (1 / i^2 - 1 / j^2)
+    λ₀ = tune(behaviour(), i) / (1 / i^2 - 1 / j^2)
     T = h.T[id] + HELIUM_HEATING * h.turbulence
     lt, le = log10(T), log10(h.ne[id])
     dβ = λ₀ * λ₀ / SERIES_LIGHT / (TABLE_FIELD * exp(HOLTSMARK_EXPONENT * log(h.ne[id])) * s.K)
@@ -440,7 +446,7 @@ end
 
 function calibrate(::StarkLines{2}, i::Integer, j::Integer, field::Real)
     b = behaviour()
-    λ₀ = HELIUM_WAVELENGTH[i <= 2 ? 1 : 2] / (inverse(b, i) - inverse(b, j))
+    λ₀ = tune(b, i) / (inverse(b, i) - inverse(b, j))
     LINE_STRENGTH * HELIUM_STRENGTH[(i, j)], λ₀, 1.0
 end
 

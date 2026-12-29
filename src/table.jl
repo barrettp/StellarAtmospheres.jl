@@ -206,6 +206,16 @@ end
 
 Base.show(io::IO, s::TableSections) = print(io, "TableSections(", s.table, ")")
 
+# That of H I beside an opacity table, for which RAYLEIGH of 3.02 has a coefficient and single precision of its own
+const RAYLEIGH_TABLE = (degrade(5.799e-13), degrade(1.422e-6), degrade(2.78))
+
+scatter(::Behaviour, ::Type{OpacityTable}, ν::Real, c::Real) = scatter(1, ν, c)
+function scatter(::Tlusty302, ::Type{OpacityTable}, ν::Real, c::Real)
+    x = (constants().LIGHT_SP / min(ν, degrade(RAYLEIGH_H_MAX)))^2
+    a = RAYLEIGH_TABLE
+    (a[1] + (a[2] + a[3] / x) / x) / x / x
+end
+
 """
     tabulate(table::OpacityTable, ν = table.ν) -> TableSections
 
@@ -215,10 +225,11 @@ cross-sections there.
 function tabulate(table::OpacityTable, ν::AbstractVector{<:Real} = table.ν)
     at = ν === table.ν ? table : interpolate(table, ν)
     c = constants().LIGHT
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
     rayleigh = zeros(length(at.ν), 3)
     for (ij, f) in enumerate(at.ν)
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] =
-            scatter(1, f, c), scatter(2, f, c), scatter(MolecularHydrogen(), f, c)
+            scatter(b, OpacityTable, f, c), scatter(2, f, c), scatter(MolecularHydrogen(), f, c)
     end
     TableSections(at, at.ν, trapezoid(at.ν), rayleigh, maximum(table.ν))
 end

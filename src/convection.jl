@@ -86,6 +86,11 @@ end
 displace(::Corrected, dift::Real, difp::Real) = difp
 displace(::Tlusty, dift::Real, difp::Real) = dift
 
+# The derivative of the radiation pressure with temperature at the optical depth `tau` (TRMDER). 3.02 then puts the
+# value deep in the atmosphere at every depth
+heat(::Behaviour, prad::Real, T::Real, tau::Real) = tau < 50 ? 4 * prad / T * (1 - exp(-tau)) : 0.0
+heat(::Tlusty302, prad::Real, T::Real, tau::Real) = 4 * prad / T
+
 """
     differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = true, anerel = 0)
 
@@ -117,7 +122,7 @@ function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real
     drdt = (rhon[1] - rhon[2]) / (2 * T * dift)
     drdpg = (rhon[3] - rhon[4]) / (2 * P * difp)
     rho = rhon[5]
-    dpdt = tau < 50 ? 4 * prad / T * (1 - exp(-tau)) : 0.0
+    dpdt = heat(behaviour(), prad, T, tau)
     dlrdlt = T / rho * (drdt - drdpg * dpdt)
     ptot = pg + prad
     if !ifentr

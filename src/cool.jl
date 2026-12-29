@@ -67,14 +67,14 @@ bilinear(y1, y2, y3, y4, t, u) = (1 - t) * (1 - u) * y1 + t * (1 - u) * y2 + t *
 
 Free-free absorption per cm³ of H₂⁻ at the frequency ν, from the table of Bell (1980), for the electron density `ne`
 and the density `nh2` of hydrogen molecules (`h2minus`). The table covers 3505 to 151883 Å, outside which the
-absorption is zero. With [`Tlusty208`](@ref) a wavelength below 3505 Å takes values from past the end of the table,
+absorption is zero; at a temperature above it an `ArgumentError`, and zero with [`Tlusty302`](@ref). With [`Tlusty208`](@ref) a wavelength below 3505 Å takes values from past the end of the table,
 up to a thousand times the absorption at its edge.
 """
 function absorb(::MolecularAnion, ν::Real, T::Real, ne::Real, nh2::Real)
     θs, λs = H2MINUS_THETA, H2MINUS_WAVELENGTH
     θ = H2MINUS_THETA_SCALE / T
     j = bracket(θs, θ)
-    j == 0 && throw(ArgumentError("the H₂⁻ table does not reach the temperature $T"))
+    j == 0 && return overflow(behaviour(), T)
     λ = H2MINUS_LIGHT / ν
     # the wavelengths decrease: the number of rows above λ
     i = λ == first(λs) ? 1 : λ == last(λs) ? length(λs) - 1 : searchsortedfirst(λs, λ, Base.Order.Reverse) - 1
@@ -86,6 +86,10 @@ function absorb(::MolecularAnion, ν::Real, T::Real, ne::Real, nh2::Real)
     pe = ne * constants().BOLTZMANN * T
     nh2 * H2MINUS_UNIT * pe * κ
 end
+
+# above the highest temperature of the table TLUSTY 3.02 takes no absorption where the others stop
+overflow(::Behaviour, T::Real) = throw(ArgumentError("the H₂⁻ table does not reach the temperature $T"))
+overflow(::Tlusty302, T::Real) = 0.0
 
 # Below the shortest wavelength TLUSTY reads past the table: a wavelength of zero, and in place of the row after the
 # last the first row of the next column
@@ -160,17 +164,18 @@ const CIA_LIGHT = 2.997925e10                   # speed of light (cm/s) of the C
 const CIA_NEGLIGIBLE = -50.0                    # log of the absorption outside a table
 
 """
-    absorb(table::Induced, ν, T, n₁, n₂) -> κ
+    absorb(table::Induced, ν, T, n₁, n₂; extrapolate = false) -> κ
 
 Absorption per cm³ at the frequency ν induced by collisions of particles of the densities `n₁` and `n₂` (`cia_h2h2`
 and the like): zero below the lowest temperature of the table, at its values beyond the highest, and negligible outside
-its wavenumbers. With [`Tlusty208`](@ref) a wavenumber above the table at a temperature above it takes values from
-past the end of the table.
+its wavenumbers. With `extrapolate = true` it is extrapolated in the temperature below the table. With [`Tlusty208`](@ref)
+a wavenumber above the table at a temperature above it takes values from past the end of the table.
 """
-function absorb(table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real)
+function absorb(table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real; extrapolate::Bool = false)
     x, Ts, logα = table.wavenumber, table.T, table.logα
     j = bracket(Ts, T)
-    j == 0 && return 0.0
+    j == 0 && !extrapolate && return 0.0
+    j = max(j, 1)
     f = ν / CIA_LIGHT
     i = bracket(x, f)
     inside = 0 < i < length(x)
