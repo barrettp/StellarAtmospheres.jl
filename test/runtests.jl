@@ -3991,11 +3991,11 @@ end
         @testset "converged (TLUSTY_DATA)" begin
             root = dirname(rstrip(expanduser(ENV["TLUSTY_DATA"]), '/'))
             # the iterations from the model that `start` gives, by default from the grey model of this code
-            function chain(start = (atoms, abund, freq) -> solve(spec, atoms, abund, freq; kw...))
+            function chain(start = (atoms, abund, freq) -> solve(spec, atoms, abund, freq; kw...); niter = 30)
                 atoms = assemble(spec; dir = root, kw...)
                 freq = sample(spec, atoms; kw...)
                 abund = compose(spec; dir = root, kw...)
-                converge(Rybicki(), spec, atoms, abund, start(atoms, abund, freq), freq; kw..., Δmax = 1e-6)
+                converge(Rybicki(), spec, atoms, abund, start(atoms, abund, freq), freq; kw..., niter, Δmax = 1e-6)
             end
             theirs = read(joinpath(dir, "t100g80l.7"), Model)       # CHMAX = 1e-6
             c = chain()
@@ -4017,6 +4017,12 @@ end
             @test c.converged && length(c.history) <= 15
             @test largest(c.model, newer, :temp) < 2e-4 && largest(c.model, newer, :dm) < 1e-4
             @test largest(c.model, newer, :elec) < 5e-4 && largest(c.model, newer, :dens) < 5e-4
+            # the grey model as 3.02 writes it, after the hydrostatic step of the Rybicki scheme. Without CONREF
+            # (ICONRS beyond NITER), which is not ported and changes the temperatures of the convection zone by 1e-3
+            newer = read(joinpath(@__DIR__, "reference302", "cwd", "grey.7"), Model)
+            c = behaviour(() -> chain(; niter = 0), Tlusty302())
+            @test largest(c.model, newer, :temp) < 3e-5 && largest(c.model, newer, :dm) < 1e-4
+            @test largest(c.model, newer, :elec) < 1e-4 && largest(c.model, newer, :dens) < 2e-4
         end
     end
 end

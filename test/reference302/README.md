@@ -5,6 +5,8 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 `../reference/README.md`.
 
 - `cwd/t100g80l.7`: the converged LTE model of a convective white dwarf of 10000 K.
+- `cwd/grey.7`: its grey model after the hydrostatic step of the Rybicki scheme (`NITER = 0`), without the refinement
+  of the convective layers (`ICONRS = 1000`).
 - `optab/g55l.7`, `optab/g55nryb.7`: the converged models of a star of 5500 K with the opacity table, in LTE and with H, Mg
   and Ca out of LTE.
 - `hhe/grey.7`: the LTE-grey model that `hhe35lt.5` starts from (`NITER=0`).

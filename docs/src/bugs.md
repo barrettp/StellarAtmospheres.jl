@@ -29,11 +29,14 @@ of 1e-5 in its starting model moves its own converged model by 1e-3 to 5e-3.
 Other models of the inputs of the tests agree with 3.02 to 2e-3 or better in the structure: those with molecules at
 3500 K, those with the reduced opacity table, and the white dwarf of 20000 K with three levels. These still differ, in
 temperature or electron density: the white dwarf of 10000 K out of LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), a
-convective star of 9000 K in the Rybicki scheme by 2e-3, one of 6000 K without molecules by 3e-3 and the grey white dwarf
-without the absorption of CH and OH by a factor of 2 in electron density at depth. The number of iterations of these can
-differ from 3.02's by a few. In the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where this
-package does, nor for the cool models with molecules, where neither does. On some other inputs
-3.02 stops with a segmentation fault.
+convective star of 9000 K in the Rybicki scheme by 2e-3 and one of 6000 K without molecules by 3e-3. The number of
+iterations of these can differ from 3.02's by a few. In the Rybicki scheme 3.02 does not converge for the H-He models of
+35000 K, where this package does, nor for the cool models with molecules, where neither does. On some other inputs 3.02
+stops with a segmentation fault.
+
+The grey model of the white dwarf of 10000 K, as 3.02 writes it after the hydrostatic step of the Rybicki scheme, agrees
+to 1e-4 when 3.02 leaves out its refinement of the convective layers (`ICONRS` beyond `NITER`), which is not ported. With
+the refinement the temperatures differ by 1e-3 and the electron densities by 8e-3.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
