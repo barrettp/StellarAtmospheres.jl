@@ -1258,6 +1258,11 @@ end
         @test sum(acting) == sum(length(freq.span[k]) for k in profiles.transitions) == length(profiles.line)
         @test maximum(acting) == 8 && all(iszero, acting[1:1])
     end
+    @testset "equal frequencies" begin
+        # a merged superline has one frequency twice, and with this velocity the sort puts its two points the other way
+        f = sample(spec, a; kw..., ξ = 10.0)
+        @test all(issubset(f.range[k], view(f.order, f.span[k])) for k in profiles.transitions)
+    end
     @testset "interpolated continua" begin
         table, exact = tabulate(a, freq), tabulate(a, freq; bfinterp = false)
         c = freq.continuum
@@ -2243,6 +2248,10 @@ end
             @test l.rhs[row, 1] ≈ theirs[end] rtol = 1e-4
             agree(iterate_(Feautrier(), load("hhe/hhe35lt.5"); ξ = 10.0), "turb/hhe35lt.7", 5e-4, 1e-2)
             agree(grey(load("hhe/hhe115conv.5"); ξ = 8.0), "turb/conv.7", 1e-3, 2e-2)
+            # seven iterations: the eighth of 3.02 swings, differently for a change of 1e-5 in the model it starts from
+            turbulent = newer("turb/hhe35nc.7")
+            agree(iterate_(Feautrier(), load("hhe/hhe35nl.5"; ξ = 10.0), turbulent; niter = 7), "turb/hhe35nl.7", 2e-4,
+                  5e-4)
 
             iron = newer("iron/toyiron.7")
             agree(iterate_(Feautrier(), load("iron/toyiron.5")), "iron/toyiron.7", 3e-4, 5e-3)

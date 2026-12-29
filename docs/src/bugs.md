@@ -22,14 +22,18 @@ its first iteration to 1e-3, and the He II 4 → 6 line with SYNSPEC 2.01 to 2e-
 hydrogen, the Rayleigh scattering of a model with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines
 were checked against the source alone.
 
+The model of 35000 K with lines out of LTE and 10 km/s of microturbulence agrees to 1e-4 through seven iterations and to
+1e-3 converged. 3.02's eighth iteration swings, as the line of hydrogen from n = 7 to 8 is inverted there, and a change
+of 1e-5 in its starting model moves its own converged model by 1e-3 to 5e-3.
+
 Other models of the inputs of the tests agree with 3.02 to 2e-3 or better in the structure: those with molecules at
 3500 K, those with the reduced opacity table, and the white dwarf of 20000 K with three levels. These still differ, in
-temperature or electron density: the model of 35000 K with lines out of LTE and 10 km/s of microturbulence by 3e-2, the
-white dwarf of 10000 K out of LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), a convective star of 9000 K in the
-Rybicki scheme by 2e-3, one of 6000 K without molecules by 3e-3 and the grey white dwarf without the absorption of CH and
-OH by a factor of 2 in electron density at depth. The number of iterations of these can differ from 3.02's by a few. In
-the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where this package does, nor for the cool
-models with molecules, where neither does. On some other inputs 3.02 stops with a segmentation fault.
+temperature or electron density: the white dwarf of 10000 K out of LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), a
+convective star of 9000 K in the Rybicki scheme by 2e-3, one of 6000 K without molecules by 3e-3 and the grey white dwarf
+without the absorption of CH and OH by a factor of 2 in electron density at depth. The number of iterations of these can
+differ from 3.02's by a few. In the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where this
+package does, nor for the cool models with molecules, where neither does. On some other inputs
+3.02 stops with a segmentation fault.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |

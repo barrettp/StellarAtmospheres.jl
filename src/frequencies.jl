@@ -96,6 +96,11 @@ Base.show(io::IO, f::Frequencies) = print(io, "Frequencies(", length(f), " point
 gauge(::Behaviour, freq) = eachindex(freq.ν)
 gauge(::Tlusty208, freq) = 1:freq.continuum
 
+# The positions in `order` from the first to the last point of a line (KFR0 and KFR1). Of two points with the same
+# frequency the sort can put either first, and TLUSTY counts a line at all of its own points (IJLIN).
+enclose(position::AbstractVector, own::AbstractUnitRange) =
+    isempty(own) ? (1:0) : UnitRange(extrema(view(position, own))...)
+
 """
     arrange(a) -> Vector{Int}
 
@@ -537,7 +542,7 @@ function sample(atoms::Atoms{T}, teff::Real; nfread::Integer, νmax::Real = 0.0,
     position = invperm(order)
     span = fill(1:0, nt)
     for k in lines
-        span[k] = position[first(ranges[k])]:position[last(ranges[k])]
+        span[k] = enclose(position, ranges[k])
     end
     Frequencies(νs, w, wchs, [index[1:edges]; ones(Int, n - edges)], level, ranges, nfreqc, order, span,
                 lay(background, νs, edges; keepopacity))
