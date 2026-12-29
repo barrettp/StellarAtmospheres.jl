@@ -1,11 +1,13 @@
 # Where TLUSTY departs from what it evidently means to compute, the code can do either. Which one is a setting of its
 # own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the Fortran
 # programs choose `Tlusty302()` or `Tlusty208()`. The methods that differ are in the files that use them: `select` and
-# `differentiate` (partition.jl), `rescale` and `carry` (atoms.jl), `completes` (populations.jl), `edge`, `reaches` and
-# `repeated` and `extinguish!` (opacity.jl), `retains` (ltegrey.jl), `extent` (profiles.jl), `displace` (convection.jl), `foresee`
-# (disk.jl) and `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
-# `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and
-# `correlate` (opacity.jl), `mute` (table.jl and opacity.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# `differentiate` (partition.jl), `rescale`, `carry` and `exponentiate` (atoms.jl), `completes` (populations.jl), `edge`,
+# `reaches`, `repeated`, `extinguish!`, `missingopacity` and `correlate` (opacity.jl), `mute` (table.jl and opacity.jl),
+# `scatter` (table.jl), `retains` (ltegrey.jl), `extent`, `radiate` and `press` (profiles.jl), `displace` and `heat`
+# (convection.jl), `climb` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl), `tune` (hydrogenic.jl), `foresee`
+# (disk.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
+# `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl), and `store`, `spell`,
+# `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour

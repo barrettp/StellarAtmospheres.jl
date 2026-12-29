@@ -137,8 +137,13 @@ const WAALS_POWER = degrade(0.4)
 const THERMAL_SPEED2 = 1.4e7                      # square of the thermal speed over T, cm² s⁻² K⁻¹, for mass 12
 const CORE_REACH = degrade(3.17)                  # Doppler widths to which a weak metal line is counted
 const NEGLIGIBLE_EXPONENT = -30.0                 # of a line that is not considered at all
+const SYNSPEC_EXPONENT = -50.0                    # the same for SYNSPEC 2.01
 const HYPERION = 31                               # the first element without partition functions here
 const LEVEL_WAVENUMBER = degrade(5.03411142e15)   # 1/(h c), cm⁻¹ per erg
+
+# the exponent of a line's strength below which it is not considered
+reject(::Behaviour) = NEGLIGIBLE_EXPONENT
+reject(::Tlusty302) = SYNSPEC_EXPONENT
 
 # whether a line of the list is used: with `ionizedhelium` those of He II are computed like hydrogen's
 listed(line::SpectralLine, ionizedhelium::Bool) = !(ionizedhelium && line.atom == 2 && line.stage == 2)
@@ -276,7 +281,7 @@ function select(lines::LineList{R}, spec::Spec{<:Real,<:Star}, atoms::Atoms, mod
         gf = K.LN10 * line.loggf - STRENGTH_SHIFT
         excitation = line.E .* WAVENUMBER_KELVIN
         x = gf - excitation[1] / T
-        x > NEGLIGIBLE_EXPONENT || continue
+        x > reject(behaviour()) || continue
         width = 1.0e8 / anchor(behaviour(), line, first) * speed
         ratio = exp(x) * n[line.atom][line.stage] / (width * continuum * strength)
         ratio >= 1 || continue

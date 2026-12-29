@@ -12,6 +12,7 @@ const SAMPLING_DENSITY = 1e9                  # and their electron density per u
 const CLASSICAL_DAMPING = 2.47342e-22         # natural width of a classical oscillator over ν²
 const QUADRATIC_STARK = 1e-8                  # Stark width per electron, times n⁵ of the upper level
 const QUADRATIC_EXPONENT = 2.5
+const CLASSICAL_REACH = degrade(-1.1)         # the lowest natural width that 3.02 takes as classical
 const VDW_WIDTH = degrade(4.5e-9)
 const VDW_HELIUM = degrade(0.42)              # helium broadens as this many hydrogen atoms
 const VDW_TEMPERATURE = degrade(1e-4)
@@ -245,20 +246,32 @@ extent(::Behaviour, i::Integer, size²::Real, z::Integer) = i < 21 ? 2.5 * (size
 # TLUSTY 3.02 takes the atom of rank 2 for He, and gives it no width by hydrogen and helium
 extent(::Tlusty302, i::Integer, size²::Real, z::Integer) = i == 2 ? 0.0 : extent(Corrected(), i, size², z)
 
+# The natural width. A negative value asks for a routine of the user's (GAMSP), which is not ported. 3.02 has none,
+# and takes values down to CLASSICAL_REACH as that of a classical oscillator
+radiate(::Behaviour, Γ::Real, ν::Real) = Γ > 0 ? Γ : Γ == 0 ? CLASSICAL_DAMPING * ν * ν : 0.0
+radiate(::Tlusty302, Γ::Real, ν::Real) = Γ > 0 ? Γ : Γ >= CLASSICAL_REACH ? CLASSICAL_DAMPING * ν * ν : 0.0
+
+# The Stark width. A first parameter of zero asks for the approximation from the effective quantum number, but in
+# 3.02 a negative one does, times its size, and zero for no Stark broadening
+function press(::Behaviour, (s₁, s₂, s₃), size²::Real, T::Real, ne::Real)
+    s₁ == 0 && return QUADRATIC_STARK * size²^QUADRATIC_EXPONENT * ne
+    s₁ > 0 ? ne * (s₁ * T^s₂ + s₃) : 0.0
+end
+function press(::Tlusty302, (s₁, s₂, s₃), size²::Real, T::Real, ne::Real)
+    s₁ > 0 && return ne * (s₁ * T^s₂ + s₃)
+    s₁ < 0 && size² > 0 ? -s₁ * degrade(QUADRATIC_STARK) * size²^QUADRATIC_EXPONENT * ne : 0.0
+end
+
 # the damping width of a line to the level `upper` at temperature T and electron, H and He densities (DOPGAM)
 function damp(profile::Voigt, atoms::Atoms, upper::Level, ν₀::Real, T::Real, ne::Real, nh::Real, nhe::Real)
     d = profile.damping
     d === nothing && throw(ArgumentError("a Voigt line without damping parameters is not implemented"))
     K = constants()
     z = atoms.ions[upper.ion].iz
-    Γ = d.Γnat > 0 ? d.Γnat : d.Γnat == 0 ? CLASSICAL_DAMPING * ν₀ * ν₀ : 0.0
+    b = behaviour()::Union{Corrected,Tlusty302,Tlusty208}
+    Γ = radiate(b, d.Γnat, ν₀)
     size² = z * z * K.EH / upper.E
-    s₁, s₂, s₃ = d.stark
-    if s₁ == 0
-        Γ += QUADRATIC_STARK * size²^QUADRATIC_EXPONENT * ne
-    elseif s₁ > 0
-        Γ += ne * (s₁ * T^s₂ + s₃)
-    end
+    Γ += press(b, d.stark, size², T, ne)
     collisions = (T * VDW_TEMPERATURE)^VDW_EXPONENT * (nh + VDW_HELIUM * nhe)
     if d.ΓvdW >= 0
         i = rank(behaviour(), atoms, upper.atom)

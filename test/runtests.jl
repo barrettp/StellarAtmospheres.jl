@@ -2101,6 +2101,66 @@ end
             @test all(isapprox.(synthesize(spec, a, m, λ; kw...).H, H; rtol = 2e-4))
         end
     end
+    # what 3.02 and SYNSPEC 2.01 do differently in damping, collisions, convection and at the ends of tables
+    @testset "rules" begin
+        old, new, light = Tlusty208(), Tlusty302(), constants().LIGHT
+        @test S.exponentiate(old, -2.0) ≈ 0.01 rtol = 1e-6             # with TLUSTY's ln 10
+        @test S.exponentiate(new, -2.0) == -2 && S.exponentiate(old, 2.0) == 2
+        ν = 1e15
+        classical = S.radiate(new, 0.0, ν)
+        @test S.radiate(new, -0.5, ν) == classical > 0 == S.radiate(old, -0.5, ν)
+        @test S.radiate(new, -2.0, ν) == 0 && S.radiate(new, 2.0, ν) == 2 == S.radiate(old, 2.0, ν)
+        width(b, s₁) = S.press(b, (s₁, 0.5, 1.0), 4.0, 1e4, 1e14)
+        @test width(new, 0.0) == 0 == width(old, -1.5) && width(new, 2.0) == width(old, 2.0) == 1e14 * 201
+        @test width(new, -1.5) ≈ 1.5 * width(old, 0.0) rtol = 1e-7
+        spec, kw = read(joinpath(REF, "hhe", "hhe35lt.5"), Spec)
+        ion = assemble(spec; dir = REF, kw...).ions[end]
+        @test S.climb(old, ion) == ion.icup > 0 == S.climb(new, ion)
+        @test S.heat(new, 1.0, 2.0, 1e-3) == 2 && S.heat(old, 1.0, 2.0, 60.0) == 0
+        @test S.heat(old, 1.0, 2.0, 1e-3) ≈ 2 * (1 - exp(-1e-3))
+        λ² = (light / ν)^2
+        rayleigh(c) = (5.799e-13 + (1.422e-6 + c / λ²) / λ²) / λ²^2
+        @test S.scatter(new, S.OpacityTable, ν, light) ≈ rayleigh(2.78) rtol = 1e-6
+        @test S.scatter(old, S.OpacityTable, ν, light) ≈ rayleigh(2.784) rtol = 1e-6
+        hot() = absorb(MolecularAnion(), light / 1e4, 1e5, 1e10, 1e15)        # above the H₂⁻ table
+        @test behaviour(hot, new) == 0
+        @test_throws ArgumentError behaviour(hot, old)
+        table = S.Induced([0.0, 1e4], [1000.0, 2000.0], [-90.0 -91.0; -90.0 -91.0])
+        cold(b) = S.collide(b, table, 5e3 * S.CIA_LIGHT, 500.0, 1e19, 1e19)
+        @test cold(old) == 0 == cold(Corrected())
+        @test cold(new) ≈ 1e38 / S.AMAGAT^2 * exp(-89.5) rtol = 1e-12         # extrapolated
+        @test S.reject(new) == -50 && S.reject(old) == -30
+        @test S.tune(new, 2) == S.tune(new, 4)
+        @test S.tune(new, 2) ≈ 227.9384 rtol = 1e-7
+        @test S.tune(old, 2) ≈ 227.838 rtol = 1e-7
+        @test S.tune(old, 4) ≈ 227.7776 rtol = 1e-7
+    end
+    # He II 4 → 6, which SYNSPEC 2.01 puts 3 Å to the red of 54's in vacuum wavelengths. It needs the table of the
+    # line: with approximate profiles alone SYNSPEC 2.01 stops with a segmentation fault
+    @testset "He II lines of SYNSPEC 2.01" begin
+        rows = [parse.(Float64, split(l)) for l in eachline(joinpath(@__DIR__, "reference302", "hhe", "helium.spec"))]
+        spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+        model = read(joinpath(REF, "hhe", "hhe35nl.7"), Model)
+        list = read(joinpath(REF, "hhe", "ha.list"), LineList)
+        options = (; kw..., dir = REF, ionizedhelium = true, heliumprofile = :schoening)
+        function compare(b)
+            behaviour(b) do
+                a = assemble(spec; dir = REF, kw...)
+                s = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+                    chosen = select(list, spec, a, model, [6550.0, 6575.0]; depth = 50, options...)
+                    grid = sample(chosen, model, (6550, 6575); spacing = 0.01, depth = 50, options...)
+                    synthesize(spec, a, model, grid; options...)
+                end
+                maximum(rows) do (λ, H)
+                    i = clamp(searchsortedlast(s.λ, λ), 1, length(s.λ) - 1)
+                    w = (λ - s.λ[i]) / (s.λ[i+1] - s.λ[i])
+                    abs(((1 - w) * s.H[i] + w * s.H[i+1]) / H - 1)
+                end
+            end
+        end
+        @test compare(Tlusty302()) < 5e-4
+        @test compare(Tlusty208()) > 0.05
+    end
     @testset "hhe35lt" begin
         dir = joinpath(@__DIR__, "reference302", "hhe")
         close(m, r, tol) = all(isapprox.(m, r; rtol = tol))

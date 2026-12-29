@@ -8,6 +8,8 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `hhe/cool.7`: the LTE-grey model of `hhe35lt.5` with an effective temperature of 15000 K.
 - `hhe/cool.cont`: the continuum that SYNSPEC 2.01 (`-O0 -fno-automatic`) computes for `cool.7` from 3660 to 3700 Å. Its
   line list had strong Fe II lines across that window, which SYNSPEC needs to compute it and which the file leaves out.
+- `hhe/helium.spec`: every twentieth point of the spectrum that SYNSPEC 2.01 computes from 6550 to 6575 Å, in vacuum
+  wavelengths, for `../reference/hhe/hhe35nl.7` with the lines of `ha.list` and the table profiles of He II (`IHE2PR = 1`).
 - `hhe/hhe35lt.7`: the converged LTE model.
 - `hhe/hhe35nc.7`: the converged non-LTE continuum model, which the tests do not compare yet.
 - `hhe/occupation.txt`: occupation probabilities that `WNSTOR` computes at two depths of the grey model of an A star,

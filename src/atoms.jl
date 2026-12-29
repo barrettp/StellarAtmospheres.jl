@@ -145,6 +145,10 @@ function fuse(nlow::Integer, njm1::Integer)
     f
 end
 
+# RDATA takes a negative Stark parameter as a logarithm; 3.02 leaves it to DOPGAM
+exponentiate(::Behaviour, s::Real) = s < 0 ? exp(constants().LN10 * s) : s
+exponentiate(::Tlusty302, s::Real) = s
+
 # The profile of an active classical line after the keywords have been applied (second half of RDATA).
 function resample(p::Sampling{I,T}, profile::Profile, exact::Bool, local_lower::Integer,
                   table::Union{Nothing,Symbol}, hydrogen::Bool) where {I,T}
@@ -153,7 +157,7 @@ function resample(p::Sampling{I,T}, profile::Profile, exact::Bool, local_lower::
         g = profile.damping
         ln10 = constants().LN10
         Γnat = 0 < g.Γnat < 10 ? exp(ln10 * g.Γnat) : g.Γnat
-        s₁ = g.stark[1] < 0 ? exp(ln10 * g.stark[1]) : g.stark[1]
+        s₁ = exponentiate(behaviour(), g.stark[1])
         profile = Voigt(Damping(Γnat, (s₁, g.stark[2], g.stark[3]), g.ΓvdW))
     end
     if table === :hybrid && profile isa Voigt && !exact

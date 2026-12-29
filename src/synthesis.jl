@@ -205,8 +205,10 @@ surplus(::Tlusty, atoms::Real, level::Real) = atoms - level
 surplus(::Corrected, atoms::Real, level::Real) = 0.0
 
 # the absorption induced by collisions of H₂ and H, whose table ends at 2500 K: above it Synspec takes its highest
-# temperature, and the structure of a model nothing
+# temperature, and the structure of a model nothing. Below the table SYNSPEC 2.01 extrapolates
 collide(::Tlusty, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) = absorb(table, ν, T, n₁, n₂)
+collide(::Tlusty302, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) =
+    absorb(table, ν, T, n₁, n₂; extrapolate = true)
 collide(::Corrected, table::Induced, ν::Real, T::Real, n₁::Real, n₂::Real) =
     T > maximum(table.T) ? 0.0 : absorb(table, ν, T, n₁, n₂)
 

@@ -12,8 +12,10 @@ not been measured with them.
 `Tlusty302()` does what the left column says, as far as the port goes: H-He LTE-grey models from 10000 K to 35000 K then
 agree with TLUSTY 3.02 to 1e-5, and the converged LTE model of 35000 K to 2e-4 in density and 5e-3 in the populations.
 The continuum spectrum of the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to 1e-4.
-It does not yet have the changes of 3.02 to the Rayleigh scattering of a model with a table and to the collisional rates,
-nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
+The damping widths of He I lines agree with 3.02 to 1e-15, the populations of a non-LTE model with Mg lines before its
+first iteration to 1e-3, and the He II 4 → 6 line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of
+hydrogen, the Rayleigh scattering of a model with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines
+were checked against the source alone.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
@@ -40,7 +42,7 @@ nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
 | the collisional ionization of the merged level of H I has Boltzmann factors of 1, computed with `EH/(1/kT)` (`collide`) | with `EH/kT`: a few percent less |
 | collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
 | the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
-| for elements other than H and He, excitation to the levels above the explicit ones is never counted as ionization: `COLIS` leaves out the loop over them when `N1Q ≥ 0`, and the loop is empty when `N1Q < 0` | counted, with those levels bound by the square of the ion's charge |
+| excitation to the levels above the explicit ones is never counted as ionization: `COLH` has its `NHL=N1Q` commented out for hydrogen without a merged level, and for other elements `COLIS` leaves out the loop over them when `N1Q ≥ 0`, and the loop is empty when `N1Q < 0` | counted, with those levels bound by the square of the ion's charge |
 | above level 10, `COLH` replaces the collisional ionization factor i³ of hydrogen by a polynomial whose coefficients it reads past the end of their table | i³ |
 | a line of a heavier element with collision code 0 gets no upward rate, and a downward rate left over from the transition before it; none of the light-element data files of the B-star test has one | Van Regemorter's formula with ḡ = 0.25 |
 | where a line has been dropped, Simpson's correction of the quadrature weights carries on through its points (`LINSEL`): 6×10⁻⁵ in the temperature of one iteration of a model with Mg II lines | it ends at them |
@@ -90,7 +92,13 @@ nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
 | in placing the points of a spectrum, `INISET` takes a wavelength step from a frequency, so whether a point is beyond the reach of the lines is judged at the start of each stretch between two lines | points between all line centers |
 | Synspec takes the speed of light in single precision (`CNM`, `CAS`), so that the wavelength of a point is 3.5e-8 too long: 4e-5 Å at Lyα, which changes the flux near the core of a narrow line by 0.1% | the wavelength of the point |
 | Synspec leaves the table of the He II line 3 → 5 unused, by a test of `j > 5` | used |
-| SYNSPEC takes 227.9384 Å for the He II limit of 227.838 Å, and chooses between it and 227.7776 Å in `HE2LIN` by `ILHE2(0)`, which lies before the array: if that is 0, the tabulated line at 1640.4 Å is put at 1641.2 Å | 227.838 Å, and 227.7776 Å for the series from 3 |
+| SYNSPEC 2.01 takes 227.9384 Å for the He II limit of 227.838 Å, and in vacuum wavelengths for the series from 3 and beyond too, for which it takes 227.7776 Å only when it writes air wavelengths: the tabulated line at 1640.4 Å is put at 1641.2 Å, that at 6560 Å at 6564.6 Å | 227.838 Å, and 227.7776 Å for the series from 3 |
+| SYNSPEC 2.01 extrapolates the H₂-H collision-induced absorption below the 1000 K of its table, linearly in the temperature | zero, as in Synspec 54 |
+| SYNSPEC 2.01 chooses among the atomic lines whose exponent gf − E/kT is above −50 (`INILIN`) | above −30, as in Synspec 54 and `INMOLI` |
+| a natural width of a Voigt line from −1.1 to 0 is that of a classical oscillator (`DOPGAM`) | only 0 is |
+| a negative first Stark parameter of a Voigt line, which `RDATA` no longer takes as a logarithm, is a factor on the approximate width from the effective quantum number, and 0 is no Stark broadening (`DOPGAM`) | it is a logarithm, and 0 asks for the approximation |
+| the derivative of the radiation pressure with temperature, in those of convection, is its value deep in the atmosphere at every depth: the line with the factor 1 − e^(−τ) is overwritten (`TRMDER`, `TRMDEP`) | with that factor, and zero from τ = 50 on |
+| the H₂⁻ free-free absorption is zero above the highest temperature of its table, where 208 stops (`h2minus`) | an error |
 | above the highest temperature of a He II table Synspec keeps the measure of the Doppler width of the point it computed before (`INTHE2`) | that of the depth |
 | Synspec takes the last explicit level of hydrogen from local thermodynamic equilibrium with the protons, whether or not it is a merged level (`HYDLIN`) | the population of the model, unless the level is merged |
 | Synspec moves the start of a spectrum up to the first line of the list, less four Doppler widths, if that is beyond the wavelength asked for, and so leaves out what the hydrogen lines do there | not reproduced in any setting: the spectrum begins where asked |
@@ -100,6 +108,13 @@ nor those of SYNSPEC 2.01 to the He II lines and to H₂-H absorption.
 | the Rybicki scheme solves for the temperature corrections without scaling the rows of its matrix (`LINEQS`), which differ by some 20 orders of magnitude: in the first iteration of the H-He model out of LTE those of the outer 14 depths are round-off, up to 9 times the temperature, in place of -5% | not reproduced in any setting: rows and columns are scaled |
 | out of LTE, the Rybicki scheme starts an iteration with radiative rates left from an earlier step: `INILAM` has its call of `RATES1` commented out | not reproduced in any setting: rates from the opacities of the model |
 | out of LTE, the Rybicki scheme takes the collisional rates of an iteration from the model before its first hydrostatic step (`COLRAT`, which `INILAM` sets), through the lambda iterations and the closing `RYBHEQ`: after one iteration of the H-He model densities differ by 1% and populations by 10%, after three temperatures by 8% | not reproduced in any setting: those of the current model. With TLUSTY's choice the 10000 K white dwarf takes 74 iterations in place of 50, and does not converge without molecules |
+
+Not reproduced, of 3.02 and SYNSPEC 2.01: `VOIGT` takes π and √π in single precision, which shows only where the
+damping parameter is so small (4e-9 for a He I line without natural width) that the function is mostly round-off: 23% in
+one population, 12% with the same constants. Where the temperatures of the convective derivatives straddle 16000 K, 3.02
+takes Irwin's partition functions at both (`ioverr`): 13% in the derivative of the density at one depth of a test. With
+approximate profiles for He II and He I (`IFHE2 > 0`, `IHE1PR = IHE2PR = 0`) SYNSPEC 2.01 stops with a segmentation
+fault, as `HE2LIN` reads `ILHE2(0)` of an array that is not allocated; the port computes those lines.
 
 Not reproduced: the iterations of complete linearization with a matrix of their own leave out an opacity table beyond its
 highest frequency, where the formal solutions take its 1 cm²/g (5e-7 of the opacity there). `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
@@ -162,4 +177,4 @@ IX do not reach there.
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
 | Iterations | the acceleration of the lambda iterations in complete linearization (`iacpp`, which the default of two lambda iterations does not reach), and repeated acceleration (`iacdp`) |
 | Temperature correction (`nlucy`) | the hydrostatic correction of the densities (`ihecor`), the transitions left out of the heating (`fort.2`), disks, molecules |
-| Spectrum synthesis | everything but the spectrum of a star from a model with populations, with its continuum, the lines of hydrogen and He II, and metal lines: the special profiles of He I lines and of the He II lines of the list, the satellites of the Lyman and Balmer lines and the Lyα wing with helium, the Stark tables of Gomez and, for hydrogen, of Schoening and Butler, the lines of hydrogen beyond 50 µm that have a list of their own, in non-LTE the levels given by the list, the matching of superlevels by their parity and the special profiles and escape probabilities of non-LTE lines, lines of the elements above zinc, the partition functions that Synspec has for the highest ions of carbon, nitrogen and oxygen, binary molecular line lists, disks, models without populations other than Kurucz's, spectra at air wavelengths and angle-dependent intensities |
+| Spectrum synthesis | the points that SYNSPEC 2.01 sets, which differ from those of Synspec 54 that the port follows (2316 against 2334 from 1630 to 1650 Å); everything but the spectrum of a star from a model with populations, with its continuum, the lines of hydrogen and He II, and metal lines: the special profiles of He I lines and of the He II lines of the list, the satellites of the Lyman and Balmer lines and the Lyα wing with helium, the Stark tables of Gomez and, for hydrogen, of Schoening and Butler, the lines of hydrogen beyond 50 µm that have a list of their own, in non-LTE the levels given by the list, the matching of superlevels by their parity and the special profiles and escape probabilities of non-LTE lines, lines of the elements above zinc, the partition functions that Synspec has for the highest ions of carbon, nitrogen and oxygen, binary molecular line lists, disks, models without populations other than Kurucz's, spectra at air wavelengths and angle-dependent intensities |
