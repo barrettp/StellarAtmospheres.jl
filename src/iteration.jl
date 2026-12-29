@@ -51,6 +51,15 @@ end
 suffices(::Behaviour, surface, Δmax) = false
 suffices(::Tlusty302, surface, Δmax) = maximum(abs, surface; init = zero(Δmax)) <= SURFACE_MARGIN * Δmax
 
+# The Λ iterations once the temperature has settled. 3.02 sets the smaller number (`NITLAM`) and never takes it.
+taper(::Behaviour, nλ, nλtemp) = nλtemp
+taper(::Tlusty302, nλ, nλtemp) = nλ
+
+# Whether the cross-sections of the iron lines are made again after iteration i: in 3.02 the call of IROSET for this
+# is commented out
+remakes(::Behaviour, i::Integer) = i in IRON_RESET
+remakes(::Tlusty302, i::Integer) = false
+
 # the last iteration that is complete because it follows an extrapolation
 horizon(::Corrected) = typemax(Int)
 horizon(::Tlusty) = NG_LAST_COMPLETE
@@ -173,7 +182,8 @@ iteration they are computed once more, for the `zd` of the result.
 
 In LTE the `model` of the result has the variables of the last iteration. Out of LTE every iteration first brings the
 populations into statistical equilibrium with the radiation, `nλ` times (`nλtemp` times once no temperature changes by
-more than a fraction `Δmaxtemp`), and the result is that of one more such step after the last iteration.
+more than a fraction `Δmaxtemp`; [`Tlusty302`](@ref) keeps `nλ`), and the result is that of one more such step after
+the last iteration.
 
 The keywords are those of [`linearize`](@ref) and [`solve`](@ref)`(linearization)`, `niter`, `Δmax`, `popzch` (level
 groups below this fraction of the atoms of their element do not count in the convergence), `kantorovich`
@@ -286,7 +296,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
             # has changed by more than Δmaxtemp in one since the last time (LIROST) and with the model of the iteration (IROSET)
             i == 1 && (changed = false)
             changed |= temperature > Δmaxtemp
-            if i in IRON_RESET && changed
+            if remakes(b, i) && changed
                 held === nothing ? (iron[] = blanket(spec, atoms, model, grid; bergfc, kw...)) :
                                    (held = refresh(held, spec, atoms, abund, model, grid; bergfc, kw...); iron[] = held.iron)
                 changed = false
@@ -295,7 +305,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
         change = maximum(abs, discount!(c.change, s, number + FIXED_ROWS))
         push!(history, Iteration{T}(change, temperature, p.reused, extrapolated))
         model = remake(model, c.ψ, l)
-        temperature < Δmaxtemp && (loops = nλtemp)
+        temperature < Δmaxtemp && (loops = taper(b, nλ, nλtemp))
         corrections = retain(b, corrections, i, temperature; ngstart, Δmaxtemp)
         if profiles === nothing && held !== nothing      # the profiles of the superlines follow the temperature
             moved = findall(x -> abs(x) >= SUPERLINE_CHANGE, view(c.change, number + TEMPERATURE_ROW, :))

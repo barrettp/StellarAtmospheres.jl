@@ -15,6 +15,7 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
   wavelengths, for `../reference/hhe/hhe35nl.7` with the lines of `ha.list` and the table profiles of He II (`IHE2PR = 1`).
 - `hhe/hhe35lt.7`: the converged LTE model.
 - `hhe/hhe35nc.7`: the converged non-LTE continuum model.
+- `hhe/hhe35nl.7`: the converged non-LTE model with lines, from `hhe35nc.7`.
 - `turb`, `iron`, `metals`, `molecules`, `optab/rybicki.7` and `radiative.7`: the models of the inputs of the same names,
   run as for 208. 3.02 overflows an array where a run has more frequencies than its opacity table, so that the two table
   models are those of a copy that only allocates it larger.

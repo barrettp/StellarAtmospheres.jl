@@ -71,6 +71,10 @@ keep(::Tlusty208, x) = zero(x)
 decide(::Behaviour, m, mid) = mid
 decide(::Tlusty208, m, mid) = m
 
+# 3.02 counts twice how the radiative force at the surface changes with the density there
+amplify(::Behaviour, x) = x
+amplify(::Tlusty302, x) = 2x
+
 # The derivative of the column of `overlie` where the surface is at or below the height of the radiative force: BHED takes
 # the value of the function there in place of its derivative, which is -1.
 incline(::Behaviour, F) = -one(F)
@@ -332,7 +336,7 @@ function press!(M::BlockTridiagonal, b, p, e::Equilibrium, star::Star)
     for k in 1:p.nf
         M.B[row, k, 1] = x1 * p.g[k, 1] * p.fH[k] * p.χ[k, 1]
     end
-    rtn = keep(behaviour(), x1 * wmm[1] / ρ[1] * force)
+    rtn = amplify(behaviour(), keep(behaviour(), x1 * wmm[1] / ρ[1] * force))
     for x in axes(p.dχ, 1)
         M.B[row, row+x, 1] = x1 * dforce[x]
     end
@@ -487,6 +491,10 @@ function heat!(M::BlockTridiagonal, b, p, e::Equilibrium, teff, viscous)
         M.B[row, number, d] += e.density[1, d] * redif
         M.A[row, elec, d] -= e.density[2, d] * redif
         M.B[row, elec, d] -= e.density[1, d] * redif
+        if d == size(M.B, 3)
+            M.B[row, number, d] += e.particles[1] * redif
+            M.A[row, number, d] += e.particles[2] * redif
+        end
     end
     nothing
 end

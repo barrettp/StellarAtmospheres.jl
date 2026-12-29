@@ -2230,6 +2230,8 @@ end
         behaviour(Tlusty302()) do
             lt = newer("hhe/hhe35lt.7")
             agree(iterate_(Feautrier(), load("hhe/hhe35nc.5"), lt), "hhe/hhe35nc.7", 3e-4, 1e-2)
+            nc = newer("hhe/hhe35nc.7")
+            agree(iterate_(Feautrier(), load("hhe/hhe35nl.5"), nc), "hhe/hhe35nl.7", 2e-5, 2e-4)
             agree(iterate_(Feautrier(), load("hhe/hhe35lt.5"); ξ = 10.0), "turb/hhe35lt.7", 5e-4, 1e-2)
             agree(grey(load("hhe/hhe115conv.5"); ξ = 8.0), "turb/conv.7", 1e-3, 2e-2)
 

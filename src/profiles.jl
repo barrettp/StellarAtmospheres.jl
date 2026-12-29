@@ -174,12 +174,13 @@ end
 
 function shape(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
     shift, strength, λ = lookup(line.n, line.m, line.z)
+    shift = contract(behaviour(), shift, line.z)
     helium = line.z == 2
     field = exp(HOLTSMARK_EXPONENT * log(gas.ne)) * HOLTSMARK_FIELD[helium ? 2 : 1]
     dβ = λ * λ * (1 / constants().LIGHT) / (field * shift)
     βD = Δν * dβ
     wings = OSCILLATOR_SIGMA_SP * strength * dβ
-    core = OSCILLATOR_SIGMA_SP * (line.f - strength) * (1 / Δν) * (1 / SQRT_PI)
+    core = raise(behaviour(), OSCILLATOR_SIGMA_SP * (line.f - strength) * (1 / Δν) * (1 / SQRT_PI))
     a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
     factor = helium ? 1.0 : 2.0
     map(ν) do ν
@@ -188,6 +189,13 @@ function shape(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
         approximate(p, β, βD, a, gas.crossover[], factor) * wings + (abs(v) <= PROFILE_CORE ? exp(-v * v) * core : 0.0)
     end
 end
+
+# The shift of a component from that of STARK0. 3.02 divides it by z⁵ there and LINPRO still takes the field of He II,
+# whose β then has z⁵ twice. The strength of its Doppler core is not left negative.
+contract(::Behaviour, shift::Real, z::Integer) = shift
+contract(::Tlusty302, shift::Real, z::Integer) = shift / z^5
+raise(::Behaviour, core::Real) = core
+raise(::Tlusty302, core::Real) = max(core, zero(core))
 
 # the Stark wings alone, with the whole oscillator strength (PROFIL with IP = 2)
 function wings(p::Stark, ν::AbstractVector, Δν::Real, line, gas)

@@ -133,6 +133,11 @@ bound(::Star; overlayer::Bool = overlays(behaviour()), kw...) = Semiinfinite(ove
 overlays(::Behaviour) = true
 overlays(::Tlusty302) = false
 
+# Whether the second solution keeps the scattering in its matrix, as in 3.02 whatever `ILMCOR` = 3 says, so that the
+# approximate lambda operator includes it and the source derivatives are those of the whole source function
+couples(::Behaviour) = false
+couples(::Tlusty302) = true
+
 function bound(::Disk; zsymmetry::Integer = 9, kw...)
     zsymmetry >= 0 || throw(ArgumentError("disks without symmetry about the central plane (ifz0 < 0) are not implemented"))
     Midplane()
@@ -180,7 +185,8 @@ with [`Midplane`](@ref) the last point is the central plane of a disk.
 A first solution for the intensities at each of the `angles` gives the Eddington factors. A second one, for the mean
 intensity with these factors, has the scattered part of the first mean intensity in its source function (`λcorrection =
 :scattering`),
-and gives the approximate lambda operator.
+and gives the approximate lambda operator. With [`Tlusty302`](@ref) the second solution keeps the scattering in its
+matrix instead.
 """
 function solve(::Feautrier, angles::Angles, ν::Real, m::AbstractVector, T::AbstractVector, ρ::AbstractVector,
                χ::AbstractVector, η::AbstractVector, σ::AbstractVector; boundary::Boundary = Semiinfinite())
@@ -252,7 +258,8 @@ function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, 
 
     # second solution: the mean intensity with these Eddington factors, a tridiagonal system
     # -a[i] J[i-1] + b[i] J[i] - c[i] J[i+1] = s[i]
-    source = S .+ ε .* SVector(J̃)
+    coupled = couples(behaviour())
+    source = coupled ? S : S .+ ε .* SVector(J̃)
     a, b, c′, s = MVector{ND,R}(undef), MVector{ND,R}(undef), MVector{ND,R}(undef), MVector{ND,R}(source)
     a[1] = 0
     c′[ND] = 0
@@ -267,6 +274,11 @@ function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, 
         b[id] = (α + γ) * fK[id] + 1
     end
     a[ND], b[ND], s[ND] = terminate(boundary, 1 / Δτ[ND-1], fK[ND-1], fK[ND], fHlower, s[ND], Bν, ∂B)
+    if coupled
+        for id in 1:ND
+            b[id] -= ε[id]
+        end
+    end
 
     d, J, z = MVector{ND,R}(undef), MVector{ND,R}(undef), MVector{ND,R}(undef)   # J[i] = J′[i] + d[i] J[i+1]
     z[1] = 1 / b[1]                             # z the inverse pivots
@@ -279,14 +291,14 @@ function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, 
     end
     # back substitution, and the diagonal of the inverse from the elimination from the bottom up, e
     Λ = MVector{ND,R}(undef)
-    Λ[ND] = z[ND]
     e = a[ND] / b[ND]
+    Λ[ND] = coupled ? 1 / (1 - e * d[ND-1]) : z[ND]   # 3.02 leaves out 1/b[ND]
     for id in ND-1:-1:1
         J[id] += d[id] * J[id+1]
         Λ[id] = z[id] / (1 - d[id] * e)
         e = a[id] / (b[id] - c′[id] * e)
     end
-    H = fH * J[1] - source[1] * q₀
+    H = fH * J[1] - (coupled ? S[1] + ε[1] * J[1] : source[1]) * q₀
     (; J = SVector(J), fK = SVector(fK), Λ = SVector(Λ), fH, fHlower, H, q₀, u₀)
 end
 

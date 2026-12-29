@@ -14,6 +14,8 @@ The sums over frequency of the rate equations of a non-LTE model, from [`integra
   (transition, depth) (`DRDT`)
 - `B`: the derivatives of the rate equations that come from the radiation field at the frequencies of the approximate
   lambda operator, through `Λ*` and the source function, an array (variable, level group, depth) (`APT`, `APN`, `APP`)
+- `edge`: those at the lower boundary through its condition, an array (variable, level group) with the variables of
+  `derive!`'s `dS₋` (`AAPT`, `AAPN`, `AAPP`, `AAPM`, `APM`), which only 3.02 has
 - `J`: the derivatives of the rate equations with respect to the mean intensities at the linearized frequencies, an
   array (frequency, level group, depth)
 - `replaced`: the reference levels, whose rate equations give way to the conservation of the atoms, (level, depth)
@@ -29,6 +31,7 @@ struct Kinetics{T<:Real}
     rates::Rates{Matrix{T}}
     slope::Matrix{T}
     B::Array{T,3}
+    edge::Matrix{T}
     J::Array{T,3}
     replaced::BitMatrix
     zeroed::BitMatrix
@@ -36,7 +39,7 @@ struct Kinetics{T<:Real}
 end
 
 Kinetics(nk::Integer, nx::Integer, ng::Integer, nf::Integer, nlevel::Integer, nd::Integer; iron = nothing) =
-    Kinetics(Rates(zeros(nk, nd), zeros(nk, nd)), zeros(nk, nd), zeros(nx, ng, nd), zeros(nf, ng, nd),
+    Kinetics(Rates(zeros(nk, nd), zeros(nk, nd)), zeros(nk, nd), zeros(nx, ng, nd), zeros(nx + 2, ng), zeros(nf, ng, nd),
              falses(nlevel, nd), falses(nlevel, nd), iron)
 
 Base.show(io::IO, k::Kinetics) =
@@ -59,9 +62,11 @@ end
 struct Responses{T<:Real}
     source::Array{T,3}
     net::Array{T,3}
+    edge::Matrix{T}                  # Λ dS₋ at the lower boundary (variable, i)
 end
 
-Responses(nx::Integer, ng::Integer, nd::Integer, n::Integer) = Responses(zeros(nx, nd, n), zeros(ng, nd, n))
+Responses(nx::Integer, ng::Integer, nd::Integer, n::Integer) =
+    Responses(zeros(nx, nd, n), zeros(ng, nd, n), zeros(nx + 2, n))
 
 clear!(::Nothing) = nothing
 clear!(r::Responses) = (fill!(r.net, 0); r)
@@ -69,9 +74,14 @@ clear!(r::Responses) = (fill!(r.net, 0); r)
 # set the source derivatives of one depth and frequency; there are none at a linearized point
 prime!(::Nothing, id::Integer) = nothing
 
-function prime!((r, i, dS, Λ)::Tuple, id::Integer)
+function prime!((r, i, dS, Λ, dS₋)::Tuple, id::Integer)
     for v in axes(dS, 1)
         r.source[v, id, i] = Λ[id] * dS[v, id]
+    end
+    if id == size(dS, 2) && couples(behaviour())        # no other behaviour has these terms in its rate equations
+        for v in axes(dS₋, 1)
+            r.edge[v, i] = Λ[id] * dS₋[v]
+        end
     end
     nothing
 end
@@ -85,6 +95,7 @@ end
 # add the first n frequencies of a block to the sums of the depth id
 function add!(s::Kinetics, r::Responses, n::Integer, id::Integer)
     mul!(view(s.B, :, :, id), view(r.source, :, id, 1:n), view(r.net, :, id, 1:n)', true, true)
+    id == size(s.B, 3) && mul!(s.edge, view(r.edge, :, 1:n), view(r.net, :, id, 1:n)', true, true)
     s
 end
 
@@ -93,7 +104,7 @@ end
 slope(σ::Real, abtra::Real, emtra::Real, x::Real, w₀::Real) = (abtra - emtra * x) * σ * w₀
 
 # Add the frequency `ij` with weight w to the sums of the depth id, of the survey d, where J is the mean intensity at
-# each depth. `response` is (responses, i, dS, Λ) at a frequency of the approximate lambda operator, the i-th of its
+# each depth. `response` is (responses, i, dS, Λ, dS₋) at a frequency of the approximate lambda operator, the i-th of its
 # block, and `nothing` at a linearized one, and `index` the group of each level. The downward rates still lack the
 # factor of `invert!`.
 function add!(s::Kinetics, atoms::Atoms, table::CrossSections, ij::Integer, w::Real, J::AbstractVector, id::Integer, d,
@@ -257,18 +268,27 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
         for v in axes(s.B, 1)
             M.B[row, number+v, d] += s.B[v, k, d]
         end
+        if d == size(s.B, 3)                            # through the condition at the lower boundary
+            for v in axes(s.B, 1)
+                M.A[row, number+v, d] += s.edge[v, k]
+            end
+            M.A[row, number, d] += s.edge[end-1, k]
+            M.B[row, number, d] += s.edge[end, k]
+        end
         # A negligible group loses its derivatives by the populations only, as in TLUSTY. One with no atoms enters no
         # other equation and gets no correction; TLUSTY takes an emptied one out of the system, after summing the
         # other equations with the populations that it has gained since.
         members = levels[k]
         if empty[k]
             M.B[row, void[k] ? Colon() : column.(eachindex(levels)), d] .= 0
+            M.A[row, :, d] .= 0
             M.B[row, row, d] = 1
             b[row, d] = 0
         elseif all(n -> s.zeroed[n, d] && !s.replaced[n, d], members) && ispinned(behaviour(), atoms, members)
             # Levels that are left out have no rate equation of their own. What they still hold, when the radiation that
             # leaves them out is newer than their populations, is taken away (RATMAT).
             M.B[row, :, d] .= 0
+            M.A[row, :, d] .= 0
             M.B[row, row, d] = 1
             b[row, d] = -sum(n -> pop[n], members)
         end
@@ -282,6 +302,7 @@ function equilibrate!(M::BlockTridiagonal, b, d, p, c, s::Kinetics; bergfc::Real
         row = column(index[n])
         ratio = ne * sbf[n] * wop[n]
         M.B[row, :, d] .= 0
+        M.A[row, :, d] .= 0
         M.B[row, row, d] = 1
         M.B[row, column(index[ion.nnext]), d] = -ratio * share(ion.nnext)
         b[row, d] = ratio * held[ion.nnext] - held[n]
