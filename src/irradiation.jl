@@ -124,7 +124,7 @@ function irradiate(method::Feautrier, spec::Spec, atoms::Atoms, model::Model,
         throw(ArgumentError("preconditioning precond = :$precond is not implemented"))
 
     shapes = supply(profiles, spec, atoms, model, freq; bergfc, kw...)     # not reassigned: the tasks take it
-    table = tabulate(atoms, freq; bfinterp)
+    table = tabulate(atoms, freq; bfinterp, ξ = get(kw, :ξ, 0.0))
     radiation, χ = trace(method, spec, atoms, table, model; bergfc, profiles = shapes, kw...)
     K = constants()
     hk, bn, pi4h = K.HK, K.BN, K.PI4H

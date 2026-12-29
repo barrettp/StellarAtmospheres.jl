@@ -5,6 +5,7 @@
 # respect to the temperature are finite differences at the gas pressure of the model (OPACTR).
 
 const RYBICKI_STEP = 1e-2          # relative displacement of the temperature for the derivatives (DELT of OPACTR)
+const LOWER_STEP = 0.001           # the relative step in temperature at the lower face (RYBENE)
 const RADIATION_SCALE = 4          # the radiative force of the displaced model goes as the fourth power of the temperature
 const THIRD = 1 / 3
 const PRESSURE_FLOOR = 1e-3        # the least gas pressure, as a fraction of the weight of the gas above (Corrected)
@@ -349,7 +350,8 @@ end
 # the dense system for the temperature corrections that the elimination of the radiation field leaves, before the
 # derivatives of the approximate lambda operator (RYBENE) are added. The points that the selection of the lines has
 # dropped have no weight and are left out.
-function eliminate(freq::Union{Frequencies,TableSections}, model::Model, slope::Slope, radiation::Radiation, reint, redif, angles)
+function eliminate(freq::Union{Frequencies,TableSections}, model::Model, slope::Slope, radiation::Radiation, reint, redif, angles,
+                   boundary::Boundary)
     nd = length(model.dm)
     wm, wr = zeros(nd, nd), zeros(nd)
     vau, val = zeros(nd, nd), zeros(nd)
@@ -366,8 +368,8 @@ function eliminate(freq::Union{Frequencies,TableSections}, model::Model, slope::
         dabt .= view(slope.dχ, j, :)
         dsct .= view(slope.dσ, j, :)
         demt .= view(slope.dη, j, :)
-        τ₀ = abso[1] * model.dm[1] / 2
-        u₀ = sum(w * exp(-τ₀ / μ) for (w, μ) in zip(angles.w, angles.μ))
+        τ₀ = overlying(boundary, abso[1], model.dm[1])
+        u₀ = covered(boundary) ? sum(w * exp(-τ₀ / μ) for (w, μ) in zip(angles.w, angles.μ)) : 0.0
         refill!(e, wm, wr, ν, freq.w[j], view(radiation.J, j, :), view(radiation.fK, j, :), radiation.fH[j],
                 radiation.fHlower[j], radiation.q₀[j], u₀, abso, emis, scat, dabt, demt, dsct, model, reint, redif)
         copyto!(dl, 1, e.ra, 2, nd - 1)
@@ -697,7 +699,7 @@ function converge(::Rybicki, spec::Spec, atoms::Atoms, abund::Abundances, model:
         forms === nothing && (forms = divide(taurs, τdiv, 0))
         reint, redif = forms
         # RYBSOL
-        wm, wr, vau, val = eliminate(grid, model, slope, radiation, reint, redif, angles)
+        wm, wr, vau, val = eliminate(grid, model, slope, radiation, reint, redif, angles, boundary)
         wr .+= flux .* redif
         convect!(wm, wr, model, composition.abund, ptotal, pressure(grid, radiation), κ, taurs, reint, redif, gravity,
                  flux; hmix, kw...)
@@ -736,6 +738,46 @@ function pressure(freq::Union{Frequencies,TableSections}, radiation::Radiation)
     constants().PCK .* pra
 end
 
+# The pressures at the faces of RYBENE. 208 takes the gas pressure for the total less the radiation pressure `rest`, and
+# the radiation pressure of the face above for the face below too. 3.02 takes the mean of the gas pressures of the two
+# depths and the radiation pressure of the face itself, and at the deepest depth multiplies that by 4π/c a second time
+compress(::Behaviour, rest, pgas, id, other) = rest
+compress(::Tlusty302, rest, pgas, id, other) = sqrt(pgas[id] * pgas[other])
+beneath(::Behaviour, pr0, pradt, id) = pr0
+beneath(::Tlusty302, pr0, pradt, id) = sqrt(pradt[id] * pradt[id+1])
+deepest(::Behaviour, pr0) = pr0
+deepest(::Tlusty302, pr0) = constants().PCK * pr0
+
+# The derivatives of the convective flux in RYBENE. At the lower face 208 leaves the factor of the radiative losses out
+# of the derivative by the gradient and takes the difference of the two faces by the temperature of the next depth for
+# that of the depth itself. 3.02 has both right. It also takes the perturbed flux with the adiabatic gradient of the
+# unperturbed one, adds terms for the changes of that gradient and of the losses, which lack the factor 3F/2Δ of the flux
+# and divide by the step twice, takes that step at the lower face too, and leaves out a depth with no flux at its upper
+# face. Where the lower face is radiative, its terms take the losses of the upper one
+attenuate(::Behaviour, c₁) = c₁
+attenuate(::Tlusty208, c₁) = one(c₁)
+subtract(::Behaviour, dhcdt, dhcdtp, dhcdtu) = dhcdtu - dhcdt
+subtract(::Tlusty208, dhcdt, dhcdtp, dhcdtu) = dhcdtp - dhcdtu
+nudge(::Behaviour, dert) = LOWER_STEP
+nudge(::Tlusty302, dert) = dert
+pin(::Behaviour, adiabat) = nothing
+pin(::Tlusty302, adiabat) = adiabat
+skips(::Behaviour, flux) = false
+skips(::Tlusty302, flux) = flux <= 0
+inherit(::Behaviour, face, above) = face
+inherit(::Tlusty302, face, above) = face.excess > 0 ? face : above
+adjust(::Behaviour, c₁, c₂, Δad, B, dert) = zero(dert)
+adjust(::Tlusty302, c₁, c₂, Δad, B, dert) = -c₁ * (Δad * 0.5 / dert) * 0.5 / dert - c₂ * B
+
+# C1 = ∂ln F/∂ln Δ over 3/2Δ and C2 of a face with the losses b of its cubic, where Δ is the excess of the gradient over
+# the adiabatic one
+function factors(face, Δ::Real)
+    bb = face.b / 2
+    face.excess > 0 && bb * bb + Δ > 0 || return zero(Δ), zero(Δ)
+    c₁ = 1 - bb / sqrt(bb * bb + Δ)
+    c₁, c₁ - bb * bb / (1 - c₁)
+end
+
 """
     convect!(wm, wr, model, abund, ptotal, pradt, abrosd, reint, redif, gravity, flux; hmix, topdepth, dert, ...)
 
@@ -755,9 +797,11 @@ function convect!(wm::AbstractMatrix, wr::AbstractVector, model::Model, abund::A
     aconml, bconml, cconml = mix(mltype)
     flxc = zeros(nd)
     anerel(id) = model.elec[id] / (ρ[id] / abund.wmm[id] + model.elec[id])
-    mixing(id, t0, p0, pr0, ab0, dlt) = mix(abund, id, t0, p0, p0 - pr0, pr0, ab0, dlt; hmix, grav = gravity, flux, aconml,
-                                           bconml, cconml, dift = δTderiv, difp = δP, ifentr = entropy,
-                                           anerel = anerel(id), tau = taurs[id])
+    mixing(id, t0, p0, pg0, pr0, ab0, dlt; adiabat = nothing) =
+        mix(abund, id, t0, p0, pg0, pr0, ab0, dlt; hmix, grav = gravity, flux, aconml, bconml, cconml, dift = δTderiv,
+            difp = δP, ifentr = entropy, anerel = anerel(id), tau = taurs[id], adiabat)
+    b = behaviour()
+    pgas = model.totn .* constants().BOLTZMANN .* T              # PGS
     for id in topdepth:nd
         Tid, P, Tm, Pm = T[id], ptotal[id], T[id-1], ptotal[id-1]
         pr0 = sqrt(pradt[id] * pradt[id-1])
@@ -765,17 +809,18 @@ function convect!(wm::AbstractMatrix, wr::AbstractVector, model::Model, abund::A
         dlp = 1 / log(P / Pm)
         dlt = log(Tid / Tm) * dlp
         ddt0, ddtm = dlp / Tid, -dlp / Tm
-        m = mixing(id, t0, p0, pr0, ab0, dlt)
+        pg0 = compress(b, p0 - pr0, pgas, id, id - 1)
+        m = mixing(id, t0, p0, pg0, pr0, ab0, dlt)
         flxc[id] = m.flxcnv
-        dhcdd = 0.0
-        if m.excess > 0
-            bb = m.b / 2
-            dhcdd = 1.5 / m.excess * m.flxcnv * (1 - bb / sqrt(bb * bb + (dlt - m.grdadb)))
-        end
-        m1 = mixing(id, (1 + dert) * t0, p0, pr0, ab0, dlt)
+        skips(b, m.flxcnv) && continue
+        c₁, c₂ = factors(m, dlt - m.grdadb)
+        dhcdd = m.excess > 0 ? 1.5 / m.excess * m.flxcnv * c₁ : 0.0
+        m1 = mixing(id, (1 + dert) * t0, p0, pg0, pr0, ab0, dlt; adiabat = pin(b, m.grdadb))
         dhcdt0 = (m1.flxcnv - m.flxcnv) * 0.5 / dert
-        dhcdt = dhcdt0 / Tid + dhcdd * ddt0
-        dhcdtm = dhcdt0 / Tm + dhcdd * ddtm
+        extra = adjust(b, c₁, c₂, m1.grdadb - m.grdadb, 1.5 * m.b, dert)
+        dhcdt = dhcdt0 / Tid + dhcdd * ddt0 + extra / Tid
+        dhcdtm = dhcdt0 / Tm + dhcdd * ddtm + extra / Tm
+        upper = m
         if redif[id] > 0
             wm[id, id-1] += dhcdtm * redif[id]
             wm[id, id] += dhcdt * redif[id]
@@ -788,15 +833,21 @@ function convect!(wm::AbstractMatrix, wr::AbstractVector, model::Model, abund::A
             dlp = 1 / log(Pp / P)
             dlt = log(Tp / Tid) * dlp
             ddtp0, ddtpm = dlp / Tp, -dlp / Tid
-            m = mixing(id, t0, p0, pr0, ab0, dlt)
-            dhcddp = m.excess > 0 ? 1.5 / m.excess * m.flxcnv : 0.0
-            m1 = mixing(id, 1.001 * t0, p0, pr0, ab0, dlt)
-            dhcdt0 = (m1.flxcnv - m.flxcnv) * 500
-            dhcdtp = dhcdt0 / Tp + dhcddp * ddtp0
-            dhcdtu = dhcdt0 / Tid + dhcddp * ddtpm
+            pr1 = beneath(b, pr0, pradt, id)
+            pg1 = compress(b, p0 - pr1, pgas, id, id + 1)
+            m = mixing(id, t0, p0, pg1, pr1, ab0, dlt)
+            face = inherit(b, m, upper)
+            c₁, c₂ = factors(face, dlt - m.grdadb)
+            dhcddp = m.excess > 0 ? 1.5 / m.excess * m.flxcnv * attenuate(b, c₁) : 0.0
+            h = nudge(b, dert)
+            m1 = mixing(id, (1 + h) * t0, p0, pg1, pr1, ab0, dlt; adiabat = pin(b, m.grdadb))
+            dhcdt0 = (m1.flxcnv - m.flxcnv) * 0.5 / h
+            extra = adjust(b, c₁, c₂, m1.grdadb - m.grdadb, 1.5 * face.b, dert)
+            dhcdtp = dhcdt0 / Tp + dhcddp * ddtp0 + extra / Tp
+            dhcdtu = dhcdt0 / Tid + dhcddp * ddtpm + extra / Tid
             rdelm = ρ[id] / ((dm[id+1] - dm[id-1]) / 2) * reint[id]
             wm[id, id-1] -= rdelm * dhcdtm
-            wm[id, id] += rdelm * (dhcdtp - dhcdtu)
+            wm[id, id] += rdelm * subtract(b, dhcdt, dhcdtp, dhcdtu)
             wm[id, id+1] += rdelm * dhcdtp
             wr[id] -= rdelm * (m.flxcnv - flxc[id])
         else
@@ -805,10 +856,11 @@ function convect!(wm::AbstractMatrix, wr::AbstractVector, model::Model, abund::A
             dlp = 1 / log(Pp / P)
             dlt = log(Tp / Tid) * dlp
             ddtp0 = dlp / Tp
-            m = mixing(id, t0, p0, pr0, ab0, dlt)
+            pr1 = deepest(b, pr0)
+            m = mixing(id, t0, p0, p0 - pr1, pr1, ab0, dlt)
             m.flxcnv > 0 || continue
             dhcddp = m.excess > 0 ? 1.5 / m.excess * m.flxcnv : 0.0
-            m1 = mixing(id, 1.001 * t0, p0, pr0, ab0, dlt)
+            m1 = mixing(id, 1.001 * t0, p0, p0 - pr1, pr1, ab0, dlt)
             dhcdtp = (m1.flxcnv - m.flxcnv) * 1e3 / t0 * 0.5 + dhcddp * ddtp0
             rdelm = ρ[id] / ((dm[id] - dm[id-2]) / 2) * reint[id]
             wm[id, id-1] += rdelm * (dhcdt - dhcdtp)

@@ -664,9 +664,10 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
                    radzero::Real = 1e-20, ξ::Real = 0.0, turbpressure::Bool = true, bergfc::Real = 1.0,
                    hcollisions::Union{Nothing,Symbol} = nothing, popzero::Real = 1e-20,
                    removed::Union{Nothing,AbstractVector{Bool}} = nothing, iteration::Integer = 1,
-                   zsymmetry::Integer = 9, hydrocorr::Bool = false, reused::Bool = false, fixmodel::Bool = false, kw...)
+                   zsymmetry::Integer = 9, hydrocorr::Bool = false, reused::Bool = false, fixmodel::Bool = false,
+                   overlayer::Bool = overlays(behaviour()), kw...)
     hold(spec, atoms, abund, model, freq; fixmodel)
-    o, e = prepare(method, spec, atoms, abund, model, freq; ξ, bergfc, zsymmetry, reused, kw...)    # ξ: for the profiles too
+    o, e = prepare(method, spec, atoms, abund, model, freq; ξ, bergfc, zsymmetry, overlayer, reused, kw...)    # ξ: for the profiles too
     levels, points, radiation = e.levels, e.points, e.radiation
     nf, nd = length(points), length(model.dm)
     wmm = abund.wmm[1:nd]
@@ -675,7 +676,7 @@ function linearize(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundance
     g = w .* view(e.counted, points, :)               # the weights of the frequencies in the radiative force
     z = elevate(spec.object, model, e, g, J, fK, wmm; iteration, zsymmetry, hydrocorr)
     p = (; nf, m = model.dm, T = model.temp, ρ = model.dens, ne = model.elec, popul = model.popul, wmm, N,
-         vturb = stir(ξ, turbpressure), z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry),
+         vturb = stir(ξ, turbpressure), z = vec(z), iteration, reused, boundary = bound(spec.object; zsymmetry, overlayer),
          ν = freq.ν[points], w, g, J, fK,
          fH = radiation.fH[points], fHlower = radiation.fHlower[points], q₀ = radiation.q₀[points],
          u₀ = radiation.u₀[points],

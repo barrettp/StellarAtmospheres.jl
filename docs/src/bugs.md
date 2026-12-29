@@ -9,16 +9,24 @@ Each row is something that TLUSTY 3.02, or for spectra SYNSPEC 2.01, does, and w
 (`Corrected()`); see [Design](design.md). The rows come from reading their sources, and most of the sizes quoted have
 not been measured with them.
 
-`Tlusty302()` does what the left column says, as far as the port goes: H-He LTE-grey models from 10000 K to 35000 K then
-agree with TLUSTY 3.02 to 1e-5, and the converged LTE model of 35000 K to 2e-4 in density and 5e-3 in the populations.
-The continuum spectrum of the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to 1e-4.
-The damping widths of He I lines agree with 3.02 to 1e-15, the populations of a non-LTE model with Mg lines before its
-first iteration to 1e-3, and the He II 4 → 6 line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of
-hydrogen, the Rayleigh scattering of a model with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines
-were checked against the source alone.
+`Tlusty302()` does what the left column says, as far as the port goes: the converged convective model of a pure-hydrogen
+white dwarf of 10000 K and log g 8 agrees with TLUSTY 3.02 to 1e-4 in temperature and column mass and 3e-4 in electron
+density. A star of 5500 K with an opacity table agrees to 1e-4 in temperature, column mass and density, and to 1e-3 in
+the populations except neutral Mg and Ca in the Rybicki scheme, which are 1.2% apart: 3.02's own scheme for a held
+structure agrees there with this package. H-He LTE-grey models from 10000 K to 35000 K agree with TLUSTY 3.02 to
+1e-5, and the converged LTE model of 35000 K to 2e-4 in density and 5e-3 in the populations. The continuum spectrum of
+the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to 1e-4. The damping widths of He I lines agree with
+3.02 to 1e-15, the populations of a non-LTE model with Mg lines before its first iteration to 1e-3, and the He II 4 → 6
+line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of hydrogen, the Rayleigh scattering of a model
+with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines were checked against the source alone.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
+| a model atmosphere leaves out what lies above its first depth point, by the new default `IUBC = -1`: in a white dwarf of 10000 K the surface is 500 K cooler than with 208 | counted (`iubc = 0`) |
+| the far wings of the Lyman lines to the levels 4 to 9 are added outside the frequencies of those lines, with oscillator strengths of their own, of which that to the level 8 is `3.183e03` for `3.183e-3` (`LUPPER`): in that white dwarf it is most of the opacity at 885 Å, and raises the Rosseland mean at depth by 2% | no wings outside the lines; with the right strength they would add about 1e-5 of the opacity |
+| in the Rybicki scheme the derivatives of the convective flux take the changes of ∇ad and of the radiative losses in terms that lack the factor 3F/2Δ of the flux and divide by the temperature step twice, which changes the iterations and not the converged model (`RYBENE`) | no such terms |
+| the convective grey model never sets the radiation pressure, so that all of the total pressure but the turbulent one is gas pressure (`CONTMP`) | with radiation pressure |
+| in the Rybicki scheme the gas pressure between two depths is the mean of theirs, not the total pressure less that of radiation, and at the deepest depth the radiation pressure is multiplied by 4π/c twice (`RYBENE`) | total less radiation pressure |
 | He I has no Rayleigh scattering above 8×10¹⁴ Hz at the explicit frequencies of a model atmosphere (`OPADD0`) | at every frequency |
 | the neutral atoms that dissolve the upper levels are those of H I alone, where SYNSPEC 2.01 counts He I too (`WNSTOR`) | H I and He I |
 | the radius of the level n of every ion, which those neutrals may not come into, is that of hydrogen's, n² (`WNSTOR`, `WN`, also SYNSPEC 2.01) | n²/z |
@@ -166,14 +174,14 @@ IX do not reach there.
 | Opacity tables | their use outside the Rybicki scheme and complete linearization with a held structure (no lambda iterations, and beside explicit levels no LTE-grey model), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), opacity sampling with a table, lines with Compton scattering |
 | Line profiles | the Xenomorph tables (`ihxenb`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`sampling = :dense`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
-| LTE-grey model | the opacity of lines in its Rosseland mean (TLUSTY computes their profiles for it and, by a slip, adds no opacity), the given mass scale (`idgrey = 3`), external irradiation |
+| LTE-grey model | the iron lines of opacity sampling in its Rosseland mean (TLUSTY computes their cross-sections before there is a model), the given mass scale (`idgrey = 3`), external irradiation |
 | Molecules | in complete linearization that solves for the structure and the lambda iterations (TLUSTY's complete linearization diverges with them) and in disks; the hydrogen and helium of elements without explicit levels in the opacity of the iterations of models without molecules |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |
 | Accretion disks | the corrections of the heights with `hydrocorr = true`, relativistic disks (`mstar < 0`), `αvisc ≤ 0`, convection, external irradiation; in the grey model the other depth scales (`depthmode` other than `:rosseland`), `dmfix = :surface`, `dm1 ≤ 0`, `nnewd`, `nconv < 0` and the opacity of lines |
 | Collisional rates | the special formulas of the collision codes below -2, and of any negative code for an ionization, the ionization codes 4 and 5, charge transfer (codes of 10 and more), tabulated rates and dielectronic recombination, the hydrogen options `hcollisions` = 1 and 2 |
 | Rates and statistical equilibrium | the other choices of reference level (`refmode`) |
 | Linearized equations | the tridiagonal operator, the derivatives of the Saha ratios of levels in LTE (only with a held structure), levels that follow another |
-| Rybicki scheme | the extended scheme (`ifryb` 2 and 3), microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
+| Rybicki scheme | the extended scheme (`ifryb` 2 and 3), microturbulence, the iron lines of opacity sampling, convection with `icentr ≠ 0`, the refinement of the convective layers (`conref`, `iconre > 0`), which 3.02 makes in its first iteration and so in a model of `NITER = 0` (up to 0.14% in the temperature of a convective white dwarf), disks, an external flux or irradiation, the other lower boundaries and the splines of `isplin`, the iterations of the lambda operator that `RYBENE` adds (`REIT`, `REDT`, which vanish in the LTE case tried), and `converge(Rybicki(), spec)` from the grey model (it takes the model to start from) |
 | Frequency sums | linearizing further frequencies of strong lines where the radiative force is large (`RADPRE` with a negative `xgrad` other than -1 and -2) |
 | Iterations | the acceleration of the lambda iterations in complete linearization (`iacpp`, which the default of two lambda iterations does not reach), and repeated acceleration (`iacdp`) |
 | Temperature correction (`nlucy`) | the hydrostatic correction of the densities (`ihecor`), the transitions left out of the heating (`fort.2`), disks, molecules |

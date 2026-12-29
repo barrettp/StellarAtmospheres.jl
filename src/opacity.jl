@@ -419,6 +419,20 @@ correlate(::Tlusty302, ::Type{<:Synthesis}) = 0.0
 mute(::Behaviour, ::Type{<:Program}, ν::Real, σ::Real) = σ
 mute(::Tlusty302, ::Type{Structure}, ν::Real, σ::Real) = ν > RAYLEIGH_HE_CUT ? zero(σ) : σ
 
+# The far wing of the Lyman line from the level `lower` to the level `upper` of hydrogen, outside the frequencies from
+# `low` to `high` of the line itself
+struct Wing
+    lower::Int
+    upper::Int
+    ν₀::Float64                      # the frequency of the line
+    f::Float64                       # the oscillator strength of the wing
+    λ₀::Float64                      # the wavelength of the wing
+    low::Float64
+    high::Float64
+    heating::Float64                 # the temperature that the microturbulence adds
+    table::StarkTable{Float64}       # the profile of the line
+end
+
 """
     CrossSections{T}
 
@@ -429,7 +443,8 @@ pseudo-continuum edge. The column of a merged level is zero, since its cross-sec
 H₂.
 For each continuum, `edge` is its edge frequency, `charge` that of its ion, `pseudo` whether it has a
 pseudo-continuum and `merged` the number of its merged level, 0 if it is not one.
-`correlation` is the coefficient that [`dissolve`](@ref) takes for the pseudo-continua.
+`correlation` is the coefficient that [`dissolve`](@ref) takes for the pseudo-continua. `wings` are the far wings of
+Lyman lines that 3.02 adds to the continuum.
 [`tabulate`](@ref) computes them.
 """
 struct CrossSections{T<:Real,B}
@@ -444,17 +459,23 @@ struct CrossSections{T<:Real,B}
     merged::Vector{Int}
     thermal::BitVector               # continua that absorb and emit as levels in equilibrium would
     background::B                    # an opacity table at these frequencies, or nothing
+    wings::Vector{Wing}
 end
 
 # the cross-sections with an opacity table as their background
 shroud(x::CrossSections, background) =
     CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.correlation, x.merged,
-                  x.thermal, background)
+                  x.thermal, background, x.wings)
 
 # the cross-sections at some of the frequencies
 Base.getindex(x::CrossSections, points::AbstractVector{<:Integer}) =
     CrossSections(x.ν[points], x.transitions, x.σ[points, :], x.rayleigh[points, :], x.edge, x.charge, x.pseudo,
-                  x.correlation, x.merged, x.thermal, subset(x.background, points))
+                  x.correlation, x.merged, x.thermal, subset(x.background, points), x.wings)
+
+# the cross-sections with the far wings of lines
+flank(x::CrossSections, wings::Vector{Wing}) =
+    CrossSections(x.ν, x.transitions, x.σ, x.rayleigh, x.edge, x.charge, x.pseudo, x.correlation, x.merged,
+                  x.thermal, x.background, wings)
 
 Base.show(io::IO, x::CrossSections) =
     print(io, "CrossSections(", length(x.transitions), " continua at ", length(x.ν), " frequencies)")
@@ -506,7 +527,7 @@ function tabulate(atoms::Atoms{R}, ν::AbstractVector; program::Type{<:Program} 
         rayleigh[ij, 1], rayleigh[ij, 2], rayleigh[ij, 3] = scatter(1, fr), helium, scatter(MolecularHydrogen(), fr)
     end
     CrossSections(collect(T, ν), transitions, σ, rayleigh, edge, charge, pseudo, T(correlate(b, program)), merged,
-                  falses(n), nothing)
+                  falses(n), nothing, Wing[])
 end
 
 """
@@ -526,7 +547,7 @@ Continuum(n::Integer, ::Type{T} = Float64) where {T} = Continuum(zeros(T, n), ze
 # The quantities of one depth that the sweep over the frequencies takes, computed once for all of them: temperature,
 # electron density, level populations, the populations that absorb and emit in each continuum, the merged levels, and
 # the lines that act there with their populations
-struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P}
+struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P,W}
     T::R
     ne::R
     pop::V
@@ -535,13 +556,35 @@ struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P}
     dissolved::D
     lines::L
     populations::P
+    wings::W
 end
 
 function condense(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
                   wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; lines = nothing)
     abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
     T, ne = promote(float(T), float(ne))
-    Layer(T, ne, pop, abtra, emtra, merge(atoms, T, wnhint, g), lines, emitters(atoms, lines, T, pop, wop, g))
+    Layer(T, ne, pop, abtra, emtra, merge(atoms, T, wnhint, g), lines, emitters(atoms, lines, T, pop, wop, g),
+          emitters(atoms, table.wings, T, pop, wop, g))
+end
+
+# the absorbing and emitting populations of the lines of the wings at one depth, as those of `emitters` for the lines
+emitters(atoms::Atoms, wings::Vector{Wing}, T::Real, pop::AbstractVector, wop::AbstractVector, g::AbstractVector) =
+    [(pop[w.lower] * wop[w.upper],
+      g[w.lower] / g[w.upper] * pop[w.upper] * wop[w.lower] * exp(w.ν₀ * constants().HK / T)) for w in wings]
+
+# add the opacity and emissivity of the far wings at one depth
+function flank!(abso::AbstractVector, emis::AbstractVector, table::CrossSections, layer::Layer,
+                points::AbstractUnitRange{<:Integer})
+    for (w, (abtra, emtra)) in zip(table.wings, layer.wings)
+        σ = consult(behaviour(), w, layer.T, layer.ne)
+        for (i, ij) in enumerate(points)
+            ν = table.ν[ij]
+            w.low <= ν <= w.high && continue
+            s = σ(ν)
+            abso[i] += abtra * s
+            emis[i] += emtra * s
+        end
+    end
 end
 
 """
@@ -611,6 +654,7 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
     for ion in atoms.ions
         brake!(abso, emis, tally, ion, atoms.levels[ion.nlast].n, table, layer, points, gf; ffedge)
     end
+    flank!(abso, emis, table, layer, points)
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ah = ih === nothing ? neutrals.hydrogen : pop[atoms.ions[ih].nfirst]      # H I ground state
     ihe = findfirst(i -> i.atom == 2, atoms.ions)

@@ -489,7 +489,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     levels, points = spec.lte ? linearize(atoms) : lump(atoms), linearize(atoms, freq)
     nx = FIXED_ROWS + length(levels)
     shapes = supply(profiles, spec, atoms, model, freq; abund, bergfc, kw...)
-    table = tabulate(atoms, freq; bfinterp)
+    table = tabulate(atoms, freq; bfinterp, ξ = get(kw, :ξ, 0.0))
     iron = spec.lte || !(shapes isa LineProfiles) ? nothing : shapes.iron
     layers = [condense(atoms, table, model, id; bergfc, profiles = shapes, iron) for id in 1:nd]
     σₑ = [scatter(scattering, ν) for ν in freq.ν]
