@@ -14,28 +14,36 @@ white dwarf of 10000 K and log g 8 agrees with TLUSTY 3.02 to 1e-4 in temperatur
 density. A star of 5500 K with an opacity table agrees to 1e-4 in temperature, column mass and density, and to 1e-3 in
 the populations except neutral Mg and Ca in the Rybicki scheme, which are 1.2% apart: 3.02's own scheme for a held
 structure agrees there with this package. H-He LTE-grey models from 10000 K to 35000 K agree with TLUSTY 3.02 to
-1e-5, and the converged LTE model of 35000 K to 2e-4 in density and 5e-3 in the populations. The continuum spectrum of
-the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to 1e-4. The damping widths of He I lines agree with
-3.02 to 1e-15, the populations of a non-LTE model with Mg lines before its first iteration to 1e-3, and the He II 4 → 6
-line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of hydrogen, the Rayleigh scattering of a model
-with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines were checked against the source alone.
+1e-5. The converged models of 35000 K in LTE and out of LTE, with and without lines, and those of the made-up metals
+agree to 1e-5 in the structure and 1e-4 in the populations, and those of the made-up iron to 1e-4 and 2e-3, in 3.02's
+numbers of iterations. The continuum spectrum of the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to
+1e-4. The damping widths of He I lines agree with 3.02 to 1e-15, the populations of a non-LTE model with Mg lines before
+its first iteration to 1e-3, and the He II 4 → 6 line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of
+hydrogen, the Rayleigh scattering of a model with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines
+were checked against the source alone.
 
-Other models of the inputs of the tests agree with 3.02 to 2e-3 or better in the structure: the non-LTE continuum model
-of 35000 K, the models of the made-up metals and iron, those with molecules at 3500 K, those with the reduced opacity
-table, and the white dwarf of 20000 K with three levels. These still differ, in temperature or electron density: the
-model of 35000 K with lines out of LTE by 1e-2 (3e-2 with 10 km/s of microturbulence), the white dwarf of 10000 K out of
-LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), the models with the made-up Mg in LTE and with iron out of LTE by
-5e-3, a convective star of 9000 K in the Rybicki scheme by 2e-3, one of 6000 K without molecules by 3e-3 and the grey
-white dwarf without the absorption of CH and OH by a factor of 2 in electron density at depth. The number of iterations
-can differ from 3.02's by a few. In the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where
-this package does, nor for the cool models with molecules, where neither does. On some other inputs 3.02 stops with a
-segmentation fault.
+Other models of the inputs of the tests agree with 3.02 to 2e-3 or better in the structure: those with molecules at
+3500 K, those with the reduced opacity table, and the white dwarf of 20000 K with three levels. These still differ, in
+temperature or electron density: the model of 35000 K with lines out of LTE and 10 km/s of microturbulence by 3e-2, the
+white dwarf of 10000 K out of LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), a convective star of 9000 K in the
+Rybicki scheme by 2e-3, one of 6000 K without molecules by 3e-3 and the grey white dwarf without the absorption of CH and
+OH by a factor of 2 in electron density at depth. The number of iterations of these can differ from 3.02's by a few. In
+the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where this package does, nor for the cool
+models with molecules, where neither does. On some other inputs 3.02 stops with a segmentation fault.
 
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
 | a model atmosphere leaves out what lies above its first depth point, by the new default `IUBC = -1`: in a white dwarf of 10000 K the surface is 500 K cooler than with 208 | counted (`iubc = 0`) |
 | the far wings of the Lyman lines to the levels 4 to 9 are added outside the frequencies of those lines, with oscillator strengths of their own, of which that to the level 8 is `3.183e03` for `3.183e-3` (`LUPPER`): in that white dwarf it is most of the opacity at 885 Å, and raises the Rosseland mean at depth by 2% | no wings outside the lines; with the right strength they would add about 1e-5 of the opacity |
 | in the Rybicki scheme the derivatives of the convective flux take the changes of ∇ad and of the radiative losses in terms that lack the factor 3F/2Δ of the flux and divide by the temperature step twice, which changes the iterations and not the converged model (`RYBENE`) | no such terms |
+| `STARK0` divides the shifts of the Stark components by Z⁵, and `LINPRO` still takes the field of He II for them, so that Z⁵ comes in twice: the approximate wings of the He II lines of a model atmosphere are 181 times weaker | Z⁵ once |
+| above 10⁵ K, the exponential integral in the collisional ionization of He II is divided by the temperature where its argument is meant (`SZIRC`): at 1.3×10⁵ K the rate from the ground state is 20 times too large, that from n = 5 by 14% | by its argument |
+| the linearization takes the derivative of the whole source function, scattering included, with a Λ* from the solution that keeps the scattering in its matrix, which at the deepest depth lacks a division by the diagonal element (`RTEFR1`, `ALIFR1`) | the derivative of the thermal source, corrected for the scattering |
+| the derivatives of the radiative equilibrium have the terms from the density only at the deepest depth (`F0`, `F0M` of `ALIFR1`) | at every depth |
+| at the surface, the derivative of the radiative force in the hydrostatic equation is that of the thermal source and is counted twice for the density, and the differential form of the radiative equilibrium lacks the Eddington factor (`ALIFR1`, `BHE`) | of the whole source, once, with the factor |
+| at the lower boundary, the derivatives with respect to the depth above take the Eddington factor of that depth, and those of the hydrostatic equation the opposite sign | the factor of the deepest depth |
+| the smaller number of Λ iterations for a temperature that has settled is set and never taken (`NITLAM`) | taken |
+| the cross-sections of the iron lines are never made again: the call of `IROSET` after the iterations 7, 11 and 15 is commented out | made again where the temperature has changed |
 | the convective grey model never sets the radiation pressure, so that all of the total pressure but the turbulent one is gas pressure (`CONTMP`) | with radiation pressure |
 | in the Rybicki scheme the gas pressure between two depths is the mean of theirs, not the total pressure less that of radiation, and at the deepest depth the radiation pressure is multiplied by 4π/c twice (`RYBENE`) | total less radiation pressure |
 | He I has no Rayleigh scattering above 8×10¹⁴ Hz at the explicit frequencies of a model atmosphere (`OPADD0`) | at every frequency |

@@ -4,13 +4,14 @@
 # `differentiate` (partition.jl), `rescale`, `carry` and `exponentiate` (atoms.jl), `completes` (populations.jl),
 # `edge`, `reaches`, `repeated`, `extinguish!`, `missingopacity` and `correlate` (opacity.jl), `mute` (table.jl and
 # opacity.jl), `scatter` (table.jl), `retains` (ltegrey.jl), `extent`, `radiate` and `press` (profiles.jl), `displace`
-# and `heat` (convection.jl), `climb` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl), `tune`
-# (hydrogenic.jl), `foresee` (disk.jl), `overlays` (transfer.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl),
-# `compress`, `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust`
-# (rybicki.jl), `clips` and `flank` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
+# and `heat` (convection.jl), `climb` and `substitute` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl),
+# `tune` (hydrogenic.jl), `foresee` (disk.jl), `overlays` and `couples` (transfer.jl), `shed`, `borrow` and `densifies`
+# (equilibrium.jl), `amplify` (linearization.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl), `compress`,
+# `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust` (rybicki.jl), `clips`,
+# `flank`, `contract` and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
 # `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
-# (frequencies.jl), `suffices` (iteration.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and
-# `admit` below.
+# (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), and `store`, `spell`, `reckon`, `recount`,
+# `redirect`, `attract` and `admit` below.
 
 """
     Behaviour

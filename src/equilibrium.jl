@@ -33,6 +33,8 @@ What [`integrate`](@ref) gives for a model, summed over the frequencies that the
   `HEIN`, `HEIP`, `HEITM`, `HEINM`, `HEIPM`)
 - `density`: the derivatives of the differential form that come from the density, at the same depth and at the one
   above (rows 1 and 2; `REDX`, `REDXM`)
+- `particles`: the derivatives of the differential form at the lower boundary through its condition by the total
+  particle density there and at the depth above, which 3.02 has (`REDM`, `REDMM`)
 - `τ`: the Rosseland optical depth
 - `reint`, `redif`: the weights of the two forms of the radiative equilibrium at each depth
 - `levels`, `points`: the linearized levels of an LTE model or level groups of a non-LTE one ([`linearize`](@ref),
@@ -51,6 +53,7 @@ struct Equilibrium{T<:Real,R<:Radiation,L<:AbstractVector,K}
     differential::Linearized{T}
     hydrostatic::Linearized{T}
     density::Matrix{T}
+    particles::Vector{T}
     τ::Vector{T}
     reint::Vector{T}
     redif::Vector{T}
@@ -67,11 +70,21 @@ Base.show(io::IO, e::Equilibrium) =
           length(e.points), " linearized frequencies)")
 
 # The derivatives dS (variable, depth) of the source function at one frequency, with the corrections of the improved
-# boundary conditions, and at the lower boundary those with respect to the depth above, which `dS₋` receives.
-function derive!(dS, dS₋, boundary::Boundary, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, Λ, q₀, dχ, dη)
+# boundary conditions. `dS₋` receives those at the lower boundary with respect to the depth above and, after them, the ones
+# with respect to the total particle density at the depth above and at the boundary itself, which only 3.02 has.
+function derive!(dS, dS₋, boundary::Boundary, ν, lowerbc, m, T, ρ, wmm, χ, η, σ, σₑ, J, Λ, q₀, dχ, dη)
     nd = length(m)
+    coupled = couples(behaviour())
     for id in 1:nd
         S = η[id] / χ[id]
+        if coupled                                      # of the whole source function, S + σJ/χ
+            whole = S + σ[id] * J[id] / χ[id]
+            for x in axes(dS, 1)
+                dS[x, id] = S * dη[x, id] / η[id] - whole * dχ[x, id] / χ[id]
+            end
+            dS[ELECTRON_ROW, id] += σₑ * J[id] / χ[id]  # the Thomson scattering
+            continue
+        end
         correction = 1 / (1 - Λ[id] * σ[id] / χ[id])
         a = b = S                                       # factors of the emissivity and the population derivatives
         if id == 1
@@ -111,11 +124,15 @@ function improve!(dS, dS₋, ::Semiinfinite, ν, lowerbc, m, T, ρ, wmm, χ, dχ
     dS[ELECTRON_ROW, nd] -= E * χ[nd] * wmm[nd] / ρ[nd]
     if lowerbc === :exact
         E = D * column(nd - 1)
-        for x in axes(dS₋, 1)
+        for x in axes(dS, 1)
             dS₋[x] = -E * dχ[x, nd-1]
         end
         dS₋[TEMPERATURE_ROW] -= differentiate(planck, ν, T[nd-1]) * h * h * 2 / 3
         dS₋[ELECTRON_ROW] -= E * χ[nd-1] * wmm[nd-1] / ρ[nd-1]
+        if couples(behaviour())
+            dS₋[end-1] = E * χ[nd-1] * wmm[nd-1] / ρ[nd-1]
+            dS₋[end] = D * column(nd) * χ[nd] * wmm[nd] / ρ[nd]
+        end
     end
     dS
 end
@@ -198,7 +215,7 @@ function differentiate!(d::Derivatives, atoms::Atoms, table::CrossSections, mode
     d
 end
 
-# The source derivatives of the frequencies of one block, dS (variable, depth, frequency) and dS₋ (variable,
+# The source derivatives of the frequencies of one block, dS (variable, depth, frequency) and dS₋ (of `derive!`,
 # frequency), and the depth columns of one frequency of each task
 struct Sources{T<:Real}
     dS::Array{T,3}
@@ -208,7 +225,7 @@ end
 
 function Sources(nx::Integer, nd::Integer, n::Integer)
     columns = [ntuple(_ -> zeros(nd), 4) for _ in 1:recruit(n)]
-    Sources(zeros(nx, nd, n), zeros(nx, n), columns)
+    Sources(zeros(nx, nd, n), zeros(nx + 2, n), columns)
 end
 
 # Add all frequencies to the sums, block by block of their derivatives: first the derivatives of the source function,
@@ -240,7 +257,7 @@ function traverse!(e::Equilibrium, kinetics, responses, work::Derivatives, sourc
                 Λ[id] = radiation.Λ[ij, id]
             end
             derive!(view(dS, :, :, i), view(dS₋, :, i), boundary, freq.ν[ij], lowerbc, model.dm, model.temp,
-                    model.dens, abund.wmm, χν, ην, σν, Λ, radiation.q₀[ij], ∂χ, ∂η)
+                    model.dens, abund.wmm, χν, ην, σν, σₑ[ij], view(radiation.J, ij, :), Λ, radiation.q₀[ij], ∂χ, ∂η)
             nothing                                     # or the view that `derive!` returns would be allocated
         end
         spread(length(depths)) do k, _
@@ -261,8 +278,8 @@ function traverse!(e::Equilibrium, kinetics, responses, work::Derivatives, sourc
                     add!(e, id, freq.w[ij], σₑ[ij], ∂S, ∂S₋, lowerbc, model.dm, model.dens, χν, ην, σν, J, fK, Λ, fH, ∂χ,
                          ∂η, model.elec; reused, counted = counts)
                     kinetics === nothing ||
-                        add!(kinetics, atoms, table, ij, freq.w[ij], J, id, surveys[id], (responses, i, ∂S, Λ); bergfc,
-                             index, profiles)
+                        add!(kinetics, atoms, table, ij, freq.w[ij], J, id, surveys[id], (responses, i, ∂S, Λ, view(dS₋, :, i));
+                             bergfc, index, profiles)
                 end
             end
             kinetics === nothing && return
@@ -346,6 +363,20 @@ end
 exclude(::Behaviour, s, sₑ, reused::Bool) = s
 exclude(::Tlusty208, s, sₑ, reused::Bool) = reused ? s : sₑ
 
+# Whether the radiative equilibrium at the depth id has the terms that come from the density: 3.02 has them (`F0`,
+# `F0M`) at the lower boundary alone
+densifies(::Behaviour, id::Integer, nd::Integer) = true
+densifies(::Tlusty302, id::Integer, nd::Integer) = id == nd
+
+# 3.02 multiplies the derivatives of the surface flux by no Eddington factor
+shed(::Behaviour, fH::Real) = fH
+shed(::Tlusty302, fH::Real) = one(fH)
+
+# The depth whose Eddington factor the lower boundary's derivatives by the depth above take, and their sign in the
+# hydrostatic equilibrium: 3.02 takes that of the depth above, and the other sign
+borrow(::Behaviour, nd::Integer) = nd, 1
+borrow(::Tlusty302, nd::Integer) = nd - 1, -1
+
 # add the frequency with weight w, at which the electron scattering cross-section is σₑ, to the sums at the depth id
 function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, χ, η, σ, J, fK, Λ, fH, dχ, dη, ne;
               reused::Bool, counted)
@@ -357,13 +388,19 @@ function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, 
         if counted[1]
             H.value[1] += w * fH * χ[1] * J[1]
             for x in xs
-                H.B[x, 1] += w * fH * χ[1] * Λ[1] * dS[x, 1] + w * fH * J[1] * dχ[x, 1]
+                # 3.02 takes here the derivative of the thermal source alone
+                thermal = dS[x, 1]
+                if couples(behaviour())
+                    thermal += σ[1] * J[1] / χ[1] * dχ[x, 1] / χ[1]
+                    x == ELECTRON_ROW && (thermal -= σₑ * J[1] / χ[1])
+                end
+                H.B[x, 1] += w * fH * χ[1] * Λ[1] * thermal + w * fH * J[1] * dχ[x, 1]
             end
         end
         D.value[1] += w * fH * J[1]
         if e.redif[1] > 0
             for x in xs
-                D.B[x, 1] += w * fH * Λ[1] * dS[x, 1]
+                D.B[x, 1] += w * shed(behaviour(), fH) * Λ[1] * dS[x, 1]
             end
         end
     else
@@ -384,8 +421,10 @@ function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, 
         if e.redif[id] > 0
             here, above = w * fK[id] * inverse * Λ[id], -w * fK[id-1] * inverse * Λ[id-1]
             E = w * flux * ddt
-            e.density[1, id] += E * χ[id]
-            e.density[2, id] += E * χ[id-1]
+            if densifies(behaviour(), id, nd)
+                e.density[1, id] += E * χ[id]
+                e.density[2, id] += E * χ[id-1]
+            end
             for x in xs
                 D.B[x, id] += here * dS[x, id] - E / ρ[id] * dχ[x, id]
                 D.A[x, id] += above * dS[x, id-1] - E / ρ[id-1] * dχ[x, id-1]
@@ -395,17 +434,23 @@ function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, 
 
     # the dependence of the lower boundary condition on the depth above
     if id == nd && lowerbc === :exact
-        d = w * fK[nd] * Λ[nd]
+        of, sense = borrow(behaviour(), nd)
+        d = w * fK[of] * Λ[nd]
         inverse = 1 / ((m[nd] - m[nd-1]) / 2 * (χ[nd] / ρ[nd] + χ[nd-1] / ρ[nd-1]))
         for x in xs
-            counted[nd] && (H.A[x, nd] -= d * dS₋[x])
+            counted[nd] && (H.A[x, nd] -= sense * d * dS₋[x])
             e.redif[nd] > 0 && (D.A[x, nd] += d * inverse * dS₋[x])
+        end
+        if e.redif[nd] > 0
+            e.particles[1] += w * fK[nd] * Λ[nd] * inverse * dS₋[end]
+            e.particles[2] += d * inverse * dS₋[end-1]
         end
     end
 
     # the integral form of the radiative equilibrium
     if e.reint[id] > 0
-        χₐ = χ[id] - ne[id] * σₑ              # without the electron scattering
+        # without the electron scattering; 3.02 leaves out all of it here as well
+        χₐ = χ[id] - (couples(behaviour()) ? σ[id] : ne[id] * σₑ)
         emissivity = max(η[id], EMISSIVITY_FLOOR)
         I.value[id] += w * (emissivity - (χ[id] - exclude(behaviour(), σ[id], ne[id] * σₑ, reused)) * J[id])
         for x in xs
@@ -526,7 +571,7 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
                for id in 1:nd]
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
 
-    e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), τ, reint, redif,
+    e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), zeros(2), τ, reint, redif,
                     levels, points, counted, radiation, seen.J[points, :], kinetics)
     frequencies = kept === nothing ? points : kept          # those whose derivatives are returned
     dχ, dη = zeros(nx, nd, length(frequencies)), zeros(nx, nd, length(frequencies))

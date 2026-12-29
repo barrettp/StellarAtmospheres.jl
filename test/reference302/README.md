@@ -15,10 +15,14 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
   wavelengths, for `../reference/hhe/hhe35nl.7` with the lines of `ha.list` and the table profiles of He II (`IHE2PR = 1`).
 - `hhe/hhe35lt.7`: the converged LTE model.
 - `hhe/hhe35nc.7`: the converged non-LTE continuum model.
+- `hhe/hhe35nl.7`: the converged non-LTE model with lines, from `hhe35nc.7`.
 - `turb`, `iron`, `metals`, `molecules`, `optab/rybicki.7` and `radiative.7`: the models of the inputs of the same names,
   run as for 208. 3.02 overflows an array where a run has more frequencies than its opacity table, so that the two table
   models are those of a copy that only allocates it larger.
 - `dwarf/grey.7`, `dwarf.7`: those of a copy that adds the far Lyman wings only to the levels that hydrogen has; 3.02
   itself reads past its arrays with the three levels of this input.
+- `hhe/surface.txt`: the row of the radiative equilibrium at the surface in the first iteration of `hhe35nc.5` from
+  `hhe35lt.7` with `TAUDIV = 0.` and `IDLST = 70`, which give it the differential form alone, written by a copy of 3.02
+  with print statements added to `SOLVE`. 3.02 itself diverges with these.
 - `hhe/occupation.txt`: occupation probabilities that `WNSTOR` computes at two depths of the grey model of an A star,
   written by a copy of 3.02 with print statements added to that routine; its model is that of 3.02 as released.

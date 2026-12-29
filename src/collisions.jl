@@ -178,6 +178,11 @@ function collide(::Berrington, T::Real)
     q
 end
 
+# 3.02 inlines the routine for the exponential integrals into SZIRC and divides E₁ by the temperature, `t`, where the
+# argument of the integral, `yy`, is meant
+substitute(::Behaviour, e1::Real, y::Real, T::Real) = e1
+substitute(::Tlusty302, e1::Real, y::Real, T::Real) = e1 * y / T
+
 """
     collide(Bethe(), n, T, z)
 
@@ -190,7 +195,7 @@ function collide(::Bethe, n::Integer, T::Real, z::Real)
     rc = Float64(BETHE_NMAX)
     kT = T * BETHE_BOLTZMANN
     y = z * z * BETHE_IONIZATION / kT * (1 / n / n - 1 / rc / rc - 0.25 * (1 / (rc - 1)^2 - 1 / rc / rc))
-    e1 = integrate(y; constant = EXPINX_CONSTANT)      # TLUSTY's EXPINX, not EXPINT
+    e1 = substitute(behaviour(), integrate(y; constant = EXPINX_CONSTANT), y, T)    # TLUSTY's EXPINX, not EXPINT
     e2 = exp(-y) - y * e1
     e3 = 0.5 * (exp(-y) - y * e2)
     BETHE_RATE * sqrt(kT) * Float64(n)^5 / Float64(z)^4 * a * y *
