@@ -5,7 +5,7 @@
 # `repeated` and `extinguish!` (opacity.jl), `retains` (ltegrey.jl), `extent` (profiles.jl), `displace` (convection.jl), `foresee`
 # (disk.jl) and `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
 # `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl) and `missingopacity` and
-# `mute` (table.jl and opacity.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# `correlate` (opacity.jl), `mute` (table.jl and opacity.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
