@@ -180,7 +180,7 @@ function shape(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
     dβ = λ * λ * (1 / constants().LIGHT) / (field * shift)
     βD = Δν * dβ
     wings = OSCILLATOR_SIGMA_SP * strength * dβ
-    core = raise(behaviour(), OSCILLATOR_SIGMA_SP * (line.f - strength) * (1 / Δν) * (1 / SQRT_PI))
+    core = rectify(behaviour(), OSCILLATOR_SIGMA_SP * (line.f - strength) * (1 / Δν) * (1 / SQRT_PI))
     a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
     factor = helium ? 1.0 : 2.0
     map(ν) do ν
@@ -194,8 +194,8 @@ end
 # whose β then has z⁵ twice. The strength of its Doppler core is not left negative.
 contract(::Behaviour, shift::Real, z::Integer) = shift
 contract(::Tlusty302, shift::Real, z::Integer) = shift / z^5
-raise(::Behaviour, core::Real) = core
-raise(::Tlusty302, core::Real) = max(core, zero(core))
+rectify(::Behaviour, core::Real) = core
+rectify(::Tlusty302, core::Real) = max(core, zero(core))
 
 # the Stark wings alone, with the whole oscillator strength (PROFIL with IP = 2)
 function wings(p::Stark, ν::AbstractVector, Δν::Real, line, gas)

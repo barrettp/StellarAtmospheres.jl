@@ -365,8 +365,8 @@ exclude(::Tlusty208, s, sₑ, reused::Bool) = reused ? s : sₑ
 
 # Whether the radiative equilibrium at the depth id has the terms that come from the density: 3.02 has them (`F0`,
 # `F0M`) at the lower boundary alone
-confine(::Behaviour, id::Integer, nd::Integer) = true
-confine(::Tlusty302, id::Integer, nd::Integer) = id == nd
+densifies(::Behaviour, id::Integer, nd::Integer) = true
+densifies(::Tlusty302, id::Integer, nd::Integer) = id == nd
 
 # 3.02 multiplies the derivatives of the surface flux by no Eddington factor
 shed(::Behaviour, fH::Real) = fH
@@ -421,7 +421,7 @@ function add!(e::Equilibrium, id::Integer, w, σₑ, dS, dS₋, lowerbc, m, ρ, 
         if e.redif[id] > 0
             here, above = w * fK[id] * inverse * Λ[id], -w * fK[id-1] * inverse * Λ[id-1]
             E = w * flux * ddt
-            if confine(behaviour(), id, nd)
+            if densifies(behaviour(), id, nd)
                 e.density[1, id] += E * χ[id]
                 e.density[2, id] += E * χ[id-1]
             end

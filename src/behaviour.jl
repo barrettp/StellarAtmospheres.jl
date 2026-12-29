@@ -5,10 +5,10 @@
 # `edge`, `reaches`, `repeated`, `extinguish!`, `missingopacity` and `correlate` (opacity.jl), `mute` (table.jl and
 # opacity.jl), `scatter` (table.jl), `retains` (ltegrey.jl), `extent`, `radiate` and `press` (profiles.jl), `displace`
 # and `heat` (convection.jl), `climb` and `substitute` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl),
-# `tune` (hydrogenic.jl), `foresee` (disk.jl), `overlays` and `couples` (transfer.jl), `shed`, `borrow` and `confine`
+# `tune` (hydrogenic.jl), `foresee` (disk.jl), `overlays` and `couples` (transfer.jl), `shed`, `borrow` and `densifies`
 # (equilibrium.jl), `amplify` (linearization.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl), `compress`,
 # `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust` (rybicki.jl), `clips`,
-# `flank`, `contract` and `raise` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
+# `flank`, `contract` and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
 # `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), and `store`, `spell`, `reckon`, `recount`,
 # `redirect`, `attract` and `admit` below.

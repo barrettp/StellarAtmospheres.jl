@@ -2232,6 +2232,15 @@ end
             agree(iterate_(Feautrier(), load("hhe/hhe35nc.5"), lt), "hhe/hhe35nc.7", 3e-4, 1e-2)
             nc = newer("hhe/hhe35nc.7")
             agree(iterate_(Feautrier(), load("hhe/hhe35nl.5"), nc), "hhe/hhe35nl.7", 2e-5, 2e-4)
+            # 3.02 diverges with the differential form at the surface, whose derivatives lack the Eddington factor: the
+            # row of its equation is compared as the first iteration has it
+            p, surface = load("hhe/hhe35nc.5"), (; τdiv = 0.0, lowerboundary = 70)
+            m = iterate_(Feautrier(), p, lt; niter = 0, surface...)
+            l = linearize(Feautrier(), p.spec, p.a, p.abund, m, p.freq; p.k..., abund = p.abund, surface...)
+            rows = filter(!startswith("#"), readlines(joinpath(@__DIR__, "reference302", "hhe", "surface.txt")))
+            row, theirs = length(l.equilibrium.points) + 2, parse.(Float64, rows)
+            @test all(isapprox.(l.matrix.B[row, :, 1], theirs[1:end-1]; rtol = 1e-5))
+            @test l.rhs[row, 1] ≈ theirs[end] rtol = 1e-4
             agree(iterate_(Feautrier(), load("hhe/hhe35lt.5"); ξ = 10.0), "turb/hhe35lt.7", 5e-4, 1e-2)
             agree(grey(load("hhe/hhe115conv.5"); ξ = 8.0), "turb/conv.7", 1e-3, 2e-2)
 
