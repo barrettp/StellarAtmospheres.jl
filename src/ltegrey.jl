@@ -85,11 +85,12 @@ end
 # frequencies of `freq` (OPACF0 and MEANOP). TLUSTY takes their occupation probabilities at the electron density of the
 # equation of state and with the neutrals of the populations that the depth had last, which `held` keeps
 function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Real, popzero::Real, ffedge::Bool, cold,
-                  irsct::Bool, irsche::Bool, iophmi::Bool, iophem::Bool, ioph2p::Bool, held::Vector{Float64}, kw...)
-    crosssections = tabulate(atoms, freq.ν)     # the same at all depths
-    # the points of the mean. TLUSTY computes the profiles of the lines that have points there, but not their
-    # populations, so that its grey model has no line opacity (OPACF0)
-    points = gauge(behaviour(), freq)
+                  irsct::Bool, irsche::Bool, iophmi::Bool, iophem::Bool, ioph2p::Bool, held::Vector{Float64},
+                  spec::Spec, ξ::Real, bfinterp::Bool, kw...)
+    profiles = shades(behaviour()) ? shade(spec, atoms, work, freq; ξ, bergfc) : nothing
+    # the same at all depths
+    crosssections = profiles === nothing ? tabulate(atoms, freq.ν) : tabulate(atoms, freq; bfinterp, ξ)
+    points = gauge(behaviour(), freq)           # the points of the mean
     function (id, T, s)
         heavy = s.rho / work.wmm[id]
         perturbers = presume(behaviour(), held[id], atoms, work, id, s.nₑ, T, heavy; bergfc)
@@ -97,13 +98,43 @@ function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Rea
         sbf, _, g = balance(atoms, s.nₑ, T, wn)
         pop = populate(atoms, work, id, s.nₑ, T, heavy; bergfc, popzer = popzero, occupation = (wop, wn))
         held[id] = perturb(Structure, atoms, pop)
-        c = absorb(atoms, crosssections, T, s.nₑ, pop, wop, wn, g, sbf; ffedge, bergfc, irsct, irsche, iophmi, iophem,
-                   ioph2p, s.neutrals, cold...)
+        lines = profiles === nothing ? nothing : profiles(id, T, s, pop)
+        c = absorb(atoms, crosssections, T, s.nₑ, pop, wop, wn, g, sbf; lines, ffedge, bergfc, irsct, irsche, iophmi,
+                   iophem, ioph2p, s.neutrals, cold...)
         extinguish!(behaviour(), c, s.nₑ)
         ross, _ = average(view(freq.ν, points), view(freq.w, points), c, T)
         ross / s.rho
     end
 end
+
+# 3.02 has the lines in the opacity of the grey model. In 208 the loop of OPACF0 over the transitions ends before it
+# sets their populations, so that no line absorbs
+shades(::Behaviour) = true
+shades(::Tlusty208) = false
+
+# the line profiles of one depth of the grey model, computed for a model that holds that depth alone. The iron lines of
+# opacity sampling are left out: TLUSTY computes their cross-sections before there is a model
+function shade(spec::Spec, atoms::Atoms, work::Abundances, freq::Frequencies; ξ::Real, bergfc::Real)
+    single = isolate(work)
+    temp, elec, dens = [0.0], [0.0], [0.0]
+    popul = zeros(length(atoms.levels), 1)
+    model = Model{Float64}([0.0], temp, elec, dens, Float64[], Float64[], popul)
+    function (id, T, s, pop)
+        isolate!(single, work, id)
+        temp[1], elec[1], dens[1] = T, s.nₑ, s.rho
+        popul .= pop
+        view(tabulate(spec, atoms, single, model, freq; ξ, bergfc, iron = missing), 1)
+    end
+end
+
+# the radiation pressure in the convective stage. 3.02's CONTMP no longer computes it, so that it stays zero and the gas
+# pressure of a depth is the whole total pressure but for the turbulent one
+discard(::Behaviour, prad) = prad
+discard(::Tlusty302, prad) = zero(prad)
+
+# 3.02 takes its new default ILGDER = 1
+logarithmic(::Behaviour) = false
+logarithmic(::Tlusty302) = true
 
 # that of an opacity table, over all its frequencies (MEANOPT)
 function appraise(sections::TableSections, atoms::Atoms, work::Abundances; rayleigh::Union{Nothing,Symbol},
@@ -145,8 +176,8 @@ resolves(::TableSections) = false
 
 The LTE-grey model atmosphere that starts a TLUSTY run (`LTEGR`): temperature from the grey law with the Hopf
 function, and the hydrostatic equation integrated on a logarithmic Rosseland-depth scale by a predictor-corrector
-method, with the electron density and the Rosseland opacity (of the continuum opacity at the frequencies `freq`) from
-the LTE populations at each step. The result is interpolated to the final Rosseland depths of `idgrey` (0: logarithmic
+method, with the electron density and the Rosseland opacity (of the continuum and line opacity at the frequencies
+`freq`; TLUSTY 208 and `Tlusty208()` have no lines in it) from the LTE populations at each step. The result is interpolated to the final Rosseland depths of `idgrey` (0: logarithmic
 from `taufir` to `taulas` with the last-but-one point at `taulas - 1`; 1 and 2: the values of the optional record
 in `spec.grid`) and carries the LTE level populations.
 
@@ -179,7 +210,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
                  hmix::Real = -1.0, turbpressure::Bool = true, ξ::Real = 0.0, table::Union{Nothing,Symbol} = nothing,
                  Trad::Real = 0.0,
                  albedo::Real = 0.0, ionization0::Real = 1.0, radiationpressure::Bool = true, κR₀::Real = 0.4,
-                 nconv::Integer = 0, logderivatives::Bool = false, entropy::Bool = true, δTderiv::Real = 0.01,
+                 nconv::Integer = 0, logderivatives::Bool = logarithmic(behaviour()), entropy::Bool = true, δTderiv::Real = 0.01,
                  δP::Real = 0.01, updatemass::Bool = true, popzero::Real = 1e-20, bergfc::Real = 1.0,
                  ifmoff::Bool = false,
                  hminus::Bool = true, heminus::Bool = true, rayleighH::Bool = true, rayleighHe::Bool = true,
@@ -241,7 +272,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
     held = zeros(nd)                           # the perturbing neutrals of each depth
     rosseland = appraise(freq, atoms, work; bergfc, popzero, held, ffedge = ifmoff, cold, irsct = rayleighH,
                          irsche = rayleighHe, iophmi = hminus, iophem = heminus, ioph2p = !warm && h2plus,
-                         rayleigh, rayleighHe)
+                         rayleigh, rayleighHe, spec, ξ, bfinterp = get(kw, :bfinterp, true))
 
     # The gas of one depth point at temperature Tm and total particle density N (ELDENS): the electron density `ne` of
     # the particle balance, the mass density and the neutrals that the opacity takes. With molecules TLUSTY then solves
@@ -337,7 +368,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
                 ptot = ptotal[id]
                 pgas = pgs[id]
                 pturb = dens[id] * vturb^2 / 2
-                prad = ptot - pgas - pturb
+                prad = discard(behaviour(), ptot - pgas - pturb)
                 pradt[id] = prad
                 icon0[id] = 0
                 if id > 1
@@ -371,7 +402,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
                         x = solve(m.a, m.b, m.ddel)
                         delta0 = m.grdadb + m.b * x + x * x
                         reff = delta0 / delr
-                        prad = pradm + (tau[id] - tau[id-1]) * dprad * reff
+                        prad = discard(behaviour(), pradm + (tau[id] - tau[id-1]) * dprad * reff)
                         pradt[id] = prad
                         pgas = ptot - prad - pturb
                         if !logderivatives

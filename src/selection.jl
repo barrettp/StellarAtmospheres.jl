@@ -27,7 +27,7 @@ The other keywords are those of the formal solution ([`solve`](@ref)).
 """
 function select(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies, profiles::LineProfiles;
                 strength1::Real = 0.001, strength2::Real = 0.02, bfinterp::Bool = true, kw...)
-    table = tabulate(atoms, freq; bfinterp)
+    table = tabulate(atoms, freq; bfinterp, ξ = get(kw, :ξ, 0.0))
     current = LineProfiles(profiles.transitions, profiles.start, profiles.line, copy(profiles.σ), profiles.iron)
     linear = linearize(atoms, freq)
     range = copy(freq.range)

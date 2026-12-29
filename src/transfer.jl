@@ -107,12 +107,16 @@ What closes the transfer equation at the two ends of the depth grid: [`Semiinfin
 abstract type Boundary end
 
 """
-    Semiinfinite()
+    Semiinfinite(overlayer = true)
 
-A stellar atmosphere: the optical depth above the first point is that of the column above it, and at the last point the
-intensity is that of the diffusion approximation.
+A stellar atmosphere: at the last point the intensity is that of the diffusion approximation. With `overlayer` the
+optical depth above the first point is that of the column above it, and without it nothing lies above, as TLUSTY 3.02
+has it.
 """
-struct Semiinfinite <: Boundary end
+struct Semiinfinite <: Boundary
+    overlayer::Bool
+end
+Semiinfinite() = Semiinfinite(true)
 
 """
     Midplane()
@@ -123,16 +127,23 @@ symmetric about the last one.
 struct Midplane <: Boundary end
 
 # the boundary of the model of an object
-bound(::Star; kw...) = Semiinfinite()
+bound(::Star; overlayer::Bool = overlays(behaviour()), kw...) = Semiinfinite(overlayer)
+
+# 3.02 takes its new default IUBC = -1, which leaves out what lies above the first point
+overlays(::Behaviour) = true
+overlays(::Tlusty302) = false
 
 function bound(::Disk; zsymmetry::Integer = 9, kw...)
     zsymmetry >= 0 || throw(ArgumentError("disks without symmetry about the central plane (ifz0 < 0) are not implemented"))
     Midplane()
 end
 
+# whether there is matter above the first point
+covered(boundary::Semiinfinite) = boundary.overlayer
+covered(::Midplane) = false
+
 # the optical depth above the first point, in the vertical direction
-overlying(::Semiinfinite, κ, m) = κ * m / 2
-overlying(::Midplane, κ, m) = zero(κ * m)
+overlying(boundary::Boundary, κ, m) = covered(boundary) ? κ * m / 2 : zero(κ * m)
 
 # The last equations of the Feautrier system, B u = v, for the intensities u at the angles, coupled to the depth above,
 # where u[i] = v[i] + D[i] u[i+1] with a = μ/Δτ
@@ -210,7 +221,7 @@ function march(angles::Angles{N}, ν::Real, m::SVector{ND,R}, T::SVector{ND,R}, 
     half = Δτ[1] / 2
     P = 1 .- exp.(-τ₀ ./ μ)
     q₀ = sum(P .* μ .* w)                       # flux weight of the radiation that leaves above the first point
-    u₀ = sum((1 .- P) .* w)
+    u₀ = covered(boundary) ? sum((1 .- P) .* w) : zero(q₀)      # TLUSTY's U0 is 0 with nothing above
     c = half ./ μ .+ P
     B = (-ε[1] .* w') .* c .+ zero(unit) + Diagonal(μ ./ Δτ[1] .+ 1 .+ half ./ μ)
     F = lu(B)
@@ -358,7 +369,7 @@ solution by default are implemented: `scheme = :feautrier`,
 function solve(method::Feautrier, spec::Spec, atoms::Atoms, model::Model, freq::Frequencies; bfinterp::Bool = true,
                profiles::Union{Nothing,LineProfiles} = nothing, kw...)
     profiles = supply(profiles, spec, atoms, model, freq; kw...)
-    first(trace(method, spec, atoms, tabulate(atoms, freq; bfinterp), model; profiles, kw...))
+    first(trace(method, spec, atoms, tabulate(atoms, freq; bfinterp, ξ = get(kw, :ξ, 0.0)), model; profiles, kw...))
 end
 
 # the line profiles that a solution needs: those given, or else those of the model if the grid has lines

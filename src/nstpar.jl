@@ -11,7 +11,7 @@ const KEYWORD_POSITIVE = (:irwin, :molecules, :entropy, :scattering, :bfinterp, 
     :updatemass,
     :fixmodel, :ndre, :ifalih)
 const KEYWORD_NONZERO = (:h2minus, :rayleighH, :rayleighH2, :rayleighHe, :ifmoff, :logderivatives)
-const KEYWORD_UNSIGNED = (:h2pluscons,)
+const KEYWORD_UNSIGNED = (:h2pluscons, :overlayer)
 
 # the keywords that functions take as a name, or `nothing` for none: the names in the order of the numbers from 0 up
 const KEYWORD_NAMES = (; hydrogenprofile = (nothing, :lemke, :tremblay),

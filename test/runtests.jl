@@ -2135,6 +2135,29 @@ end
         @test S.tune(old, 2) ≈ 227.838 rtol = 1e-7
         @test S.tune(old, 4) ≈ 227.7776 rtol = 1e-7
     end
+    # what 3.02 changes in the grey model and the Rybicki scheme of a convective white dwarf
+    @testset "convective models" begin
+        old, new = Tlusty208(), Tlusty302()
+        @test S.overlays(old) && S.overlays(Corrected()) && !S.overlays(new)
+        @test S.shades(new) && S.shades(Corrected()) && !S.shades(old)
+        @test S.clips(old) && S.clips(Corrected()) && !S.clips(new)
+        @test S.discard(old, 2.0) == 2 && S.discard(new, 2.0) == 0
+        @test S.logarithmic(new) && !S.logarithmic(old) && !S.logarithmic(Corrected())
+        pgas, pradt = [4.0, 9.0], [16.0, 25.0]
+        @test S.compress(old, 1.0, pgas, 2, 1) == 1 && S.compress(new, 1.0, pgas, 2, 1) == 6
+        @test S.beneath(old, 1.0, pradt, 1) == 1 && S.beneath(new, 1.0, pradt, 1) == 20
+        @test S.deepest(old, 1.0) == 1 && S.deepest(new, 1.0) == constants().PCK
+        # the derivatives of the convective flux: 3.02 fixes two slips of 208 and adds terms of its own
+        @test S.attenuate(old, 0.5) == 1 && S.attenuate(new, 0.5) == 0.5 == S.attenuate(Corrected(), 0.5)
+        @test S.subtract(old, 1, 2, 4) == -2 && S.subtract(new, 1, 2, 4) == 3 == S.subtract(Corrected(), 1, 2, 4)
+        @test S.nudge(old, 0.01) == 0.001 == S.nudge(Corrected(), 0.01) && S.nudge(new, 0.01) == 0.01
+        @test S.pin(old, 0.4) === nothing === S.pin(Corrected(), 0.4) && S.pin(new, 0.4) == 0.4
+        @test S.skips(new, 0.0) && !S.skips(new, 1.0) && !S.skips(old, 0.0)
+        radiative, convective = (b = 2.0, excess = 0.0), (b = 2.0, excess = 1.0)
+        @test S.inherit(new, radiative, convective) === convective && S.inherit(old, radiative, convective) === radiative
+        @test all(S.factors(convective, 3.0) .≈ (0.5, -1.5)) && S.factors(radiative, 3.0) == (0, 0)
+        @test S.adjust(old, 1.0, 2.0, 0.01, 3.0, 0.01) == 0 && S.adjust(new, 1.0, 2.0, 0.01, 3.0, 0.01) ≈ -31
+    end
     # He II 4 → 6, which SYNSPEC 2.01 puts 3 Å to the red of 54's in vacuum wavelengths. It needs the table of the
     # line: with approximate profiles alone SYNSPEC 2.01 stops with a segmentation fault
     @testset "He II lines of SYNSPEC 2.01" begin
@@ -3464,12 +3487,12 @@ end
         end
         reint, redif = StellarAtmospheres.divide(τ, 0.5, 0)
         @test all(==(1), reint) && findfirst(>(0), redif) == 49
-        wm, wr, vau, val = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles)
+        wm, wr, vau, val = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles, StellarAtmospheres.Semiinfinite())
         @test size(wm) == (nd, nd) && all(isfinite, wm) && all(isfinite, wr)
         @test wm[1, 1] ≈ -2.3633979e-11 rtol = 1e-4
         @test wm[69, 69] ≈ 8.2105555e7 rtol = 1e-4
         # the differential form of the equilibrium at every depth, the surface included
-        wm2, wr2, = StellarAtmospheres.eliminate(freq, model, slope, rad, zeros(nd), ones(nd), angles)
+        wm2, wr2, = StellarAtmospheres.eliminate(freq, model, slope, rad, zeros(nd), ones(nd), angles, StellarAtmospheres.Semiinfinite())
         @test all(isfinite, wm2) && all(isfinite, wr2) && wr2[1] != 0
         flux = constants().SIG4P * spec.object.teff^4
         @test [wr[1], wr[35], wr[69]] .+ flux .* redif[[1, 35, 69]] ≈
@@ -3696,6 +3719,60 @@ end
         end
     end
 
+    @testset "far Lyman wings of TLUSTY 3.02" begin
+        mktempdir() do tmp
+            # a fourth level of hydrogen, with the table of the line 1-3 given to the line 1-4
+            mkpath(joinpath(tmp, "data"))
+            for f in ("h1.dat", "irwin_bc.dat")
+                cp(joinpath(REF, "data", f), joinpath(tmp, "data", f))
+            end
+            file = read(joinpath(REF, "data", "tremblay.dat"), String)
+            write(joinpath(tmp, "data", "tremblay.dat"), replace(file, r"(?m)^( +1 +)3( +-5\.4)" => s"\g<1>4\2"))
+            cp(joinpath(dir, "dwarf.flag"), joinpath(tmp, "dwarf.flag"))
+            input = read(joinpath(dir, "dwarf.5"), String)
+            write(joinpath(tmp, "dwarf.5"), replace(input, "   1     0     3" => "   1     0     4"))
+            four, fkw = read(joinpath(tmp, "dwarf.5"), Spec)
+            levels = assemble(four; dir = tmp, fkw...)
+            grid = StellarAtmospheres.sample(four, levels; fkw...)
+            plain = behaviour(() -> tabulate(levels, grid), Corrected())
+            winged = behaviour(() -> tabulate(levels, grid), Tlusty302())
+            w = only(winged.wings)
+            β = only(t for t in levels.transitions if StellarAtmospheres.isline(t) && quantum(levels, t) == (1, 4))
+            @test isempty(plain.wings) && w.upper == β.upper
+            @test w.f ≈ 2.899e-2 rtol = 1e-6
+            @test w.λ₀ ≈ 972.537 atol = 1e-3
+            @test w.low < β.ν < w.high
+
+            T, ne = 2.0e4, 1.0e16
+            # within the frequencies of the line the wing is the profile of its table, with another strength
+            ν = [2.997925e18 / 990]
+            own = StellarAtmospheres.shape(β.profile, ν, 0.0, (; ν₀ = β.ν, f = β.f, n = 1, m = 4, z = 1), gas(T, ne))
+            σ = StellarAtmospheres.consult(Tlusty302(), w, T, ne)(ν[1])
+            @test σ ≈ only(own) * w.f / β.f rtol = 1e-2
+
+            wop, wn = StellarAtmospheres.weigh(levels, ne, T)
+            sbf, _, g = StellarAtmospheres.balance(levels, ne, T, wn)
+            pop = fill(1.0e10, length(levels.levels))
+            pop[w.upper] = 1.0e2                          # few enough above that the line does not amplify
+            with = behaviour(Tlusty302()) do
+                absorb(levels, winged, T, ne, pop, wop, wn, g, sbf)
+            end
+            without = behaviour(Tlusty302()) do
+                absorb(levels, StellarAtmospheres.flank(winged, empty(winged.wings)), T, ne, pop, wop, wn, g, sbf)
+            end
+            outside = findall(x -> !(w.low <= x <= w.high), winged.ν)
+            inside = setdiff(eachindex(winged.ν), outside)
+            @test !isempty(outside) && !isempty(inside) && with.abso[inside] == without.abso[inside]
+            @test all(with.abso[outside] .>= without.abso[outside]) && all(with.emis[outside] .>= without.emis[outside])
+            # next to the line: the populations of the line, the upper level taking some back by stimulated emission
+            ij = outside[argmin(abs.(winged.ν[outside] .- w.ν₀))]
+            l, u = w.lower, w.upper
+            back = g[l] / g[u] * pop[u] * wop[l] * exp((w.ν₀ - winged.ν[ij]) * constants().HK / T)
+            @test with.abso[ij] - without.abso[ij] ≈
+                  (pop[l] * wop[u] - back) * StellarAtmospheres.consult(Tlusty302(), w, T, ne)(winged.ν[ij]) rtol = 1e-6
+        end
+    end
+
     @testset "lines without a table or a depth" begin
         ν = [hα.ν]
         @test_throws ArgumentError StellarAtmospheres.shape(Lemke(), ν, 0.0, line, gas(2e4, 1e16))
@@ -3771,7 +3848,7 @@ end
             τ[id] = τ[id-1] + (model.dm[id] - model.dm[id-1]) / 2 * (κ[id] + κ[id-1])
         end
         reint, redif = StellarAtmospheres.divide(τ, 0.5, 0)
-        wm, wr, = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles)
+        wm, wr, = StellarAtmospheres.eliminate(freq, model, slope, rad, reint, redif, angles, StellarAtmospheres.Semiinfinite())
         flux = constants().SIG4P * spec.object.teff^4
         wr .+= flux .* redif
         wm0 = copy(wm)
@@ -3856,6 +3933,12 @@ end
             @test c.converged
             @test atmass(c.model, theirs, :elec) > 0.1
             @test atmass(c.model, again, :temp) < 1e-3 && atmass(c.model, again, :elec) < 1e-2
+            # TLUSTY 3.02 as released, which is 500 K cooler at the surface
+            newer = read(joinpath(@__DIR__, "reference302", "cwd", "t100g80l.7"), Model)
+            c = behaviour(chain, Tlusty302())
+            @test c.converged && length(c.history) <= 15
+            @test largest(c.model, newer, :temp) < 2e-4 && largest(c.model, newer, :dm) < 1e-4
+            @test largest(c.model, newer, :elec) < 5e-4 && largest(c.model, newer, :dens) < 5e-4
         end
     end
 end
@@ -4189,6 +4272,32 @@ end
             @test maximum(abs.(c.model.elec ./ r.elec .- 1)) < 2e-4
             floor = 1e-6 .* maximum(r.popul; dims = 1)
             @test all(isapprox.(c.model.popul, r.popul; rtol = 1e-3, atol = 0) .| (abs.(c.model.popul .- r.popul) .< floor))
+
+            # TLUSTY 3.02: its test case g55l and, from that, g55nryb
+            newer = joinpath(@__DIR__, "reference302", "optab")
+            largest(m, r, f) = maximum(abs.(getfield(m, f) ./ getfield(r, f) .- 1))
+            behaviour(Tlusty302()) do
+                cool, ckw = read(joinpath(case, "g55l.5"), Spec)
+                table = read(joinpath(root, "data", "optab11_7f.dat"), OpacityTable)
+                sections = tabulate(table, StellarAtmospheres.sample(table; nfreqtable = ckw.nfreqtable).ν)
+                abund, atoms = compose(cool; dir = root, ckw...), assemble(cool; dir = root, ckw...)
+                c = converge(Rybicki(), cool, atoms, abund, solve(cool, atoms, abund, sections; ckw...), sections; ckw...)
+                r = read(joinpath(newer, "g55l.7"), Model)
+                @test c.converged && length(c.history) == 5
+                @test largest(c.model, r, :temp) < 1e-4 && largest(c.model, r, :dm) < 1e-4
+                @test largest(c.model, r, :elec) < 5e-4 && largest(c.model, r, :dens) < 1e-4
+
+                composition, levels = compose(full; dir = root, fkw...), assemble(full; dir = root, fkw...)
+                grid = StellarAtmospheres.sample(full, levels, opacities; fkw...)
+                c = converge(Rybicki(), full, levels, composition, r, grid; fkw...)
+                r = read(joinpath(newer, "g55nryb.7"), Model)
+                @test c.converged && length(c.history) == 10
+                @test largest(c.model, r, :temp) < 1e-4 && largest(c.model, r, :dens) < 1e-4
+                @test largest(c.model, r, :elec) < 1e-3
+                floor = 1e-6 .* maximum(r.popul; dims = 1)
+                # neutral Mg and Ca are 1.2% apart, where TLUSTY's two schemes differ by as much
+                @test all(isapprox.(c.model.popul, r.popul; rtol = 2e-2, atol = 0) .| (abs.(c.model.popul .- r.popul) .< floor))
+            end
         end
     end
 end

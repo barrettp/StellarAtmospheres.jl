@@ -222,7 +222,7 @@ const KEYWORDS = (
     (:ichckp, :check, Int, 0, "check output, unit 16"),
     (:ipopac, :opacities, Int, 0, "opacity output, units 85-86"),
     (:ilbc, :ilbc, Int, 0, "not in the guides [unverified]"),
-    (:iubc, :iubc, Int, 0, "not in the guides [unverified]"),
+    (:iubc, :overlayer, Int, 0, "≥0 takes the matter above the first depth point into account; 3.02 has -1"),
     (:dert, :δTflux, Float64, 0.01, "relative temperature step for flux derivatives"),
     (:iconrs, :iconrs, Int, 10, "iteration range of the correction"),
     (:imucon, :imucon, Int, 10, "iteration from which the additional correction acts"),

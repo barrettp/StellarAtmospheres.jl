@@ -123,7 +123,7 @@ function correct!(s::Populations, spec::Spec, atoms::Atoms, abund::Abundances, m
     abund.molecules && throw(ArgumentError("the temperature correction (nlucy) is not implemented with molecules"))
     hydrocorr && throw(ArgumentError("the hydrostatic correction of the densities (ihecor) is not implemented"))
     ngtemp >= NG_EARLIEST || throw(ArgumentError("the extrapolation needs $NG_EARLIEST corrections: ngtemp = $ngtemp"))
-    table = tabulate(atoms, freq; bfinterp)
+    table = tabulate(atoms, freq; bfinterp, ξ = get(kw, :ξ, 0.0))
     angles, boundary = Angles(nμ), bound(spec.object; kw...)
     flux = constants().SIG4P * spec.object.teff^4
     opacities(model, shapes) = (; kw..., nμ, bergfc, profiles = shapes, abund)

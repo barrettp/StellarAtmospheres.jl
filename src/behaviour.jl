@@ -1,13 +1,15 @@
 # Where TLUSTY departs from what it evidently means to compute, the code can do either. Which one is a setting of its
 # own, apart from the physical constants: `behaviour()`, `Corrected()` unless the tests or a comparison with the Fortran
 # programs choose `Tlusty302()` or `Tlusty208()`. The methods that differ are in the files that use them: `select` and
-# `differentiate` (partition.jl), `rescale`, `carry` and `exponentiate` (atoms.jl), `completes` (populations.jl), `edge`,
-# `reaches`, `repeated`, `extinguish!`, `missingopacity` and `correlate` (opacity.jl), `mute` (table.jl and opacity.jl),
-# `scatter` (table.jl), `retains` (ltegrey.jl), `extent`, `radiate` and `press` (profiles.jl), `displace` and `heat`
-# (convection.jl), `climb` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl), `tune` (hydrogenic.jl), `foresee`
-# (disk.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert` (linearization.jl), `exclude`,
-# `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts` (frequencies.jl), and `store`, `spell`,
-# `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# `differentiate` (partition.jl), `rescale`, `carry` and `exponentiate` (atoms.jl), `completes` (populations.jl),
+# `edge`, `reaches`, `repeated`, `extinguish!`, `missingopacity` and `correlate` (opacity.jl), `mute` (table.jl and
+# opacity.jl), `scatter` (table.jl), `retains` (ltegrey.jl), `extent`, `radiate` and `press` (profiles.jl), `displace`
+# and `heat` (convection.jl), `climb` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl), `tune`
+# (hydrogenic.jl), `foresee` (disk.jl), `overlays` (transfer.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl),
+# `compress`, `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust`
+# (rybicki.jl), `clips` and `flank` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
+# `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
+# (frequencies.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
@@ -55,6 +57,8 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - the collisional rate into an averaged n = 2 level of He I is taken from the ground state, whatever the lower level;
 - in the excitation of an ion of a heavier element to the levels above the explicit ones, those levels are bound as
   in a neutral atom, whatever the charge of the ion;
+- at the lower face of a convective layer the Rybicki scheme leaves the factor of the radiative losses out of the
+  derivative of the flux, and takes the derivative at the next depth for that at the depth itself;
 - a line of a heavier element with collision code 0 has no upward rate and takes a downward rate left over from the
   transition before it; this is not reproduced, and such a line throws an `ArgumentError`;
 - where a line has been dropped, Simpson's correction of the quadrature weights carries on through its points;
@@ -84,6 +88,7 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   which leaves 1 cm²/g;
 - in a model with an opacity table, He I and H₂ have no Rayleigh scattering, as their frequency is never set;
 - the Rosseland mean of the grey model and of a disk slab leaves the Rayleigh scattering out of the extinction;
+- no line absorbs in the grey model, as the loop over the transitions ends before their populations are set;
 - with a table beside explicit levels, Simpson's correction of the quadrature weights goes over the unevenly spaced
   frequencies of the table, where some weights come out negative;
 - a model without populations starts the Rybicki scheme out of LTE with no atoms in the levels above the reference
@@ -99,18 +104,19 @@ struct Tlusty208 <: Tlusty end
 The default. Sc II has its own table; values keep double precision; the pressure points are displaced by `difp`; the
 charge scaling is applied once to a cross-section at threshold, so that a continuum without a threshold takes that of
 the one before it unchanged; the pseudo-continuum of a hydrogen level above the third ends at the edge of its own
-transition; the Boltzmann factors of the merged level use `EH/kT`; excitation into the merged level is counted once;
-the rate into an averaged n = 2 level of He I is from its own lower level; the upper levels of an ion are bound by
-its charge; a line with collision code 0 takes Van Regemorter's formula with ḡ = 0.25; Simpson's correction of the weights
-ends at the points of a line, dropped or not; the defaults that depend on the effective
-temperature of a disk use it; the grey disk model uses 1/√3 throughout; a given `Tdisk` makes it isothermal; the
-linearized hydrostatic equilibrium of a disk has all its terms; the law of the viscosity is that of the place where it
-is evaluated; the heights are replaced up to the first depth at which they do not increase, and count the radiative
-force in every iteration; no scattering counts in the net cooling; the force of lines is measured against the
-gravity at its own depth; the points left out of it are chosen, the extrapolated mean intensities taken and an
-extrapolated level group shared out, from the model itself; every group whose levels are all left out of the rate
-equations is pinned to its population; there is no opacity beyond the frequencies of an opacity table; He I and H₂
-scatter in a model with a table; and every Rosseland mean counts the Rayleigh scattering.
+transition; the Boltzmann factors of the merged level use `EH/kT`; excitation into the merged level is counted once; the
+rate into an averaged n = 2 level of He I is from its own lower level; the upper levels of an ion are bound by its
+charge; a line with collision code 0 takes Van Regemorter's formula with ḡ = 0.25; Simpson's correction of the weights
+ends at the points of a line, dropped or not; the defaults that depend on the effective temperature of a disk use it;
+the grey disk model uses 1/√3 throughout; a given `Tdisk` makes it isothermal; the linearized hydrostatic equilibrium of
+a disk has all its terms; the law of the viscosity is that of the place where it is evaluated; the heights are replaced
+up to the first depth at which they do not increase, and count the radiative force in every iteration; no scattering
+counts in the net cooling; the force of lines is measured against the gravity at its own depth; the points left out of
+it are chosen, the extrapolated mean intensities taken and an extrapolated level group shared out, from the model
+itself; every group whose levels are all left out of the rate equations is pinned to its population; there is no opacity
+beyond the frequencies of an opacity table; He I and H₂ scatter in a model with a table; every Rosseland mean counts the
+Rayleigh scattering; and the derivatives of the convective flux at the lower face of a layer are those of that face and
+depth.
 """
 struct Corrected <: Behaviour end
 

@@ -1,9 +1,12 @@
 # Reference files of TLUSTY 3.02
 
 Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), from the inputs of the same names in
-`../reference/hhe`, and a spectrum of SYNSPEC 2.01. Like the results of 208 there, they are **not covered by the MIT license of this repository**: see
+`../reference`, and a spectrum of SYNSPEC 2.01. Like the results of 208 there, they are **not covered by the MIT license of this repository**: see
 `../reference/README.md`.
 
+- `cwd/t100g80l.7`: the converged LTE model of a convective white dwarf of 10000 K.
+- `optab/g55l.7`, `optab/g55nryb.7`: the converged models of a star of 5500 K with the opacity table, in LTE and with H, Mg
+  and Ca out of LTE.
 - `hhe/grey.7`: the LTE-grey model that `hhe35lt.5` starts from (`NITER=0`).
 - `hhe/cool.7`: the LTE-grey model of `hhe35lt.5` with an effective temperature of 15000 K.
 - `hhe/cool.cont`: the continuum that SYNSPEC 2.01 (`-O0 -fno-automatic`) computes for `cool.7` from 3660 to 3700 Å. Its

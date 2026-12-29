@@ -48,6 +48,20 @@ Base.copy(c::Abundances{T}) where {T} =
     Abundances{T}(c.mode, c.stage, c.weight, copy(c.abundance), c.nominal, c.ytot, c.wmy, copy(c.wmm), c.reference,
                   c.irwin, c.molecules, c.tmolim, c.irwintable, c.solar, c.moleculetable, c.induced)
 
+# room for the composition of one depth, which `isolate!` fills
+function isolate(c::Abundances{T}) where {T}
+    one = x -> x[:, 1:1]
+    Abundances{T}(c.mode, c.stage, c.weight, one(c.abundance), one(c.nominal), c.ytot[1:1], c.wmy[1:1], c.wmm[1:1],
+                  c.reference, c.irwin, c.molecules, c.tmolim, c.irwintable, c.solar, c.moleculetable, c.induced)
+end
+
+function isolate!(single::Abundances, c::Abundances, id::Integer)
+    copyto!(single.abundance, view(c.abundance, :, id))
+    copyto!(single.nominal, view(c.nominal, :, id))
+    single.ytot[1], single.wmy[1], single.wmm[1] = c.ytot[id], c.wmy[id], c.wmm[id]
+    single
+end
+
 # whether the molecules take part at the temperature T
 molecular(c::Abundances, T::Real) = c.molecules && T < c.tmolim
 

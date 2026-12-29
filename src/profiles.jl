@@ -27,6 +27,12 @@ const TABLE_LIGHT = degrade(2.997925e18)        # speed of light (Å/s) of the t
 const TABLE_FIELD = degrade(1.25e-9)            # HOLTSMARK_FIELD of hydrogen as INTLEM has it
 const TABLE_CORE = degrade(1.0e-4)              # the least wavelength offset (Å) of a table
 const TURBULENT_HEATING = degrade(6.06e-9)      # the temperature that a microturbulent velocity² adds
+# the far wings of 3.02 (LUPPER)
+const WING_LEVELS = 4:9
+const WING_STRENGTHS = map(degrade, (2.899e-2, 1.394e-2, 7.799e-3, 4.814e-3, 3.183e3, 2.216e-3))
+const WING_LIMIT = 911.7534f0                   # the wavelength of the Lyman limit (Å)
+const WING_EXPONENT = degrade(0.66667)          # of ne in the field strength
+const WING_LIGHT = 2.997925e18                  # speed of light (Å/s)
 const DOPPLER_WAVELENGTH = (1.0e8, 1.65e8)      # of the thermal width of hydrogen (Å)
 const STARK_WAVELENGTH = (degrade(911.753578), degrade(227.837832))    # the Lyman limits of H I and He II in Å
 # XKIJ(j - i, i) and FIJ(j - i, i); TLUSTY writes some of the entries in double precision
@@ -205,27 +211,61 @@ end
 
 function consult(b::Behaviour, s::StarkTable, ν::AbstractVector, line, gas)
     λ₀ = TABLE_LIGHT / line.ν₀
-    field = exp(HOLTSMARK_EXPONENT * log(gas.ne))
-    T = gas.T + TURBULENT_HEATING * gas.ξ^2
-    lt, le = log10(T), log10(gas.ne)
+    y = consult(b, s, λ₀, gas.T + TURBULENT_HEATING * gas.ξ^2, gas.ne, line.z, gas.crossover)
+    F = HOLTSMARK_FIELD[1] * exp(HOLTSMARK_EXPONENT * log(gas.ne))
+    strength = OSCILLATOR_SIGMA_SP * line.f
+    map(ν) do ν
+        x = log10(max(abs(λ₀ - TABLE_LIGHT / ν), TABLE_CORE) / F)
+        exp(y(x) * STARK_LN10) * strength * λ₀^2 / TABLE_LIGHT / F
+    end
+end
+
+# The logarithm of the profile of a table as a function of the logarithm x of the wavelength offset over the normal field
+# strength, for the temperature T and the electron density ne (INTHYD): linear between the wavelengths of the table
+function consult(b::Behaviour, s::StarkTable, λ₀::Real, T::Real, ne::Real, z::Integer, crossover)
+    lt, le = log10(T), log10(ne)
     # the asymptotic profile beyond the table, in β of the normal field strength
-    dβ = λ₀ * λ₀ / TABLE_LIGHT / (TABLE_FIELD * field * s.K)
+    dβ = λ₀ * λ₀ / TABLE_LIGHT / (TABLE_FIELD * exp(HOLTSMARK_EXPONENT * log(ne)) * s.K)
     βD = dβ * (DOPPLER_WAVELENGTH[1] / λ₀ * sqrt(DOPPLER_WAVELENGTH[2] * T))
     # the logarithm of the profile at the wavelength i of the table
     function value(i)
         y = evaluate(b, s, i, lt, le)
         y === nothing || return y
-        a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
-        log10(approximate(Stark(), exp(STARK_LN10 * s.Δλ[i]) / s.K, βD, a, gas.crossover[], 2.0) * dβ)
+        a, crossover[] = switch(βD, z, crossover[])
+        log10(approximate(Stark(), exp(STARK_LN10 * s.Δλ[i]) / s.K, βD, a, crossover[], 2.0) * dβ)
     end
-    F = HOLTSMARK_FIELD[1] * field
-    strength = OSCILLATOR_SIGMA_SP * line.f
-    map(ν) do ν
-        x = log10(max(abs(λ₀ - TABLE_LIGHT / ν), TABLE_CORE) / F)
+    x -> begin
         k = segment(s.Δλ, x)
-        y = (value(k) * (s.Δλ[k+1] - x) + value(k + 1) * (x - s.Δλ[k])) / (s.Δλ[k+1] - s.Δλ[k])
-        exp(y * STARK_LN10) * strength * λ₀^2 / TABLE_LIGHT / F
+        (value(k) * (s.Δλ[k+1] - x) + value(k + 1) * (x - s.Δλ[k])) / (s.Δλ[k+1] - s.Δλ[k])
     end
+end
+
+# the cross-section of a far wing as a function of the frequency (LUPPER)
+function consult(b::Behaviour, w::Wing, T::Real, ne::Real)
+    y = consult(b, w.table, w.λ₀, T + w.heating, ne, 1, Ref(0.0))
+    F = TABLE_FIELD * exp(WING_EXPONENT * log(ne))
+    strength = OSCILLATOR_SIGMA_SP * w.f * w.λ₀^2 / WING_LIGHT / F
+    ν -> exp10(y(log10(max(abs(w.λ₀ - TABLE_LIGHT / ν), TABLE_CORE) / F))) * strength
+end
+
+# 3.02's OPADD adds to the Lyman lines of hydrogen to the levels 4 to 9 their far wings, with oscillator strengths of its
+# own, of which that to the level 8 lacks the minus of its exponent
+flank(::Behaviour, atoms::Atoms, freq::Frequencies; ξ::Real) = Wing[]
+function flank(::Tlusty302, atoms::Atoms, freq::Frequencies; ξ::Real)
+    wings = Wing[]
+    ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+    ih === nothing && return wings
+    ground = atoms.ions[ih].nfirst
+    for (k, t) in enumerate(atoms.transitions)
+        n = t.upper - ground + 1
+        isline(t) && t.ion == ih && t.lower == ground && n in WING_LEVELS && !isempty(freq.range[k]) || continue
+        t.profile isa Tabulated && t.profile.table !== nothing || continue
+        low, high = extrema(view(freq.ν, freq.range[k]))
+        λ₀ = Float64(WING_LIMIT / (1 - 1 / Float32(n)^2))
+        push!(wings, Wing(ground, t.upper, t.ν, WING_STRENGTHS[n-first(WING_LEVELS)+1], λ₀, low, high,
+                          TURBULENT_HEATING * stir(ξ)^2, t.profile.table))
+    end
+    wings
 end
 
 # whether the profile of a line is computed at every depth. TLUSTY has no other for a tabulated profile, which is
@@ -314,6 +354,10 @@ end
 
 Base.view(p::LineProfiles, id::Integer) = LineView(p, Int(id))
 
+# 208's LINPRO leaves out the two ends of a line. 3.02's computes every point
+clips(::Behaviour) = true
+clips(::Tlusty302) = false
+
 # The profile of the line k at its own points `ν`, matrix (point, depth): depth by depth with LINPRO if the data file
 # makes the profile depend on depth, otherwise the profile that LINSET set up for the standard temperature. `run` has
 # the abundances, the model, the standard electron density, Teff, ξ, the running crossover and bergfc.
@@ -344,7 +388,7 @@ function shape(::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
         φ .= shape(t.profile, ν, broaden(t.ν, t.profile isa Stark ? run.teff : T_std, mass, ξ), line, gas)
     end
     # the ends of a line are zero unless the data file asks for the exact values
-    t.exact || (t.profile isa Stark && !t.sampling.varying) || (φ[[1, end], :] .= 0)
+    !clips(behaviour()) || t.exact || (t.profile isa Stark && !t.sampling.varying) || (φ[[1, end], :] .= 0)
     φ
 end
 
@@ -427,14 +471,16 @@ Doppler, Voigt, the approximate Stark broadening and, for hydrogen, the tables o
 hydrogen have opacity distribution functions, which are zero
 under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
 (`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
-temperature has changed. The lines of the iron-peak ions are those of `iron`, as [`blanket`](@ref) makes them.
+temperature has changed. The lines of the iron-peak ions are those of `iron`, as [`blanket`](@ref) makes them, and with
+`iron = missing` there are none.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
                   quasi::Bool = false, bergfc::Real = 1.0, iron = nothing, kw...)
     !quasi || throw(ArgumentError("quasi-molecular satellites (quasi = true) are not implemented"))
     run = prepare(spec, abund, model; ξ, bergfc)
     iron === nothing && (iron = blanket(spec, atoms, model, freq; ξ, kw...))       # the cross-sections of this model
-    lines = [k for (k, t) in enumerate(atoms.transitions) if isline(t) && !isempty(freq.span[k])]
+    lines = [k for (k, t) in enumerate(atoms.transitions)
+             if isline(t) && !isempty(freq.span[k]) && !(ismissing(iron) && isiron(t))]
     superline(k) = atoms.transitions[k].data.superline
     φ = Vector{Matrix{Float64}}(undef, length(lines))
     b = behaviour()
@@ -449,18 +495,18 @@ function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, fre
             store.(Ref(b), shape(freq.treatment, superline(k), atoms, k, ν, run))   # PRFLIN is single precision
         end
     end
-    overlap(freq, lines, φ, length(model.dm), iron)
+    overlap(freq, lines, φ, length(model.dm), coalesce(iron, nothing))
 end
 
 """
-    tabulate(atoms, freq; bfinterp = true) -> CrossSections
+    tabulate(atoms, freq; bfinterp = true, ξ = 0) -> CrossSections
 
 The cross-sections of the continua at the points of a frequency grid. At the points of lines TLUSTY does not evaluate them
 but interpolates linearly in frequency between the two neighbouring continuum points (`bfinterp = true`, the keyword
 `IBFINT`).
 """
-function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Bool = true)
-    table = shroud(tabulate(atoms, freq.ν), background(freq))
+function tabulate(atoms::Atoms, freq::Frequencies; bfinterp::Bool = true, ξ::Real = 0.0)
+    table = flank(shroud(tabulate(atoms, freq.ν), background(freq)), flank(behaviour(), atoms, freq; ξ))
     bfinterp || return table
     at = nodes(freq)
     ν = view(freq.ν, at)

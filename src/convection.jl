@@ -199,15 +199,17 @@ The convective flux of the mixing-length theory (`CONVEC`) for temperature `T`, 
 Rosseland opacity per gram `abros` and the actual logarithmic temperature gradient `delta`, in a layer where the
 total flux is `flux` (`σT⁴/4π`). The result has the flux `flxcnv` (as `H`) and velocity `vconv`, the coefficients
 `a` and `b` of the cubic, the excess `ddel` of the gradient over the adiabatic one `grdadb`, and the new
-`anerel`. The keywords `kw` are those of [`differentiate`](@ref). With [`Tlusty208`](@ref) the excess of the gradient over
-that of the elements is taken as a difference of large numbers, which can leave only round-off of the flux.
+`anerel`. A given `adiabat` is taken for the gradient of the elements in the excess (`CONVDE`). The keywords `kw` are
+those of [`differentiate`](@ref). With [`Tlusty208`](@ref) the excess of the gradient over that of the elements is
+taken as a difference of large numbers, which can leave only round-off of the flux.
 """
 function mix(c::Abundances, id::Integer, T::Real, ptot::Real, pg::Real, prad::Real, abros::Real, delta::Real;
-                      hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real, kw...)
+                      hmix::Real, grav::Real, flux::Real, aconml::Real, bconml::Real, cconml::Real,
+                      adiabat::Union{Nothing,Real} = nothing, kw...)
     none = (; flxcnv = 0.0, vconv = 0.0, a = 0.0, b = 0.0, ddel = 0.0, grdadb = 0.0, excess = 0.0, anerel = get(kw, :anerel, 0.0))
     hmix < 0 && return none
     g = differentiate(c, id, T, pg, prad; kw...)
-    ddel = delta - g.grdadb
+    ddel = delta - (adiabat === nothing ? g.grdadb : adiabat)
     ddel < 0 && return (; none..., ddel, grdadb = g.grdadb, anerel = g.anerel)
     hm = hmix == 0 ? 1.0 : hmix
     rho = g.rho
