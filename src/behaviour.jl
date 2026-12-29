@@ -9,7 +9,8 @@
 # `compress`, `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust`
 # (rybicki.jl), `clips` and `flank` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
 # `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
-# (frequencies.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# (frequencies.jl), `suffices` (iteration.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and
+# `admit` below.
 
 """
     Behaviour

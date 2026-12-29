@@ -14,6 +14,11 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `hhe/helium.spec`: every twentieth point of the spectrum that SYNSPEC 2.01 computes from 6550 to 6575 Å, in vacuum
   wavelengths, for `../reference/hhe/hhe35nl.7` with the lines of `ha.list` and the table profiles of He II (`IHE2PR = 1`).
 - `hhe/hhe35lt.7`: the converged LTE model.
-- `hhe/hhe35nc.7`: the converged non-LTE continuum model, which the tests do not compare yet.
+- `hhe/hhe35nc.7`: the converged non-LTE continuum model.
+- `turb`, `iron`, `metals`, `molecules`, `optab/rybicki.7` and `radiative.7`: the models of the inputs of the same names,
+  run as for 208. 3.02 overflows an array where a run has more frequencies than its opacity table, so that the two table
+  models are those of a copy that only allocates it larger.
+- `dwarf/grey.7`, `dwarf.7`: those of a copy that adds the far Lyman wings only to the levels that hydrogen has; 3.02
+  itself reads past its arrays with the three levels of this input.
 - `hhe/occupation.txt`: occupation probabilities that `WNSTOR` computes at two depths of the grey model of an A star,
   written by a copy of 3.02 with print statements added to that routine; its model is that of 3.02 as released.

@@ -2036,6 +2036,9 @@ end
         @test S.incline(Tlusty302(), 2.0) == -1 == S.incline(Corrected(), 2.0) && S.incline(Tlusty208(), 2.0) == 2
         @test S.statistical(Tlusty302()) == 1 && S.statistical(Corrected()) == 2
         @test S.spell(Tlusty302(), 4 / 3) == Float32(4 / 3) && S.store(Tlusty302(), 4 / 3) == 4 / 3
+        # 3.02 stops once no population at the surface changes by more than ten times the limit
+        @test S.suffices(Tlusty302(), [5e-3, -9e-3], 1e-3) && !S.suffices(Tlusty302(), [5e-3, -2e-2], 1e-3)
+        @test !S.suffices(Tlusty208(), [0.0], 1e-3) && !S.suffices(Corrected(), [0.0], 1e-3)
     end
     # the neutrals dissolve the upper levels: WNSTOR's probabilities at two depths of an A star
     @testset "neutral perturbers" begin
@@ -2196,10 +2199,65 @@ end
             @test all(close(getfield(m, k), getfield(r, k), 5e-6) for k in (:dm, :temp, :elec, :dens))
             @test close(m.popul, r.popul, 1e-5)
             c, r = converge(Feautrier(), spec, a, abund, freq; kw...), read(joinpath(dir, "hhe35lt.7"), Model)
-            @test c.converged
+            @test c.converged && length(c.history) == 9           # as 3.02 does
             @test all(close(getfield(c.model, k), getfield(r, k), 5e-4) for k in (:dm, :temp, :elec, :dens))
             @test close(c.model.popul, r.popul, 1e-2)
             @test_throws ArgumentError solve(spec, a, abund, freq; kw..., greynd = 100)
+        end
+    end
+    # models that 3.02 computed from the inputs of ../reference, with the largest relative differences of their
+    # structure and of their populations above 1e-8 of the largest at a depth
+    @testset "models of the test inputs" begin
+        newer(name) = read(joinpath(@__DIR__, "reference302", split(name, '/')...), Model)
+        function load(name; extra...)
+            spec, kw = read(joinpath(REF, split(name, '/')...), Spec)
+            k = (; kw..., extra...)
+            a = assemble(spec; dir = REF, k...)
+            (; spec, a, abund = compose(spec; dir = REF, k...), freq = sample(spec, a; k...), k)
+        end
+        grey(p; kw...) = solve(p.spec, p.a, p.abund, p.freq; p.k..., kw...)
+        iterate_(method, p; kw...) = converge(method, p.spec, p.a, p.abund, p.freq; p.k..., kw...).model
+        iterate_(method, p, start; kw...) = converge(method, p.spec, p.a, p.abund, start, p.freq; p.k..., kw...).model
+        function agree(m, name, tol, poptol)
+            r = newer(name)
+            for k in (:dm, :temp, :elec, :dens)
+                @test all(isapprox.(getfield(m, k), getfield(r, k); rtol = tol))
+            end
+            isempty(r.popul) && return
+            chosen = r.popul .> 1e-8 .* maximum(r.popul; dims = 1)
+            @test all(isapprox.(m.popul[chosen], r.popul[chosen]; rtol = poptol))
+        end
+        behaviour(Tlusty302()) do
+            lt = newer("hhe/hhe35lt.7")
+            agree(iterate_(Feautrier(), load("hhe/hhe35nc.5"), lt), "hhe/hhe35nc.7", 3e-4, 1e-2)
+            agree(iterate_(Feautrier(), load("hhe/hhe35lt.5"); ξ = 10.0), "turb/hhe35lt.7", 5e-4, 1e-2)
+            agree(grey(load("hhe/hhe115conv.5"); ξ = 8.0), "turb/conv.7", 1e-3, 2e-2)
+
+            iron = newer("iron/toyiron.7")
+            agree(iterate_(Feautrier(), load("iron/toyiron.5")), "iron/toyiron.7", 3e-4, 5e-3)
+            agree(iterate_(Feautrier(), load("iron/toyfe.5"), iron), "iron/toyfe.7", 3e-4, 1e-2)
+            metal = newer("metals/toylt.7")
+            agree(iterate_(Feautrier(), load("metals/toyline.5"), metal), "metals/toyline.7", 3e-4, 5e-3)
+            agree(iterate_(Feautrier(), load("metals/toysamp.5"), metal), "metals/toysamp.7", 5e-4, 3e-2)
+
+            agree(grey(load("molecules/cool.5")), "molecules/cool.7", 2e-4, 2e-4)
+            agree(grey(load("molecules/cool.5"; hmix = 1.0)), "molecules/convective.7", 2e-3, 1e-5)
+
+            # 3.02 adds the far wings of Lyman γ to δ and above whether the atom has those levels or not, which this one
+            # with three levels has not: its models are those of a copy that stops at the levels of the atom
+            dwarf = load("dwarf/dwarf.5")
+            agree(grey(dwarf), "dwarf/grey.7", 5e-4, 1e-3)
+            agree(iterate_(Rybicki(), dwarf, newer("dwarf/grey.7")), "dwarf/dwarf.7", 5e-3, 3e-2)
+
+            spec, kw = read(joinpath(REF, "optab", "g55l.5"), Spec)
+            table = read(joinpath(REF, "optab", "table.dat"), OpacityTable)
+            sections = tabulate(table, StellarAtmospheres.sample(table; nfreqtable = 500).ν)
+            for (name, extra, tol) in (("rybicki.7", (;), 1e-3), ("radiative.7", (; molecules = false, hmix = -1.0), 3e-3))
+                k = (; kw..., extra..., nfreqtable = 500)
+                abund, atoms = compose(spec; dir = REF, k...), assemble(spec; dir = REF, k...)
+                c = converge(Rybicki(), spec, atoms, abund, solve(spec, atoms, abund, sections; k...), sections; k...)
+                agree(c.model, "optab/$name", tol, tol)
+            end
         end
     end
 end

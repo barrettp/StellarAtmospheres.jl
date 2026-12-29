@@ -7,6 +7,7 @@
 const NG_LAST_COMPLETE = 18     # TLUSTY makes no iteration after this one complete for following an extrapolation
 const NG_EARLIEST = 4           # an extrapolation needs four iterations
 const DIVERGENCE = 1e16         # a larger relative change after the first iteration stops the run
+const SURFACE_MARGIN = 10       # the factor on Δmax for the populations at the surface (3.02)
 
 """
     Iteration
@@ -44,6 +45,11 @@ function Base.show(io::IO, c::Convergence)
     isempty(c.history) || print(io, ", largest relative change ", last(c.history).change)
     print(io, ")")
 end
+
+# TLUSTY 3.02 also ends the iterations once no population at the surface changes by more than a multiple of the limit,
+# whatever the other changes are
+suffices(::Behaviour, surface, Δmax) = false
+suffices(::Tlusty302, surface, Δmax) = maximum(abs, surface; init = zero(Δmax)) <= SURFACE_MARGIN * Δmax
 
 # the last iteration that is complete because it follows an extrapolation
 horizon(::Corrected) = typemax(Int)
@@ -147,7 +153,8 @@ settle(disk::Disk, model::Model, linear) =
     converge(Feautrier(), spec) -> Convergence
 
 Iterate complete linearization from the `model`, until no variable changes by more than a fraction `Δmax` or `niter`
-iterations are done. Without a model the iterations start from the LTE-grey one; out of LTE (`spec.lte = false`) with
+iterations are done; with [`Tlusty302`](@ref) also once no population at the surface changes by more than `10Δmax`.
+Without a model the iterations start from the LTE-grey one; out of LTE (`spec.lte = false`) with
 `spec.ltgrey = false` they start from the converged LTE model instead, which is made first and returned as `start`.
 
 `converge(Feautrier(), spec; dir)` makes the atoms, the abundances and the frequencies itself, with the data files in
@@ -295,7 +302,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
             renew!(held, spec, atoms, abund, model, grid, moved; bergfc, kw...)
         end
 
-        converged = change <= Δmax
+        converged = change <= Δmax || suffices(b, view(c.change, number+FIXED_ROWS+1:size(c.change, 1), 1), Δmax)
         (converged || !isfinite(change) || (i > 1 && change > DIVERGENCE)) && break
     end
     # out of LTE the populations of the final model are those of its own radiation, and the heights of a disk follow
