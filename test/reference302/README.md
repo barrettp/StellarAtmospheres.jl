@@ -19,6 +19,9 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `turb`, `iron`, `metals`, `molecules`, `optab/rybicki.7` and `radiative.7`: the models of the inputs of the same names,
   run as for 208. 3.02 overflows an array where a run has more frequencies than its opacity table, so that the two table
   models are those of a copy that only allocates it larger.
+- `turb/hhe35nc.7`, `hhe35nl.7`: the converged non-LTE continuum model with `VTB = 10`, and the model with lines that
+  seven iterations from it give (`NITER = 7`). The eighth iteration of 3.02 swings: the line of hydrogen from n = 7 to
+  8 is inverted there, and a change of 1e-5 in the starting model moves the converged model by 1e-3 to 5e-3.
 - `dwarf/grey.7`, `dwarf.7`: those of a copy that adds the far Lyman wings only to the levels that hydrogen has; 3.02
   itself reads past its arrays with the three levels of this input.
 - `hhe/surface.txt`: the row of the radiative equilibrium at the surface in the first iteration of `hhe35nc.5` from
