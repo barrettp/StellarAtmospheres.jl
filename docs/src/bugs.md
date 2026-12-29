@@ -20,6 +20,17 @@ the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to 1e-4. The 
 line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of hydrogen, the Rayleigh scattering of a model
 with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines were checked against the source alone.
 
+Other models of the inputs of the tests agree with 3.02 to 2e-3 or better in the structure: the non-LTE continuum model
+of 35000 K, the models of the made-up metals and iron, those with molecules at 3500 K, those with the reduced opacity
+table, and the white dwarf of 20000 K with three levels. These still differ, in temperature or electron density: the
+model of 35000 K with lines out of LTE by 1e-2 (3e-2 with 10 km/s of microturbulence), the white dwarf of 10000 K out of
+LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), the models with the made-up Mg in LTE and with iron out of LTE by
+5e-3, a convective star of 9000 K in the Rybicki scheme by 2e-3, one of 6000 K without molecules by 3e-3 and the grey
+white dwarf without the absorption of CH and OH by a factor of 2 in electron density at depth. The number of iterations
+can differ from 3.02's by a few. In the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where
+this package does, nor for the cool models with molecules, where neither does. On some other inputs 3.02 stops with a
+segmentation fault.
+
 | TLUSTY 3.02 | `Corrected()` |
 | :--- | :--- |
 | a model atmosphere leaves out what lies above its first depth point, by the new default `IUBC = -1`: in a white dwarf of 10000 K the surface is 500 K cooler than with 208 | counted (`iubc = 0`) |
@@ -47,6 +58,7 @@ with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines 
 | the hydrogen pseudo-continuum decays from the third level, to an edge read with the wrong index | above the third level, to its own edge |
 | the test for negligible mean intensities (`radzer`) takes the k-th frequency of the whole grid for the k-th linearized one | the frequency of that point |
 | from the 19th iteration on, one that follows an extrapolation reuses the matrix (`converge`) | every such iteration is complete |
+| complete linearization stops once the largest change of a population at the surface is at most 10 `CHMAX`, whatever the other changes: a model with the made-up Mg stops after 6 iterations, at changes of 0.28 (`SOLVE`) | only once every change is at most `CHMAX` |
 | the collisional ionization of the merged level of H I has Boltzmann factors of 1, computed with `EH/(1/kT)` (`collide`) | with `EH/kT`: a few percent less |
 | collisional excitation into that level also counts as ionization of the lower level | counted once: ionization of the levels below is smaller, for n = 8 by a factor of 50 |
 | the collisional rate into an averaged n = 2 level of He I is the ground state's, whatever the lower level | from the lower level |
@@ -122,7 +134,11 @@ damping parameter is so small (4e-9 for a He I line without natural width) that 
 one population, 12% with the same constants. Where the temperatures of the convective derivatives straddle 16000 K, 3.02
 takes Irwin's partition functions at both (`ioverr`): 13% in the derivative of the density at one depth of a test. With
 approximate profiles for He II and He I (`IFHE2 > 0`, `IHE1PR = IHE2PR = 0`) SYNSPEC 2.01 stops with a segmentation
-fault, as `HE2LIN` reads `ILHE2(0)` of an array that is not allocated; the port computes those lines.
+fault, as `HE2LIN` reads `ILHE2(0)` of an array that is not allocated; the port computes those lines. 3.02 adds the far
+Lyman wings to the levels 4 to 9 even where hydrogen has fewer levels, reading past its arrays: with three levels the
+column mass of a white dwarf of 20000 K is 20% off the one with the loop bounded, which the port matches. With more
+frequencies than its opacity table holds, it writes past the table, and `CORRWM` writes `lskip` at a depth beyond the
+last.
 
 Not reproduced: the iterations of complete linearization with a matrix of their own leave out an opacity table beyond its
 highest frequency, where the formal solutions take its 1 cm²/g (5e-7 of the opacity there). `MOLEQ` leaves out molecules with a pressure below 1e-20 dyn cm⁻², and keeps for them the densities of an
