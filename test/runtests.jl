@@ -3719,6 +3719,60 @@ end
         end
     end
 
+    @testset "far Lyman wings of TLUSTY 3.02" begin
+        mktempdir() do tmp
+            # a fourth level of hydrogen, with the table of the line 1-3 given to the line 1-4
+            mkpath(joinpath(tmp, "data"))
+            for f in ("h1.dat", "irwin_bc.dat")
+                cp(joinpath(REF, "data", f), joinpath(tmp, "data", f))
+            end
+            file = read(joinpath(REF, "data", "tremblay.dat"), String)
+            write(joinpath(tmp, "data", "tremblay.dat"), replace(file, r"(?m)^( +1 +)3( +-5\.4)" => s"\g<1>4\2"))
+            cp(joinpath(dir, "dwarf.flag"), joinpath(tmp, "dwarf.flag"))
+            input = read(joinpath(dir, "dwarf.5"), String)
+            write(joinpath(tmp, "dwarf.5"), replace(input, "   1     0     3" => "   1     0     4"))
+            four, fkw = read(joinpath(tmp, "dwarf.5"), Spec)
+            levels = assemble(four; dir = tmp, fkw...)
+            grid = StellarAtmospheres.sample(four, levels; fkw...)
+            plain = behaviour(() -> tabulate(levels, grid), Corrected())
+            winged = behaviour(() -> tabulate(levels, grid), Tlusty302())
+            w = only(winged.wings)
+            β = only(t for t in levels.transitions if StellarAtmospheres.isline(t) && quantum(levels, t) == (1, 4))
+            @test isempty(plain.wings) && w.upper == β.upper
+            @test w.f ≈ 2.899e-2 rtol = 1e-6
+            @test w.λ₀ ≈ 972.537 atol = 1e-3
+            @test w.low < β.ν < w.high
+
+            T, ne = 2.0e4, 1.0e16
+            # within the frequencies of the line the wing is the profile of its table, with another strength
+            ν = [2.997925e18 / 990]
+            own = StellarAtmospheres.shape(β.profile, ν, 0.0, (; ν₀ = β.ν, f = β.f, n = 1, m = 4, z = 1), gas(T, ne))
+            σ = StellarAtmospheres.consult(Tlusty302(), w, T, ne)(ν[1])
+            @test σ ≈ only(own) * w.f / β.f rtol = 1e-2
+
+            wop, wn = StellarAtmospheres.weigh(levels, ne, T)
+            sbf, _, g = StellarAtmospheres.balance(levels, ne, T, wn)
+            pop = fill(1.0e10, length(levels.levels))
+            pop[w.upper] = 1.0e2                          # few enough above that the line does not amplify
+            with = behaviour(Tlusty302()) do
+                absorb(levels, winged, T, ne, pop, wop, wn, g, sbf)
+            end
+            without = behaviour(Tlusty302()) do
+                absorb(levels, StellarAtmospheres.flank(winged, empty(winged.wings)), T, ne, pop, wop, wn, g, sbf)
+            end
+            outside = findall(x -> !(w.low <= x <= w.high), winged.ν)
+            inside = setdiff(eachindex(winged.ν), outside)
+            @test !isempty(outside) && !isempty(inside) && with.abso[inside] == without.abso[inside]
+            @test all(with.abso[outside] .>= without.abso[outside]) && all(with.emis[outside] .>= without.emis[outside])
+            # next to the line: the populations of the line, the upper level taking some back by stimulated emission
+            ij = outside[argmin(abs.(winged.ν[outside] .- w.ν₀))]
+            l, u = w.lower, w.upper
+            back = g[l] / g[u] * pop[u] * wop[l] * exp((w.ν₀ - winged.ν[ij]) * constants().HK / T)
+            @test with.abso[ij] - without.abso[ij] ≈
+                  (pop[l] * wop[u] - back) * StellarAtmospheres.consult(Tlusty302(), w, T, ne)(winged.ν[ij]) rtol = 1e-6
+        end
+    end
+
     @testset "lines without a table or a depth" begin
         ν = [hα.ν]
         @test_throws ArgumentError StellarAtmospheres.shape(Lemke(), ν, 0.0, line, gas(2e4, 1e16))
