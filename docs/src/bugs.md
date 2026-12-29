@@ -27,12 +27,12 @@ The model of 35000 K with lines out of LTE and 10 km/s of microturbulence agrees
 of 1e-5 in its starting model moves its own converged model by 1e-3 to 5e-3.
 
 Other models of the inputs of the tests agree with 3.02 to 2e-3 or better in the structure: those with molecules at
-3500 K, those with the reduced opacity table, and the white dwarf of 20000 K with three levels. These still differ, in
-temperature or electron density: the white dwarf of 10000 K out of LTE by 4e-2 (neither converges to `CHMAX = 1e-8`), a
-convective star of 9000 K in the Rybicki scheme by 2e-3 and one of 6000 K without molecules by 3e-3. The number of
-iterations of these can differ from 3.02's by a few. In the Rybicki scheme 3.02 does not converge for the H-He models of
-35000 K, where this package does, nor for the cool models with molecules, where neither does. On some other inputs 3.02
-stops with a segmentation fault.
+3500 K, those with the reduced opacity table, and the white dwarf of 20000 K with three levels. A star of 6000 K
+without molecules agrees to 1e-4, and a convective star of 9000 K in the Rybicki scheme to 1e-3 once both are converged
+to 1e-7: at the default, 3.02 stops with the flux of its deepest layers 1% off. The white dwarf of 10000 K out of LTE
+still differs by 4e-2 (neither converges to `CHMAX = 1e-8`). The number of iterations can differ from 3.02's by a few.
+In the Rybicki scheme 3.02 does not converge for the H-He models of 35000 K, where this package does, nor for the cool
+models with molecules, where neither does. On some other inputs 3.02 stops with a segmentation fault.
 
 The grey model of the white dwarf of 10000 K, as 3.02 writes it after the hydrostatic step of the Rybicki scheme, agrees
 to 1e-4 when 3.02 leaves out its refinement of the convective layers (`ICONRS` beyond `NITER`), which is not ported. With
@@ -112,7 +112,7 @@ the refinement the temperatures differ by 1e-3 and the electron densities by 8e-
 | below about 2520 K the H₂⁻ free-free absorption at wavelengths beyond its table is read from outside it (`h2minus`) | zero outside the table |
 | above 2500 K the H₂-H collision-induced absorption returns without setting its result (`cia_h2h`), so that the H₂-He absorption is added again | zero |
 | above the highest temperature and wavenumber of a collision-induced absorption table the value is read from past its end (the `cia_` routines) | negligible |
-| the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones too, in the sources of their atoms (`OPADD`, without molecules) | the neutral atoms |
+| the hydrogen and helium of an element without explicit levels are missing from the sources of their atoms, among them the He⁻ free-free absorption and the Rayleigh scattering of He I (without molecules, and above `TMOLIM` with them): `STATE` leaves a number of the order of the abundance where the density per cm³ belongs | the neutral atoms |
 | the LTE-grey model of a star without convection is left on its integration grid, not interpolated onto the optical depths asked for, when `IDEPTH = 0`, the default (`LTEGR`): in the H-He models of 35000 K this changes the temperature by up to 8% and the density by up to 22% | interpolated |
 | `SABOLF` leaves every sum over the levels above the explicit ones zero, by a test that always holds (`if(ion.ge.0)`): in the H-He models of 35000 K up to 0.2% in the density and 0.8% in a population | summed |
 | a hydrogenic continuum has no Gaunt factor from 10 times its edge on (`SIGK`), where the fit still holds: for the ground state of hydrogen the cross-section is 6% too large at 10 times the edge and a third too large at 30 times | the factor at every frequency, as in SYNSPEC; beyond some 40 times the Lyman edge the fit fails |
@@ -202,7 +202,7 @@ IX do not reach there.
 | Model atoms | He II levels above 15 in gas above 10⁵ K, where TLUSTY's formula for the collisional ionization is the logarithm of a negative number (an error here, NaN there) |
 | Equation of state | the original molecule table (`moltab = 0`), elements above zinc, the Opacity Project fractions |
 | Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
-| Opacity tables | their use outside the Rybicki scheme and complete linearization with a held structure (no lambda iterations, and beside explicit levels no LTE-grey model), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, and reading every n-th temperature, density or frequency |
+| Opacity tables | their use outside the Rybicki scheme and complete linearization with a held structure (no lambda iterations, and beside explicit levels no LTE-grey model), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, reading every n-th temperature, density or frequency, and taking `IFMOL` and `TMOLIM` from the table as TLUSTY does (`molecules` is as the input or the call has it) |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), opacity sampling with a table, lines with Compton scattering |
 | Line profiles | the Xenomorph tables (`ihxenb`), user profiles, quasi-molecular satellites, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`sampling = :dense`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
 | LTE-grey model | the iron lines of opacity sampling in its Rosseland mean (TLUSTY computes their cross-sections before there is a model), the given mass scale (`idgrey = 3`), external irradiation |

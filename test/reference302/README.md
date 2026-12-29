@@ -16,6 +16,8 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `hhe/helium.spec`: every twentieth point of the spectrum that SYNSPEC 2.01 computes from 6550 to 6575 Å, in vacuum
   wavelengths, for `../reference/hhe/hhe35nl.7` with the lines of `ha.list` and the table profiles of He II (`IHE2PR = 1`).
 - `hhe/hhe35lt.7`: the converged LTE model.
+- `hhe/hhe9convr.7`: the model of the input of that name in `../reference`, converged to `CHMAX = 1e-7`. At the default
+  of 1e-3, 3.02 stops while the flux of the deepest layers is 1% off.
 - `hhe/hhe35nc.7`: the converged non-LTE continuum model.
 - `hhe/hhe35nl.7`: the converged non-LTE model with lines, from `hhe35nc.7`.
 - `turb`, `iron`, `metals`, `molecules`, `optab/rybicki.7` and `radiative.7`: the models of the inputs of the same names,

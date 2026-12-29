@@ -2262,6 +2262,13 @@ end
 
             agree(grey(load("molecules/cool.5")), "molecules/cool.7", 2e-4, 2e-4)
             agree(grey(load("molecules/cool.5"; hmix = 1.0)), "molecules/convective.7", 2e-3, 1e-5)
+            # without molecules and without levels of helium, whose atoms 3.02 then leaves out
+            agree(grey(load("molecules/warm.5")), "molecules/warm.7", 2e-4, 2e-4)
+
+            # both converged beyond the default, at which 3.02 stops with the flux 1% off in the deepest layers
+            convective = load("hhe/hhe9conv.5")
+            agree(iterate_(Rybicki(), convective, grey(convective); Δmax = 1e-7, niter = 60), "hhe/hhe9convr.7", 1e-3,
+                  5e-3)
 
             # 3.02 adds the far wings of Lyman γ to δ and above whether the atom has those levels or not, which this one
             # with three levels has not: its models are those of a copy that stops at the levels of the atom
@@ -2272,7 +2279,9 @@ end
             spec, kw = read(joinpath(REF, "optab", "g55l.5"), Spec)
             table = read(joinpath(REF, "optab", "table.dat"), OpacityTable)
             sections = tabulate(table, StellarAtmospheres.sample(table; nfreqtable = 500).ν)
-            for (name, extra, tol) in (("rybicki.7", (;), 1e-3), ("radiative.7", (; molecules = false, hmix = -1.0), 3e-3))
+            # 3.02 takes IFMOL from the table, so that radiative.7 has molecules although its flags switch them off; neither
+            # code converges on it
+            for (name, extra, tol) in (("rybicki.7", (;), 1e-3), ("radiative.7", (; hmix = -1.0), 1e-3))
                 k = (; kw..., extra..., nfreqtable = 500)
                 abund, atoms = compose(spec; dir = REF, k...), assemble(spec; dir = REF, k...)
                 c = converge(Rybicki(), spec, atoms, abund, solve(spec, atoms, abund, sections; k...), sections; k...)
