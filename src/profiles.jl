@@ -217,6 +217,8 @@ function shape(p::Tabulated, ν::AbstractVector, Δν::Real, line, gas)
     consult(behaviour(), p.table, ν, line, gas)
 end
 
+consult(::Behaviour, l::LymanTable, ν::AbstractVector, line, gas) = [consult(l, TABLE_LIGHT / ν, gas.T, gas) for ν in ν]
+
 function consult(b::Behaviour, s::StarkTable, ν::AbstractVector, line, gas)
     λ₀ = TABLE_LIGHT / line.ν₀
     y = consult(b, s, λ₀, gas.T + TURBULENT_HEATING * gas.ξ^2, gas.ne, line.z, gas.crossover)
@@ -248,32 +250,46 @@ function consult(b::Behaviour, s::StarkTable, λ₀::Real, T::Real, ne::Real, z:
     end
 end
 
-# the cross-section of a far wing as a function of the frequency (LUPPER)
-function consult(b::Behaviour, w::Wing, T::Real, ne::Real)
-    y = consult(b, w.table, w.λ₀, T + w.heating, ne, 1, Ref(0.0))
-    F = TABLE_FIELD * exp(WING_EXPONENT * log(ne))
+# the cross-section of a far wing as a function of the frequency, in the `gas` of a depth
+consult(b::Behaviour, w::Wing, gas) = consult(b, w.table, w, gas)
+
+consult(::Behaviour, l::LymanTable, w::Wing, gas) = ν -> consult(l, TABLE_LIGHT / ν, gas.T, gas)
+
+# that of LUPPER, from the table of the line
+function consult(b::Behaviour, s::StarkTable, w::Wing, gas)
+    y = consult(b, s, w.λ₀, gas.T + w.heating, gas.ne, 1, Ref(0.0))
+    F = TABLE_FIELD * exp(WING_EXPONENT * log(gas.ne))
     strength = OSCILLATOR_SIGMA_SP * w.f * w.λ₀^2 / WING_LIGHT / F
     ν -> exp10(y(log10(max(abs(w.λ₀ - TABLE_LIGHT / ν), TABLE_CORE) / F))) * strength
 end
 
-# 3.02's OPADD adds to the Lyman lines of hydrogen to the levels 4 to 9 their far wings, with oscillator strengths of its
-# own, of which that to the level 8 lacks the minus of its exponent
-flank(::Behaviour, atoms::Atoms, freq::Frequencies; ξ::Real) = Wing[]
-function flank(::Tlusty302, atoms::Atoms, freq::Frequencies; ξ::Real)
+# the far wings that OPADD adds to Lyman lines of hydrogen, outside the frequencies of the lines
+function flank(b::Behaviour, atoms::Atoms, freq::Frequencies; ξ::Real)
     wings = Wing[]
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ih === nothing && return wings
     ground = atoms.ions[ih].nfirst
     for (k, t) in enumerate(atoms.transitions)
-        n = t.upper - ground + 1
-        isline(t) && t.ion == ih && t.lower == ground && n in WING_LEVELS && !isempty(freq.range[k]) || continue
-        t.profile isa Tabulated && t.profile.table !== nothing || continue
-        low, high = extrema(view(freq.ν, freq.range[k]))
-        λ₀ = Float64(WING_LIMIT / (1 - 1 / Float32(n)^2))
-        push!(wings, Wing(ground, t.upper, t.ν, WING_STRENGTHS[n-first(WING_LEVELS)+1], λ₀, low, high,
-                          TURBULENT_HEATING * stir(ξ)^2, t.profile.table))
+        isline(t) && t.ion == ih && t.lower == ground && !isempty(freq.range[k]) || continue
+        w = fringe(b, t.profile, t, t.upper - ground + 1, extrema(view(freq.ν, freq.range[k])), ξ)
+        w === nothing || push!(wings, w)
     end
     wings
+end
+
+# the far wing of the line t to the level n, whose own frequencies are from `low` to `high`, if it has one
+fringe(::Behaviour, profile, args...) = nothing      # a superline has none
+
+fringe(::Behaviour, p::Quasimolecular, t::Transition, n::Integer, (low, high), ξ::Real) =
+    p.table === nothing ? nothing : Wing(t.lower, t.upper, t.ν, t.f, 0.0, low, high, 0.0, p.table)
+
+# 3.02 adds those of Stark tables to the lines to the levels 4 to 9, with oscillator strengths of their own, of which
+# that to the level 8 lacks the minus of its exponent
+function fringe(::Tlusty302, p::Union{Lemke,Tremblay}, t::Transition, n::Integer, (low, high), ξ::Real)
+    n in WING_LEVELS && p.table !== nothing || return nothing
+    λ₀ = Float64(WING_LIMIT / (1 - 1 / Float32(n)^2))
+    Wing(t.lower, t.upper, t.ν, WING_STRENGTHS[n-first(WING_LEVELS)+1], λ₀, low, high, TURBULENT_HEATING * stir(ξ)^2,
+         p.table)
 end
 
 # whether the profile of a line is computed at every depth. TLUSTY has no other for a tabulated profile, which is
@@ -393,7 +409,9 @@ function shape(::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
             nh = ih === nothing ? model.dens[id] / abund.wmm[id] / abund.ytot[id] : model.popul[atoms.ions[ih].nfirst, id]
             nhe = length(abund) > 1 ? nh * abund.abundance[2, id] : zero(nh)
             Γ = damp(t.profile, atoms, upper, t.ν, T, ne, nh, nhe)
-            gas = (; ne, T, ξ, Γ, σ = OSCILLATOR_SIGMA_SP, crossover)
+            np = ih === nothing ? 0.0 : model.popul[atoms.ions[ih].nlast+1, id]
+            nh2 = run.h2 === nothing ? 0.0 : run.h2[id]
+            gas = (; ne, T, ξ, Γ, σ = OSCILLATOR_SIGMA_SP, crossover, nh, np, nh2)
             φ[:, id] .= shape(t.profile, ν, broaden(t.ν, T, mass, ξ), line, gas)
         end
     elseif fills(behaviour(), t.profile)
@@ -457,6 +475,12 @@ function prepare(spec::Spec, abund::Abundances, model::Model; ξ::Real, bergfc::
      grav = weigh(spec.object))
 end
 
+# the density of H₂ at each depth, which broadens Lyα in the tables of Koester, or nothing where no line takes it
+function dissociate(atoms::Atoms, abund::Abundances, model::Model)
+    abund.molecules && any(t -> t.profile isa Quasimolecular, atoms.transitions) || return nothing
+    [n.h2 for n in react!(Composition(abund), atoms, model).neutrals]
+end
+
 # compute again, at the depths `depths` of the model, the profiles of the merged superlines (ODFMER)
 function renew!(p::LineProfiles, spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies,
                 depths::AbstractVector{<:Integer}; ξ::Real = 0.0, bergfc::Real = 1.0, kw...)
@@ -494,7 +518,7 @@ grid, and the Doppler one on a sampled grid. The lines of the iron-peak ions are
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
                   quasi::Bool = false, bergfc::Real = 1.0, iron = nothing, kw...)
     !quasi || throw(ArgumentError("quasi-molecular satellites (quasi = true) are not implemented"))
-    run = prepare(spec, abund, model; ξ, bergfc)
+    run = (; prepare(spec, abund, model; ξ, bergfc)..., h2 = dissociate(atoms, abund, model))
     iron === nothing && (iron = blanket(spec, atoms, model, freq; ξ, kw...))       # the cross-sections of this model
     lines = [k for (k, t) in enumerate(atoms.transitions)
              if isline(t) && !isempty(freq.span[k]) && !(ismissing(iron) && isiron(t))]

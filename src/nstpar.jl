@@ -15,6 +15,7 @@ const KEYWORD_UNSIGNED = (:h2pluscons, :overlayer)
 
 # the keywords that functions take as a name, or `nothing` for none: the names in the order of the numbers from 0 up
 const KEYWORD_NAMES = (; hydrogenprofile = (nothing, :lemke, :tremblay),
+    lymanprofile = (nothing, :koester),
     lowerbc = (:approximate, :firstorder, :secondorder, :exact),
     λcorrection = (:total, :thermal, nothing, :scattering),
     hcollisions = (nothing, :przybilla, :giovanardi),

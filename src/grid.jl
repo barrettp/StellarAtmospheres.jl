@@ -39,12 +39,14 @@ const NEAREST_WIDTH = degrade(0.15)                 # the same in Doppler widths
 # the thermal velocity of an atom of mass 12 with the turbulent velocity vturb (km/s), cm/s
 thermal(T::Real, vturb::Real) = sqrt(THERMAL_SPEED2 * T + (vturb * 1.0e5)^2)
 
-# the spacing (Å) of a spectrum of the middle wavelength `middle`, as a frequency at the wavelength `start` (both nm),
-# by which `INISET` widens the reach of a line
-function margin(spacing::Real, start::Real, middle::Real)
-    space = spacing / 10 * start / middle
-    INTERVAL_SPACING / start^2 * space
-end
+# the spacing (nm) of the points of an interval from the wavelength `start`, in a spectrum of the middle wavelength
+# `middle` (both nm): Synspec takes `spacing` (Å) to be that of the middle and scales it with the wavelength, which
+# SYNSPEC 2.01 no longer does for the atomic lines (INISET), though it does for those of molecules (MOLSET)
+dilate(::Behaviour, spacing::Real, start::Real, middle::Real) = spacing / 10 * start / middle
+dilate(::Tlusty302, spacing::Real, start::Real, middle::Real) = spacing / 10
+
+# a spacing `space` (nm) as a frequency at the wavelength `start` (nm), by which `INISET` widens the reach of a line
+margin(space::Real, start::Real) = INTERVAL_SPACING / start^2 * space
 
 """
     sample(lines, model, (first, last); spacing, cutoff = 10, depth, vturb = 2, nfreqs = 120) -> SpectralGrid
@@ -55,7 +57,8 @@ follows the thermal width of the lines at the standard `depth`.
 
 With [`Tlusty208`](@ref) the points are set as Synspec sets them: in intervals of at most `nfreqs` points, without
 points where no line reaches, and with the lines within `cutoff` (Å) of an interval. `depth`, `cutoff` and `vturb`
-should be those of [`select`](@ref). Other keywords are ignored.
+should be those of [`select`](@ref). Other keywords are ignored. [`Tlusty302`](@ref) sets them as SYNSPEC 2.01, which
+keeps the same spacing at all wavelengths, where Synspec 54 scales it with them.
 """
 function sample(lines::AbstractVector{SelectedLine{R}}, model::Model, λ::Tuple{Real,Real};
                 spacing::Union{Nothing,Real} = nothing, cutoff::Real = 10.0, depth::Integer = 2 * length(model.dm) ÷ 3,
@@ -111,9 +114,9 @@ function tile(::Tlusty, lines::AbstractVector{SelectedLine{R}}, first::R, last::
         begins = cnm / start
         empty!(ν)
         push!(ν, begins)
-        space = spacing / 10 * start / middle
+        space = dilate(behaviour(), spacing, start, middle)
         doppler = 1.0e7 / start * speed
-        spaced = margin(spacing, start, middle)
+        spaced = margin(space, start)
         apart = NEAREST_CENTER * spaced
         center = begins                                      # of the line before
         reached = begins                                     # the lowest frequency a line reaches

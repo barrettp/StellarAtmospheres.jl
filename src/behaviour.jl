@@ -5,11 +5,12 @@
 # `edge`, `reaches`, `repeated`, `extinguish!`, `missingopacity` and `correlate` (opacity.jl), `mute` (table.jl and
 # opacity.jl), `scatter` (table.jl), `retains` (ltegrey.jl), `extent`, `radiate` and `press` (profiles.jl), `displace`
 # and `heat` (convection.jl), `climb` and `substitute` (collisions.jl), `overflow` (cool.jl), `reject` (lines.jl),
-# `tune` (hydrogenic.jl), `foresee` (disk.jl), `overlays` and `couples` (transfer.jl), `shed`, `borrow` and `densifies`
-# (equilibrium.jl), `amplify` (linearization.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl), `compress`,
-# `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust` (rybicki.jl), `clips`,
-# `flank`, `contract` and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
-# `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
+# `tune` and `unread` (hydrogenic.jl), `protonate` (opacity.jl), `collate` (broadening.jl), `linger` (rybicki.jl),
+# `foresee` (disk.jl), `overlays` and `couples` (transfer.jl), `shed`, `borrow` and `densifies` (equilibrium.jl),
+# `amplify` (linearization.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl), `compress`, `beneath`, `deepest`,
+# `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust` (rybicki.jl), `clips`, `fringe`, `contract`
+# and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert`
+# (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `fills` and `recast` (profiles.jl), `unbound`
 # (composition.jl), `persist` (saha.jl), `excite` and `straddles` (convection.jl), and `store`, `spell`, `reckon`,
 # `recount`, `redirect`, `attract` and `admit` below.
@@ -103,7 +104,8 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - out of LTE with molecules, the Rybicki scheme keeps the mean mass of the molecules of the model that it starts from,
   which it solves before it switches particle conservation off;
 - without molecules, the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones
-  too, in the sources of their atoms.
+  too, in the sources of their atoms;
+- Synspec 54 scales the spacing of the points of a spectrum with the wavelength.
 """
 struct Tlusty208 <: Tlusty end
 
