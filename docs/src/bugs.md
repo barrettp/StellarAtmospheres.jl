@@ -53,6 +53,7 @@ the refinement the temperatures differ by 1e-3 and the electron densities by 8e-
 | the cross-sections of the iron lines are never made again: the call of `IROSET` after the iterations 7, 11 and 15 is commented out | made again where the temperature has changed |
 | the convective grey model never sets the radiation pressure, so that all of the total pressure but the turbulent one is gas pressure (`CONTMP`) | with radiation pressure |
 | in the Rybicki scheme the gas pressure between two depths is the mean of theirs, not the total pressure less that of radiation, and at the deepest depth the radiation pressure is multiplied by 4π/c twice (`RYBENE`) | total less radiation pressure |
+| above 16000 K the internal energy and entropy of the convective derivatives take the partition functions of `PARTF`, with the last bound level at 2.154e4 √(T/nₑ), where it goes as the fourth root elsewhere (`ENTENE`): up to 0.2% in the specific heat and the adiabatic gradient of a hot atmosphere | the ground-state weights, where Irwin's tables end |
 | He I has no Rayleigh scattering above 8×10¹⁴ Hz at the explicit frequencies of a model atmosphere (`OPADD0`) | at every frequency |
 | the neutral atoms that dissolve the upper levels are those of H I alone, where SYNSPEC 2.01 counts He I too (`WNSTOR`) | H I and He I |
 | the radius of the level n of every ion, which those neutrals may not come into, is that of hydrogen's, n² (`WNSTOR`, `WN`, also SYNSPEC 2.01) | n²/z |
@@ -147,8 +148,7 @@ the refinement the temperatures differ by 1e-3 and the electron densities by 8e-
 
 Not reproduced, of 3.02 and SYNSPEC 2.01: `VOIGT` takes π and √π in single precision, which shows only where the
 damping parameter is so small (4e-9 for a He I line without natural width) that the function is mostly round-off: 23% in
-one population, 12% with the same constants. Where the temperatures of the convective derivatives straddle 16000 K, 3.02
-takes Irwin's partition functions at both (`ioverr`): 13% in the derivative of the density at one depth of a test. With
+one population, 12% with the same constants. With
 approximate profiles for He II and He I (`IFHE2 > 0`, `IHE1PR = IHE2PR = 0`) SYNSPEC 2.01 stops with a segmentation
 fault, as `HE2LIN` reads `ILHE2(0)` of an array that is not allocated; the port computes those lines. 3.02 adds the far
 Lyman wings to the levels 4 to 9 even where hydrogen has fewer levels, reading past its arrays: with three levels the

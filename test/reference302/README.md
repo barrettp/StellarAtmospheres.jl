@@ -34,5 +34,7 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `hhe/surface.txt`: the row of the radiative equilibrium at the surface in the first iteration of `hhe35nc.5` from
   `hhe35lt.7` with `TAUDIV = 0.` and `IDLST = 70`, which give it the differential form alone, written by a copy of 3.02
   with print statements added to `SOLVE`. 3.02 itself diverges with these.
+- `hhe/derivatives.txt`: four calls of `TRMDER` in runs of the two convective H-He inputs, written by a copy of 3.02
+  that prints at every depth.
 - `hhe/occupation.txt`: occupation probabilities that `WNSTOR` computes at two depths of the grey model of an A star,
   written by a copy of 3.02 with print statements added to that routine; its model is that of 3.02 as released.
