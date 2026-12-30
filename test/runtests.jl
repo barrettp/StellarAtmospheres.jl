@@ -5234,6 +5234,16 @@ end
         @test at(sorted, 1e16) ≈ at(released[1], 1e16) rtol = 1e-12
         @test !isapprox(at(sorted, 10^18.2), at(released[1], 10^18.2); rtol = 1e-3)
         @test StellarAtmospheres.consult(released[1].neutral, 1600.0, 1e4, 1e17) == Float32(1e-40)
+        @test sprint(show, t) == "PerturberTable(5 densities)" && sprint(show, released[1]) == "LymanTable(1→2)"
+        # a record may run over several lines, as the temperatures do in Koester's tables: here one value a line
+        preamble, body = split(read(joinpath(folder, "ly_alpha_hp2026.tab"), String), "END\n")
+        count, values = split(body, '\n'; limit = 2)
+        wrapped = mktemp() do path, io
+            write(io, preamble, "END\n", count, '\n', join(split(values), '\n'))
+            close(io)
+            read(path, PerturberTable)
+        end
+        @test all(getfield(wrapped, f) == getfield(t, f) for f in fieldnames(PerturberTable))
     end
 
     @testset "lines and far wings" begin
@@ -5247,6 +5257,8 @@ end
         within = [all(w -> w.low <= ν <= w.high, cross.wings) for ν in cross.ν]
         @test any(within) && !all(within)
         @test with[within, :] == without[within, :] && all(with .>= without) && any(with .> without)
+        stark = StellarAtmospheres.hydrogenic(spec, atoms, newer; kw..., dir = REF, lymanprofile = :koester)
+        @test sprint(show, only(stark)) == "LymanLines(H I)"
     end
 
     @testset "white dwarf against TLUSTY 3.02" begin
