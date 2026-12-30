@@ -8,22 +8,38 @@ const NEWTON_ITERATIONS = 50
 const ENTCON = degrade(103.973)             # entropy constant of the Sackur-Tetrode expression
 const ENTROPY_ELECTRON = degrade(11.2622)    # entropy constant of the electrons
 
+# The partition function and d ln u / d ln T of an ion in ENTENE, where `least` is the smallest u that it takes
+excite(::Behaviour, table::IrwinTable, atom::Integer, stage::Integer, T::Real, ne::Real, least::Real; extrapolate::Bool) =
+    partition(table, atom, stage, T; extrapolate)
+
+# Above 16000 K 3.02 takes those of PARTF, with a last bound level that goes as the square root of T / ne, where it goes
+# as the fourth root elsewhere
+function excite(::Tlusty302, table::IrwinTable, atom::Integer, stage::Integer, T::Real, ne::Real, least::Real;
+                extrapolate::Bool)
+    (extrapolate || T < IRWIN_LIMIT || atom > length(PARTITIONS)) &&
+        return partition(table, atom, stage, T; extrapolate)
+    u, dudT, _ = partition(atom, stage, T, ne, HM_XMAX * sqrt(T / ne) * sqrt(Float64(stage)))
+    (u, dudT > 0 ? dudT * T / max(u, least) : 0.0)
+end
+
 """
-    energize(abundances, T, ah, anh, anp, ne, rr) -> (energy, entropy)
+    energize(abundances, T, ah, anh, anp, ne, rr; extrapolate = false) -> (energy, entropy)
 
 The part of the internal energy (excitation and ionization) and the entropy of the atoms, ions and electrons of
 a gas of temperature `T`, with hydrogen densities `ah` (total), `anh` (neutral) and `anp` (protons), electron
 density `ne`, and `rr` the stage fractions of [`ionize`](@ref) (`ENTENE`). Needs the Irwin partition
-functions below 16000 K.
+functions below 16000 K, and above with `extrapolate = true`.
 """
-function energize(c::Abundances, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix)
+function energize(c::Abundances, T::Real, ah::Real, anh::Real, anp::Real, ne::Real, rr::AbstractMatrix;
+                  extrapolate::Bool = false)
     table = c.irwintable
     table === nothing && throw(ArgumentError("the internal energy needs the Irwin partition functions: give `dir` with data/irwin_bc.dat to `compose`"))
     K = constants()
     tk = K.BOLTZMANN * T
     tkk = tk * T
     tkln15 = 1.5 * log(tk)
-    u, dulog = partition(table, 1, 1, T)
+    b = behaviour()
+    u, dulog = excite(b, table, 1, 1, T, ne, 2.0; extrapolate)
     u < 2 && (u = 2.0)
     dulog < 0 && (dulog = 0.0)
     alm = 1.5 * log(c.weight[1])
@@ -41,7 +57,7 @@ function energize(c::Abundances, T::Real, ah::Real, anh::Real, anp::Real, ne::Re
                 if isnan(aden)
                     throw(ArgumentError("the ionization stages of element $i are not available at T = $T"))
                 end
-                u, dulog = partition(table, i, j, T)
+                u, dulog = excite(b, table, i, j, T, ne, 1.0; extrapolate)
                 u < 1 && (u = 1.0)
                 dulog < 0 && (dulog = 0.0)
                 energ += (chip * K.EV_LEVEL + tk * dulog) * aden
@@ -56,22 +72,22 @@ function energize(c::Abundances, T::Real, ah::Real, anh::Real, anp::Real, ne::Re
 end
 
 """
-    evaluate(abundances, id, T, N, anerel = 0) -> (; ne, anerel, rho, energy, entropy)
+    evaluate(abundances, id, T, N, anerel = 0; extrapolate = false) -> (; ne, anerel, rho, energy, entropy)
 
 Electron density, mass density, and the energy and entropy per cm³ of the LTE gas at depth `id` for the
 total particle density `N` and temperature `T`: [`neutralize`](@ref) with the output of `ELDENS` for the
 internal energy and the entropy. `anerel` is the starting guess of `ne / N`, and the converged value is returned.
 With `molecules` the gas is that of [`associate`](@ref) with the guess `pressures`, by default where `neutralize`
-takes it.
+takes it. Without molecules `extrapolate` is that of [`partition`](@ref).
 """
 function evaluate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0; molecules::Bool = molecular(c, T),
-                  pressures = nothing)
+                  pressures = nothing, extrapolate::Bool = false)
     if molecules
         gas = react(c, id, T, N, anerel; pressures)
         return (; ne = gas.elec, anerel = gas.elec / N, rho = gas.dens, energy = gas.energy, entropy = gas.entropy)
     end
-    ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrate(c, id, T, N, anerel)
-    energy, entropy = energize(c, T, ah, anh, anp, ne, rr)
+    ne, anerel, ah, anh, anp, rr, (ahmol, uh2, duh2) = equilibrate(c, id, T, N, anerel; extrapolate)
+    energy, entropy = energize(c, T, ah, anh, anp, ne, rr; extrapolate)
     if T < 9000 && ahmol > 0 && uh2 > 0                         # hydrogen molecules
         K = constants()
         tk = K.BOLTZMANN * T
@@ -85,6 +101,11 @@ end
 # the displacement of the lower pressure point; `TRMDER` of TLUSTY has that of the temperature
 displace(::Corrected, dift::Real, difp::Real) = difp
 displace(::Tlusty, dift::Real, difp::Real) = dift
+
+# Whether the two points of the temperature derivative lie on either side of the end of Irwin's tables, where the
+# partition functions jump. All points then take Irwin's (`ioverr` of 3.02); TLUSTY 208 does not
+straddles(::Behaviour, T::Real, dift::Real) = T < IRWIN_LIMIT < T * (1 + dift) || T * (1 - dift) <= IRWIN_LIMIT < T
+straddles(::Tlusty208, T::Real, dift::Real) = false
 
 # The derivative of the radiation pressure with temperature at the optical depth `tau` (TRMDER). 3.02 then puts the
 # value deep in the atmosphere at every depth
@@ -103,6 +124,7 @@ adiabatic gradient from the entropy and `ifentr = false` from the internal energ
 function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real; tau::Real = 0.0, dift::Real = 0.01,
                    difp::Real = 0.01, ifentr::Bool = true, anerel::Real = 0.0, pressures = nothing)
     molecules = molecular(c, T)         # at all the points of the difference quotients, as at T
+    extrapolate = straddles(behaviour(), T, dift)
     P = pg
     tt = (T * (1 + dift), T * (1 - dift), T, T, T)
     pp = (P, P, P * (1 + difp), P * (1 - displace(behaviour(), dift, difp)), P)
@@ -112,7 +134,7 @@ function differentiate(c::Abundances, id::Integer, T::Real, pg::Real, prad::Real
     for i in 1:5
         te = tt[i]
         ant = pp[i] / (te * constants().BOLTZMANN)
-        th = evaluate(c, id, te, ant, anerel; molecules, pressures)
+        th = evaluate(c, id, te, ant, anerel; molecules, pressures, extrapolate)
         anerel = th.anerel
         rhon[i] = th.rho
         r4 = (te / T) * (te / T)

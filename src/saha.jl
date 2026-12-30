@@ -17,18 +17,21 @@ function balance(c::Abundances, id::Integer, T::Real, ne::Real)
 end
 
 const ELECTRON_FLOOR = 1e-6                                      # ne / N after an iteration that gives a negative electron density
-const ELECTRON_TOLERANCE = 1e-3                                  # relative change of ne that ends the iteration of the equation of state
-const ELECTRON_ITERATIONS = 10
+# the relative change of ne that ends the iteration of the equation of state, and the iterations after which it ends
+# anyway. TLUSTY 208 stops while ne can still be 3e-4 off, which the finite differences of convection magnify
+persist(::Behaviour) = (1e-6, 50)
+persist(::Tlusty208) = (1e-3, 10)
 
 """
-    ionize(abundances, id, T, ne; explicit = true) -> (q, qref, pfhyd, rr)
+    ionize(abundances, id, T, ne; explicit = true, extrapolate = false) -> (q, qref, pfhyd, rr)
 
 [`balance`](@ref) that also returns `rr[i, j]`, the number of atoms of element `i` in the neutral (`j = 1`) and
 once ionized (`j = 2`) stage per atom of the reference element (`RR` of `STATE`). Stages that `STATE` does
 not set at this temperature, because they are more than four stages below the dominant one, are `NaN`. With
-`explicit = false` the elements with explicit levels are left out, as in the linearized charge conservation.
+`explicit = false` the elements with explicit levels are left out, as in the linearized charge conservation, and
+`extrapolate` is that of [`partition`](@ref).
 """
-function ionize(c::Abundances, id::Integer, T::Real, ne::Real; explicit::Bool = true)
+function ionize(c::Abundances, id::Integer, T::Real, ne::Real; explicit::Bool = true, extrapolate::Bool = false)
     K = constants()
     th0, xmx0, fi0, trha = K.THETA, HM_XMAX, 3.6113e1, 1.5
     thl0 = K.LN10
@@ -42,14 +45,14 @@ function ionize(c::Abundances, id::Integer, T::Real, ne::Real; explicit::Bool = 
     for i in 1:length(c)
         (c.mode[i] == 0 || (!explicit && c.mode[i] == 2)) && continue
         ion = c.stage[i]
-        um = partition(i, 1, T, ne, xmx; irwin = c.irwin, table = c.irwintable)[1]
+        um = partition(i, 1, T, ne, xmx; irwin = c.irwin, table = c.irwintable, extrapolate)[1]
         i == 1 && (pfhyd = max(um, 2.0))
         ffi = zeros(ion)
         jmax = 1
         for j in 2:ion
             te = ELEMENTS[i].χ[j-1] * thl
             fi = fi0 + tln - te
-            u = partition(i, j, T, ne, xmx * sqrt(Float64(j)); irwin = c.irwin, table = c.irwintable)[1]
+            u = partition(i, j, T, ne, xmx * sqrt(Float64(j)); irwin = c.irwin, table = c.irwintable, extrapolate)[1]
             fi > -20 && (ffi[j] = exp(fi) * u / um / ne)
             ffi[j] > 1 && (jmax = j)
             um = u
@@ -193,7 +196,7 @@ end
 
 # `neutralize` with the stage fractions `rr` of the last Saha iteration as sixth value, and the number density,
 # partition function and logarithmic derivative of H₂ as seventh
-function equilibrate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0)
+function equilibrate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real = 0.0; extrapolate::Bool = false)
     anerel <= 0 && (anerel = presume(T))
     K = constants()
     thet = K.THETA / T
@@ -217,9 +220,10 @@ function equilibrate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real 
     rr = zeros(length(c), 2)
     it = 0
     delne = 0.0
+    tolerance, iterations = persist(behaviour())
     while true
         it += 1
-        q, _, pfhyd, rr = ionize(c, id, T, ne)
+        q, _, pfhyd, rr = ionize(c, id, T, ne; extrapolate)
         qh = qh0 / pfhyd
         g2 = qh / ne
         g3 = qmi * ne
@@ -268,7 +272,7 @@ function equilibrate(c::Abundances, id::Integer, T::Real, N::Real, anerel::Real 
         delne = p[3]
         ne += delne
         ne <= 0 && (ne = ELECTRON_FLOOR * N)
-        (abs(delne / ne) > ELECTRON_TOLERANCE && it <= ELECTRON_ITERATIONS) || break
+        (abs(delne / ne) > tolerance && it <= iterations) || break
     end
     (ne, ne / N, ah, anh, anh / ne * qh, rr, (anh * anh * q2, uh2, duh2))
 end

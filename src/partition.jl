@@ -65,16 +65,17 @@ differentiate(::Corrected, u::Real, dulog::Real, T::Real) = u * dulog / T
 differentiate(::Tlusty, u::Real, dulog::Real, T::Real) = zero(u * dulog / T)
 
 """
-    partition(atom, stage, T, ne, xmax; irwin = false) -> (u, dudT, dudne)
+    partition(atom, stage, T, ne, xmax; irwin = false, extrapolate = false) -> (u, dudT, dudne)
 
 The partition function `u` of an ion, with its derivatives with respect to temperature and electron density.
 `atom` is the atomic number, `stage` the ionization stage (1 for the neutral), and `xmax` the principal
 quantum number of the last bound level that is counted. With the behaviour [`Tlusty208`](@ref), Sc II has the
 partition function that TLUSTY computes for it, from the table of Ca III, and `dudT` of an Irwin partition
-function is zero.
+function is zero. `irwin = true` takes Irwin's for the neutral and once ionized atoms below 16000 K, and
+`extrapolate = true` at any temperature.
 """
 function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real; irwin::Bool = false,
-                   table::Union{Nothing,IrwinTable} = nothing)
+                   table::Union{Nothing,IrwinTable} = nothing, extrapolate::Bool = false)
     (atom <= 0 || stage <= 0) && throw(ArgumentError("user-supplied partition functions are not supported yet"))
     atom == 26 && 4 <= stage <= 9 && return partition(Iron(), stage, T, ne)
     atom == 28 && 4 <= stage <= 9 && return partition(Nickel(), stage, T)
@@ -88,10 +89,10 @@ function partition(atom::Integer, stage::Integer, T::Real, ne::Real, xmax::Real;
         end
         return (partition(CNO(), atom, stage, T, ne), 0.0, 0.0)
     end
-    if irwin && T < 16000 && stage <= 2
+    if (extrapolate || irwin && T < IRWIN_LIMIT) && stage <= 2
         table === nothing && throw(ArgumentError("Irwin partition functions (irwin = true,
             T < 16000 K) need the data file irwin_orig.dat; give its directory with `dir`"))
-        u, dulog = partition(table, atom, stage, T)
+        u, dulog = partition(table, atom, stage, T; extrapolate)
         return (u, differentiate(behaviour(), u, dulog, T), 0.0)
     end
     atom <= 30 || throw(ArgumentError("partition functions of elements above zinc are not supported yet"))

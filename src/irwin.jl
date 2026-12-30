@@ -85,7 +85,7 @@ not. With [`Tlusty208`](@ref), VO has the function of CrO, as TLUSTY gives it.
 """
 function partition(t::IrwinTable, tsuji::Integer, T::Real)
     T < 1000 && throw(ArgumentError("Irwin partition functions need T ≥ 1000 K"))
-    T > 16000 && return (1.0, 0.0)
+    T > IRWIN_LIMIT && return (1.0, 0.0)
     a = coefficients(behaviour(), t, tsuji)
     a === nothing && return (0.0, 0.0)
     tl = log(T)
@@ -102,18 +102,20 @@ The table with the molecules in the `rows` of the data file by their Tsuji indic
 remap(t::IrwinTable, rows::AbstractVector{<:Integer}) =
     IrwinTable(t.coef, Dict(tsuji => t.rows[row] for (tsuji, row) in enumerate(rows) if 0 < row <= length(t.rows)), t.rows)
 
+const IRWIN_LIMIT = 16000                   # K, where the tables of atoms and molecules end
+
 const IRWIN_GROUND = (2, 1, 2, 1, 6, 9, 4, 9, 6, 1, 2, 1, 6, 9, 4, 9, 6, 1, 10, 21, 28, 25, 6, 25, 28, 21, 10, 21)
 
 """
-    partition(table, atom, stage, T) -> (u, dulog)
+    partition(table, atom, stage, T; extrapolate = false) -> (u, dulog)
 
 Partition function `u` and `d ln u / d ln T` of the species `atom`, `stage` (1 neutral, 2 once ionized, 3 twice) at
 temperature `T` (`MPARTF`). Above 16000 K, where the tables end, `u` is the statistical weight of the ground state
-(for the lighter elements) and `dulog` is zero.
+(for the lighter elements) and `dulog` is zero; with `extrapolate = true` they are those of the fits of the tables.
 """
-function partition(t::IrwinTable, atom::Integer, stage::Integer, T::Real)
+function partition(t::IrwinTable, atom::Integer, stage::Integer, T::Real; extrapolate::Bool = false)
     T < 1000 && throw(ArgumentError("Irwin partition functions need T ≥ 1000 K"))
-    if T > 16000
+    if T > IRWIN_LIMIT && !extrapolate
         u = atom <= 28 && stage <= atom ? Float64(IRWIN_GROUND[atom-stage+1]) : 1.0
         return (u, 0.0)
     end

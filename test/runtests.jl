@@ -2044,6 +2044,27 @@ end
         # 3.02 stops once no population at the surface changes by more than ten times the limit
         @test S.suffices(Tlusty302(), [5e-3, -9e-3], 1e-3) && !S.suffices(Tlusty302(), [5e-3, -2e-2], 1e-3)
         @test !S.suffices(Tlusty208(), [0.0], 1e-3) && !S.suffices(Corrected(), [0.0], 1e-3)
+        # the equation of state is solved closer than TLUSTY 208 solves it
+        @test S.persist(Tlusty208()) == (1e-3, 10) && S.persist(Tlusty302()) == S.persist(Corrected()) == (1e-6, 50)
+        # the difference points of convection take Irwin's partition functions on both sides of 16000 K
+        for (T, straddling) in ((15000.0, false), (15900.0, true), (16100.0, true), (17000.0, false))
+            @test S.straddles(Tlusty302(), T, 0.01) == S.straddles(Corrected(), T, 0.01) == straddling
+            @test !S.straddles(Tlusty208(), T, 0.01)
+        end
+    end
+    # 3.02's own values at the surface of a cool star, across 16000 K, deep in a hot atmosphere and at its surface. With
+    # 208's equation of state, partition functions and entropy the specific heat is up to 40% off
+    @testset "convective derivatives" begin
+        cases = filter(!startswith("#"), readlines(joinpath(@__DIR__, "reference302", "hhe", "derivatives.txt")))
+        behaviour(Tlusty302()) do
+            for case in cases
+                name, numbers... = split(case)
+                spec, kw = read(joinpath(REF, split(name, '/')...), Spec)
+                T, pgas, prad, theirs... = parse.(Float64, numbers)
+                d = differentiate(compose(spec; dir = REF, kw...), 1, T, pgas, prad)
+                @test all(isapprox.((d.rho, d.heatcp, d.grdadb), Tuple(theirs); rtol = 1e-5))
+            end
+        end
     end
     # the neutrals dissolve the upper levels: WNSTOR's probabilities at two depths of an A star
     @testset "neutral perturbers" begin
@@ -3528,7 +3549,7 @@ end
     @testset "convective derivatives" begin
         cc = compose(read(joinpath(REF, "hhe", "hhe115conv.5"), Spec).spec; dir = REF)
         ∇(difp) = differentiate(cc, 52, 12000.0, 5e3, 1e-3; difp).grdadb
-        @test corrected(() -> ∇(0.01)) == ∇(0.01)                                      # the same for difp = dift
+        @test corrected(() -> ∇(0.01)) ≈ ∇(0.01) rtol = 1e-5       # for difp = dift, but for how far ne is iterated
         @test corrected(() -> ∇(0.03)) ≈ ∇(0.01) rtol = 1e-3
         @test !isapprox(∇(0.03), ∇(0.01); rtol = 0.1)                                  # TLUSTY's quotient is off
     end

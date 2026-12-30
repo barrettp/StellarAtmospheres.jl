@@ -11,7 +11,8 @@
 # `flank`, `contract` and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
 # `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `fills` and `recast` (profiles.jl), `unbound`
-# (composition.jl), and `store`, `spell`, `reckon`, `recount`, `redirect`, `attract` and `admit` below.
+# (composition.jl), `persist` (saha.jl), `excite` and `straddles` (convection.jl), and `store`, `spell`, `reckon`,
+# `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
@@ -50,6 +51,10 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   precision, as TLUSTY stores them;
 - the middle Simpson weight of the frequency grid uses the single-precision `4./3.`;
 - the lower pressure point of the convective derivatives is displaced by `dift`, not by `difp`;
+- each point of those derivatives takes the partition functions of its own temperature, which jump at 16000 K where
+  Irwin's tables end;
+- the electron density of the equation of state is iterated only until it changes by 1e-3, which can put the specific
+  heat of convection 15% off;
 - a continuum without a threshold takes the cross-section of the one before it, scaled for the charge a second time;
 - the pseudo-continuum of hydrogen ends at an edge that is read with a level number where a transition number is meant,
   from the third level on;
