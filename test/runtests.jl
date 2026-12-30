@@ -2271,6 +2271,14 @@ end
             for (name, theirs) in (("toyline", "toyfixed"), ("toysamp", "toysampfixed"))
                 lines = load("metals/$name.5"; dir = fixed)
                 agree(iterate_(Feautrier(), lines, metal), "metals/$theirs.7", 3e-6, 1e-3)
+                # the other behaviours give such a line its own profile on both grids
+                profiles() = StellarAtmospheres.tabulate(lines.spec, lines.a, lines.abund, metal, lines.freq; lines.k...).σ
+                released = profiles()
+                @test iszero(released) == (name == "toyline")
+                for other in (Corrected(), Tlusty208())
+                    own = behaviour(profiles, other)
+                    @test all(any(>(0), own; dims = 1)) && own != released
+                end
             end
 
             agree(grey(load("molecules/cool.5")), "molecules/cool.7", 2e-4, 2e-4)
