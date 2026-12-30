@@ -10,8 +10,8 @@
 # `beneath`, `deepest`, `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust` (rybicki.jl), `clips`,
 # `flank`, `contract` and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and
 # `divert` (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
-# (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), and `store`, `spell`, `reckon`, `recount`,
-# `redirect`, `attract` and `admit` below.
+# (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `unbound` (composition.jl), and `store`, `spell`,
+# `reckon`, `recount`, `redirect`, `attract` and `admit` below.
 
 """
     Behaviour
@@ -96,7 +96,9 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - a model without populations starts the Rybicki scheme out of LTE with no atoms in the levels above the reference
   level of each element, as the LTE rate matrix has no equation for the ionization of that level;
 - out of LTE with molecules, the Rybicki scheme keeps the mean mass of the molecules of the model that it starts from,
-  which it solves before it switches particle conservation off.
+  which it solves before it switches particle conservation off;
+- without molecules, the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones
+  too, in the sources of their atoms.
 """
 struct Tlusty208 <: Tlusty end
 

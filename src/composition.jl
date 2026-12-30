@@ -78,7 +78,7 @@ refine(c::Abundances, id::Integer, T::Real, ρ::Real, ne::Real; pressures) =
     associate(c, id, T, ρ / c.wmm[id] + ne, ne; pressures).elec
 
 # The hydrogen and helium of the elements without explicit levels at a depth without molecules, of the density `heavy`
-# of the particles other than electrons. TLUSTY takes all their nuclei, ionized ones too, for the atoms.
+# of the particles other than electrons. TLUSTY 208 takes all their nuclei, ionized ones too, for the atoms.
 function spectators(atoms::Atoms, c::Abundances, id::Integer, T::Real, ne::Real, heavy::Real)
     explicit(z) = any(i -> i.atom == z, atoms.ions)
     explicit(1) && explicit(2) && return Neutrals()
@@ -88,8 +88,10 @@ function spectators(atoms::Atoms, c::Abundances, id::Integer, T::Real, ne::Real,
 end
 
 # the neutral hydrogen and helium per reference atom
-unbound(::Tlusty, c::Abundances, id::Integer, T::Real, ne::Real) =
+unbound(::Tlusty208, c::Abundances, id::Integer, T::Real, ne::Real) =
     (c.nominal[1, id], length(c) > 1 ? c.nominal[2, id] : 0.0)
+# 3.02 has none: STATE leaves a number of the order of the abundance in ANATO, where OPADD takes a density per cm³
+unbound(::Tlusty302, c::Abundances, id::Integer, T::Real, ne::Real) = (0.0, 0.0)
 function unbound(::Corrected, c::Abundances, id::Integer, T::Real, ne::Real)
     rr = last(ionize(c, id, T, ne))
     (rr[1, 1], length(c) > 1 && c.mode[2] > 0 ? rr[2, 1] : 0.0)
