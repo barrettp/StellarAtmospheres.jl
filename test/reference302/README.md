@@ -23,6 +23,9 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `turb`, `iron`, `metals`, `molecules`, `optab/rybicki.7` and `radiative.7`: the models of the inputs of the same names,
   run as for 208. 3.02 overflows an array where a run has more frequencies than its opacity table, so that the two table
   models are those of a copy that only allocates it larger.
+- `metals/toyfixed.7`, `toysampfixed.7`: the models of `toyline.5` and `toysamp.5` with every line of `toyline.dat` and
+  `toyline2.dat` given a Voigt profile that does not vary with depth (`LCOMP = F`, `IFANCY = 1`, damping `1.e12`), from
+  `toylt.7`.
 - `turb/hhe35nc.7`, `hhe35nl.7`: the converged non-LTE continuum model with `VTB = 10`, and the model with lines that
   seven iterations from it give (`NITER = 7`). The eighth iteration of 3.02 swings: the line of hydrogen from n = 7 to
   8 is inverted there, and a change of 1e-5 in the starting model moves the converged model by 1e-3 to 5e-3.

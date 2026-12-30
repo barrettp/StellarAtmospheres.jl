@@ -366,6 +366,14 @@ Base.view(p::LineProfiles, id::Integer) = LineView(p, Int(id))
 clips(::Behaviour) = true
 clips(::Tlusty302) = false
 
+# 3.02 has no other fixed profile than the Doppler one. On an explicit grid LINSET fills only that, and returns at once
+# when called again with the model, which leaves a line of another profile with none; LINSPL gives it that one
+fills(::Behaviour, ::Profile) = true
+fills(::Tlusty302, ::Profile) = false
+fills(::Tlusty302, ::Doppler) = true
+recast(::Behaviour, p::Profile) = p
+recast(::Tlusty302, ::Profile) = Doppler()
+
 # The profile of the line k at its own points `ν`, matrix (point, depth): depth by depth with LINPRO if the data file
 # makes the profile depend on depth, otherwise the profile that LINSET set up for the standard temperature. `run` has
 # the abundances, the model, the standard electron density, Teff, ξ, the running crossover and bergfc.
@@ -388,7 +396,7 @@ function shape(::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
             gas = (; ne, T, ξ, Γ, σ = OSCILLATOR_SIGMA_SP, crossover)
             φ[:, id] .= shape(t.profile, ν, broaden(t.ν, T, mass, ξ), line, gas)
         end
-    else
+    elseif fills(behaviour(), t.profile)
         T_std = t.sampling.T_std
         Γ = damp(t.profile, atoms, upper, t.ν, T_std, 0.0, 0.0, 0.0)     # before there is a model
         gas = (; run.ne, T = nothing, ξ, Γ, σ = OSCILLATOR_SIGMA, crossover)
@@ -479,8 +487,9 @@ Doppler, Voigt, the approximate Stark broadening and, for hydrogen, the tables o
 hydrogen have opacity distribution functions, which are zero
 under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
 (`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
-temperature has changed. The lines of the iron-peak ions are those of `iron`, as [`blanket`](@ref) makes them, and with
-`iron = missing` there are none.
+temperature has changed. Under `Tlusty302()` a line of a fixed profile other than the Doppler one has none on an explicit
+grid, and the Doppler one on a sampled grid. The lines of the iron-peak ions are those of `iron`, as
+[`blanket`](@ref) makes them, and with `iron = missing` there are none.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
                   quasi::Bool = false, bergfc::Real = 1.0, iron = nothing, kw...)
@@ -583,7 +592,7 @@ end
 shape(::Explicit, superline, atoms::Atoms, k::Integer, ν::AbstractVector, run) = shape(superline, atoms, k, ν, run)
 
 # Opacity sampling: a line whose profile does not vary with depth has it at 0.75 Teff, from before there is a model,
-# and with the plain Stark profile of the whole oscillator strength (LINSPL)
+# and with the plain Stark profile of the whole oscillator strength (LINSPL of 208; `recast` for that of 3.02)
 function shape(::Sampled, ::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
     t = atoms.transitions[k]
     varies(behaviour(), t) && return shape(nothing, atoms, k, ν, run)
@@ -595,7 +604,8 @@ function shape(::Sampled, ::Nothing, atoms::Atoms, k::Integer, ν::AbstractVecto
     Γ = damp(t.profile, atoms, upper, t.ν, T, 0.0, 0.0, 0.0)
     ne = run.grav > 0 ? SAMPLING_DENSITY * run.grav : 1e14
     gas = (; ne, T = nothing, run.ξ, Γ, σ = OSCILLATOR_SIGMA_SP, run.crossover)
-    φ = t.profile isa Stark ? wings(t.profile, ν, Δν, line, gas) : shape(t.profile, ν, Δν, line, gas)
+    profile = recast(behaviour(), t.profile)
+    φ = profile isa Stark ? wings(profile, ν, Δν, line, gas) : shape(profile, ν, Δν, line, gas)
     t.exact || (φ[[begin, end]] .= 0)
     repeat(φ, 1, length(run.model.dm))
 end

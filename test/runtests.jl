@@ -2259,6 +2259,27 @@ end
             metal = newer("metals/toylt.7")
             agree(iterate_(Feautrier(), load("metals/toyline.5"), metal), "metals/toyline.7", 3e-4, 5e-3)
             agree(iterate_(Feautrier(), load("metals/toysamp.5"), metal), "metals/toysamp.7", 5e-4, 3e-2)
+            # their lines with a Voigt profile that does not vary with depth (LCOMP = F, IPROF = 1), which 3.02 leaves
+            # without one on the explicit grid and gives the Doppler profile on the sampled one
+            fixed = mktempdir()
+            cp(joinpath(REF, "data"), joinpath(fixed, "data"))
+            for file in ("toyline.dat", "toyline2.dat")
+                path = joinpath(fixed, "data", file)
+                record = r"(-1 +)0( .*\n) +T(.*)"
+                write(path, replace(read(path, String), record => s"\g<1>1\2 F\3\n 1.e12 0. 0. 0. 0."))
+            end
+            for (name, theirs) in (("toyline", "toyfixed"), ("toysamp", "toysampfixed"))
+                lines = load("metals/$name.5"; dir = fixed)
+                agree(iterate_(Feautrier(), lines, metal), "metals/$theirs.7", 3e-6, 1e-3)
+                # the other behaviours give such a line its own profile on both grids
+                profiles() = StellarAtmospheres.tabulate(lines.spec, lines.a, lines.abund, metal, lines.freq; lines.k...).σ
+                released = profiles()
+                @test iszero(released) == (name == "toyline")
+                for other in (Corrected(), Tlusty208())
+                    own = behaviour(profiles, other)
+                    @test all(any(>(0), own; dims = 1)) && own != released
+                end
+            end
 
             agree(grey(load("molecules/cool.5")), "molecules/cool.7", 2e-4, 2e-4)
             agree(grey(load("molecules/cool.5"; hmix = 1.0)), "molecules/convective.7", 2e-3, 1e-5)
