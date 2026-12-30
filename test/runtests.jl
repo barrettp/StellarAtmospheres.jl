@@ -2053,7 +2053,7 @@ end
         end
     end
     # 3.02's own values at the surface of a cool star, across 16000 K, deep in a hot atmosphere and at its surface. With
-    # 208's equation of state, partition functions and entropy the specific heat is up to 40% off
+    # 208's equation of state, partition functions and entropy the adiabatic gradient is up to 38% off
     @testset "convective derivatives" begin
         cases = filter(!startswith("#"), readlines(joinpath(@__DIR__, "reference302", "hhe", "derivatives.txt")))
         behaviour(Tlusty302()) do
