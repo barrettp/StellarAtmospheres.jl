@@ -33,11 +33,13 @@ const LINE_STRENGTH = degrade(0.02654)                # π e²/mₑc
 const INVERSE_SERIES_LIGHT = degrade(1.0f0 / 2.997925f18)
 const DENSITY_EXCESS = degrade(1.01)                  # of the logarithm of the highest density of a table
 const HELIUM_HEATING = degrade(2.42e-8)               # the temperature that a microturbulent velocity² adds, He II
-const HELIUM_WAVELENGTH = (degrade(227.838), degrade(227.7776))     # the He II limit: series to 2, and beyond
+const HELIUM_WAVELENGTH = (degrade(227.838), degrade(227.7776))     # the He II limit: in vacuum, and in air
 const SYNSPEC_HELIUM = degrade(227.9384)                # what SYNSPEC 2.01 takes for the first of them
 
-# the He II limit of the series from the level i. SYNSPEC 2.01 takes 227.9384 Å for all of them in vacuum wavelengths
-tune(::Behaviour, i::Integer) = HELIUM_WAVELENGTH[i <= 2 ? 1 : 2]
+# the He II limit of the series from the level i. Synspec 54 takes the one in air for the series from 3, as it writes
+# air wavelengths beyond 2000 Å; SYNSPEC 2.01 takes 227.9384 Å for all of them in vacuum wavelengths
+tune(::Behaviour, i::Integer) = HELIUM_WAVELENGTH[1]
+tune(::Tlusty208, i::Integer) = HELIUM_WAVELENGTH[i <= 2 ? 1 : 2]
 tune(::Tlusty302, i::Integer) = SYNSPEC_HELIUM
 
 # the He II lines that have tables, in the order of `he2prf.dat`, and their oscillator strengths

@@ -106,7 +106,8 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   which it solves before it switches particle conservation off;
 - without molecules, the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones
   too, in the sources of their atoms;
-- Synspec 54 scales the spacing of the points of a spectrum with the wavelength.
+- Synspec 54 scales the spacing of the points of a spectrum with the wavelength;
+- it centers the He II lines of the series from 3 with the limit in air, 227.7776 Å.
 """
 struct Tlusty208 <: Tlusty end
 

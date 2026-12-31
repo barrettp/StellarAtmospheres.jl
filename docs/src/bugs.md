@@ -131,7 +131,7 @@ the refinement the temperatures differ by 1e-3 and the electron densities by 8e-
 | in placing the points of a spectrum, `INISET` takes a wavelength step from a frequency, so whether a point is beyond the reach of the lines is judged at the start of each stretch between two lines | points between all line centers |
 | Synspec takes the speed of light in single precision (`CNM`, `CAS`), so that the wavelength of a point is 3.5e-8 too long: 4e-5 Å at Lyα, which changes the flux near the core of a narrow line by 0.1% | the wavelength of the point |
 | Synspec leaves the table of the He II line 3 → 5 unused, by a test of `j > 5` | used |
-| SYNSPEC 2.01 takes 227.9384 Å for the He II limit of 227.838 Å, and in vacuum wavelengths for the series from 3 and beyond too, for which it takes 227.7776 Å only when it writes air wavelengths: the tabulated line at 1640.4 Å is put at 1641.2 Å, that at 6560 Å at 6564.6 Å | 227.838 Å, and 227.7776 Å for the series from 3 |
+| SYNSPEC 2.01 takes 227.9384 Å for the He II limit of 227.838 Å, and in vacuum wavelengths for the series from 3 and beyond too, for which it takes 227.7776 Å only when it writes air wavelengths: the tabulated line at 1640.4 Å is put at 1641.2 Å, that at 6560 Å at 6564.6 Å | 227.838 Å for every series; 227.7776 Å, which Synspec 54 takes from 3 on, is the value in air |
 | SYNSPEC 2.01 extrapolates the H₂-H collision-induced absorption below the 1000 K of its table, linearly in the temperature | zero, as in Synspec 54 |
 | SYNSPEC 2.01 chooses among the atomic lines whose exponent gf − E/kT is above −50 (`INILIN`) | above −30, as in Synspec 54 and `INMOLI` |
 | a natural width of a Voigt line from −1.1 to 0 is that of a classical oscillator (`DOPGAM`) | only 0 is |
