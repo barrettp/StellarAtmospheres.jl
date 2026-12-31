@@ -4876,7 +4876,8 @@ end
     @test far(Corrected()) > far(Tlusty208())
     # the center of a tabulated line of He II,
     center(b) = behaviour(() -> StellarAtmospheres.calibrate(helium, 4, 6, 1.0)[2], b)
-    exact = StellarAtmospheres.HELIUM_WAVELENGTH[2] / (1 / 16 - 1 / 36)
+    exact = StellarAtmospheres.HELIUM_WAVELENGTH[1] / (1 / 16 - 1 / 36)
+    @test exact ≈ 6561.7 rtol = 1e-5                     # in vacuum, as the wavelengths of a spectrum are
     @test center(Corrected()) == exact && center(Tlusty208()) != exact
     # a gas hotter than a table, where Synspec keeps the width that it had before,
     heated = StarkLines{2}(spec, atoms, model; kw..., heliumprofile = :schoening, dir = REF)
