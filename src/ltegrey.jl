@@ -361,7 +361,7 @@ function solve(spec::Spec{T,<:Star}, atoms::Atoms, abund::Abundances, freq::Unio
         deltc = delt0 = chant0 = pgm = pradm = 0.0
         mixing(id, t0, pt0, pg0, pr0, ab0, delr) = mix(work, id, t0, pt0, pg0, pr0, ab0, delr;
             hmix = hmix, grav, flux = flxto0, aconml, bconml, cconml,
-            dift = δTderiv, difp = δP, ifentr = entropy, anerel, pressures)
+            dift = δTderiv, difp = δP, ifentr = entropy, anerel, pressures, tau = reveal(behaviour(), tau[id]))
         for iconit in 1:nconit
             iconbe = 0
             for id in 1:nd

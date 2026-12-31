@@ -107,10 +107,15 @@ displace(::Tlusty, dift::Real, difp::Real) = dift
 straddles(::Behaviour, T::Real, dift::Real) = T < IRWIN_LIMIT < T * (1 + dift) || T * (1 - dift) <= IRWIN_LIMIT < T
 straddles(::Tlusty208, T::Real, dift::Real) = false
 
-# The derivative of the radiation pressure with temperature at the optical depth `tau` (TRMDER). 3.02 then puts the
-# value deep in the atmosphere at every depth
-heat(::Behaviour, prad::Real, T::Real, tau::Real) = tau < 50 ? 4 * prad / T * (1 - exp(-tau)) : 0.0
+# The derivative of the radiation pressure with temperature at the optical depth `tau` (TRMDER). TLUSTY 208 leaves it
+# zero from tau = 50 on, where its factor is 1; 3.02 puts that deep value at every depth
+heat(::Behaviour, prad::Real, T::Real, tau::Real) = 4 * prad / T * (1 - exp(-tau))
+heat(::Tlusty208, prad::Real, T::Real, tau::Real) = tau < 50 ? 4 * prad / T * (1 - exp(-tau)) : 0.0
 heat(::Tlusty302, prad::Real, T::Real, tau::Real) = 4 * prad / T
+
+# The optical depth that the LTE-grey model gives these derivatives: TLUSTY has not set its own (TAURS) by then
+reveal(::Behaviour, tau::Real) = tau
+reveal(::Tlusty, tau::Real) = zero(tau)
 
 """
     differentiate(abundances, id, T, pgas, prad; tau = 0, dift = 0.01, difp = 0.01, ifentr = true, anerel = 0)
