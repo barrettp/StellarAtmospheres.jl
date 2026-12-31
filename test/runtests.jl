@@ -1343,9 +1343,6 @@ end
         @test sum(selected.w) ≈ total rtol = 1e-12
         @test count(==(0), selected.w) == zeros_
     end
-    @testset "unsupported cases" begin
-        @test_throws ArgumentError tabulate(spec, a, abund, model, freq; quasi = true)
-    end
 end
 
 @testset "LTE-grey model" begin
@@ -5305,5 +5302,121 @@ end
         # Synspec 54 scales the spacing of the points with the wavelength, which SYNSPEC 2.01 does not
         @test !departure("alpha", "alpha", 1100.0, Tlusty208(); koester...)[1]
         @test !departure("alpha", "alpha", 1100.0, Corrected(); koester...)[1]
+    end
+end
+
+@testset "Allard's quasi-molecular satellites" begin
+    # reference/data/l?quasi.dat are synthetic tables in the format of N. Allard's, with numbers of our own;
+    # reference302/satellites has the values of ALLARD of TLUSTY 3.02 and the spectra of SYNSPEC 2.01 on them, and
+    # reference302/cwd/satellites.7 the model that 3.02 converges to with them (IQUASI = 2, NUNBET = 1, IHYDPR = 0,
+    # CHMAX = 1e-6)
+    data = joinpath(REF, "data")
+    theirs(f) = [parse.(Float64, split(l)) for l in eachline(joinpath(@__DIR__, "reference302", "satellites", f))]
+    spec, kw = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
+    newer = read(joinpath(@__DIR__, "reference302", "cwd", "satellites.7"), Model)
+    largest(m, f) = maximum(abs.(getfield(m, f) ./ getfield(newer, f) .- 1))
+    perturbed(atoms) = [t for t in atoms.transitions if t.profile isa StellarAtmospheres.Perturbed]
+    levels(atoms, t) = (atoms.levels[t.lower].n, atoms.levels[t.upper].n)
+
+    @testset "values of TLUSTY 3.02" begin
+        tables = [StellarAtmospheres.select(SatelliteTable, data, m) for m in 2:4]
+        @test sprint(show, tables[1]) == "SatelliteTable(1→2, 119 wavelengths)"
+        for (m, λ, nh, np, σ) in theirs("profiles.txt")
+            @test StellarAtmospheres.consult(tables[Int(m)-1], λ, nh, np) ≈ σ rtol = 1e-12
+        end
+        # SYNSPEC 2.01 has the wing of Lyα go on beyond its table
+        at(t, λ; tail = true) = StellarAtmospheres.consult(t, λ, 1e17, 1e16; tail)
+        @test at(tables[1], 1800) ≈ at(tables[1], 1727) * ((1800 - 1215.67) / (1727 - 1215.67))^-2.5
+        @test at(tables[1], 1800; tail = false) == 0 && at(tables[2], 1400) == 0
+    end
+
+    @testset "keyword" begin
+        @test parse(Keywords, "IQUASI=1") == (satellites = :lyα,)
+        @test parse(Keywords, "IQUASI=2") == (satellites = :lyβ,)
+        @test parse(Keywords, "IQUASI=0") == (satellites = nothing,)
+        @test_throws "satellites = :lyδ" assemble(spec; dir = REF, kw..., satellites = :lyδ)
+    end
+
+    @testset "lines and far wings" begin
+        options = (; kw..., dir = REF, satellites = :lyγ)
+        released = behaviour(() -> assemble(spec; options...), Tlusty302())
+        atoms = behaviour(() -> assemble(spec; options...), Corrected())
+        # 3.02 weighs the satellites of Lyβ with the populations of Lyα and has none of Lyγ
+        @test [levels(released, t) => length(t.profile.tables) for t in perturbed(released)] == [(1, 2) => 2, (1, 3) => 0]
+        @test [levels(atoms, t) => length(t.profile.tables) for t in perturbed(atoms)] ==
+              [(1, 2) => 1, (1, 3) => 1, (1, 4) => 1]
+        # Koester's tables have their own, to which 3.02 adds these
+        koester = (; options..., lymanprofile = :koester)
+        @test length(perturbed(behaviour(() -> assemble(spec; koester...), Corrected()))) == 1
+        @test length(perturbed(behaviour(() -> assemble(spec; koester...), Tlusty302()))) == 2
+        behaviour(Tlusty302()) do
+            cross = tabulate(released, sample(spec, released; kw...))
+            own = filter(w -> w.table isa Vector{SatelliteTable}, cross.wings)
+            @test length(own) == 1
+            bare = StellarAtmospheres.flank(cross, setdiff(cross.wings, own))
+            with, without = (StellarAtmospheres.opacify(released, c, newer)[1] for c in (cross, bare))
+            window = 911 .<= StellarAtmospheres.TABLE_LIGHT ./ cross.ν .<= 1727
+            @test all(with .>= without) && with[.!window, :] == without[.!window, :]
+            @test any(with[window, :] .> without[window, :])
+        end
+    end
+
+    @testset "white dwarf against TLUSTY 3.02" begin
+        function chain(satellites)
+            options = (; kw..., hydrogenprofile = nothing, satellites)
+            atoms = assemble(spec; dir = REF, options...)
+            freq = sample(spec, atoms; options...)
+            abund = compose(spec; dir = REF, options...)
+            start = solve(spec, atoms, abund, freq; options...)
+            converge(Rybicki(), spec, atoms, abund, start, freq; options..., Δmax = 1e-6)
+        end
+        c = behaviour(() -> chain(:lyβ), Tlusty302())
+        @test c.converged && largest(c.model, :temp) < 2e-4 && largest(c.model, :elec) < 2e-3
+        @test largest(behaviour(() -> chain(nothing), Tlusty302()).model, :temp) > 2e-2
+        # the corrected model settles to 1e-4, where its deepest depth swings
+        @test behaviour(() -> chain(:lyβ), Corrected()).history[end].temperature < 2e-4
+    end
+
+    @testset "spectra of SYNSPEC 2.01" begin
+        function departure(name, lines, from; options...)
+            rows = theirs(name * ".spec")
+            λ, H = first.(rows), last.(rows)
+            list = read(joinpath(@__DIR__, "reference302", "satellites", lines * ".lines"), LineList)
+            s = behaviour(Tlusty302()) do
+                o = (; kw..., options..., dir = REF)
+                atoms = assemble(spec; o...)
+                chosen = select(list, spec, atoms, newer, [from, λ[end]]; depth = 50, strength = 1e-30, o...)
+                grid = sample(chosen, newer, (from, λ[end]); spacing = 0.5, depth = 50, o...)
+                synthesize(spec, atoms, newer, grid; o...)
+            end
+            same = length(s.λ) == length(λ) && maximum(abs.(s.λ .- λ)) < 1e-4
+            same ? maximum(abs.(s.H ./ H .- 1)) : Inf
+        end
+        @test departure("alpha", "alpha", 1150.0; satellites = :lyγ) < 2e-3
+        @test departure("beta", "beta", 960.0; satellites = :lyγ) < 2e-3
+        # without a Stark table the profile of a line ends before its satellites do
+        @test departure("alone", "alpha", 1150.0; satellites = :lyγ, hydrogenprofile = nothing) < 2e-3
+        @test departure("alpha", "alpha", 1150.0) > 0.5
+    end
+
+    @testset "beyond the Stark profiles" begin
+        options = (; kw..., dir = REF, hydrogenprofile = nothing)
+        atoms = assemble(spec; options...)
+        lines(; more...) = only(StellarAtmospheres.hydrogenic(spec, atoms, newer; options..., more...))
+        opacity(h, λ) = StellarAtmospheres.absorb!(zeros(1, length(newer.dm)), zeros(1, length(newer.dm)), [λ], h)[1]
+        allard = lines(; satellites = :lyα)
+        @test sprint(show, allard) == "SatelliteLines(H I, 1 with satellites)"
+        @test (1, 2) in StellarAtmospheres.select(allard, 1600, 1650).satellites
+        @test !((1, 2) in StellarAtmospheres.select(allard, 1600, 1650).lines)
+        @test all(opacity(allard, 1600.0) .> 0)
+        # Koester's tables are not cut where the Stark profiles that they replace are
+        koester = lines(; lymanprofile = :koester)
+        @test (1, 2) in StellarAtmospheres.select(koester, 1600, 1650)
+        both = lines(; lymanprofile = :koester, satellites = :lyα)
+        @test opacity(both, 1400.0) == opacity(koester, 1400.0)
+        behaviour(Tlusty302()) do
+            @test all(opacity(both, 1400.0) .>= opacity(koester, 1400.0))
+            @test any(opacity(both, 1400.0) .> opacity(koester, 1400.0))
+        end
     end
 end

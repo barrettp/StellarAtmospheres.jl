@@ -228,3 +228,69 @@ function consult(l::LymanTable, λ::Real, T::Real, gas)
     scale, offset = line.electrons
     (σ + scale * exp(offset - LYMAN_SLOPE * α) / field) * line.strength
 end
+
+# Allard's tables of the quasi-molecular satellites of Lyα, Lyβ and Lyγ: their files, and the single-precision
+# wavelengths (Å) and oscillator strengths that normalize them
+const SATELLITE_LINES = (
+    (file = "laquasi.dat", strength = Float64(8.8528f-29 * 1215.6f0 * 1215.6f0 * 0.41618f0)),
+    (file = "lbquasi.dat", strength = Float64(8.8528f-29 * 1025.73f0 * 1025.7f0 * 0.0791f0)),
+    (file = "lgquasi.dat", strength = Float64(8.8528f-29 * 972.53f0 * 972.53f0 * 0.0290f0)))
+const SATELLITE_POWER = 2.5                  # of the wing of Lyα beyond its table
+const SATELLITE_CENTER = 1215.67             # from which that wing falls off (Å)
+
+# the Lyman lines that `satellites` names, by the level that the last of them reaches
+const SATELLITES = (lyα = 2, lyβ = 3, lyγ = 4)
+const SATELLITE_SHARE = 0.5                  # of the Stark wings that they leave to a line
+
+const SATELLITE_WINDOW = (911.0, 1727.0)    # outside which TLUSTY has no satellites (Å)
+
+extent(::Nothing) = 1
+extent(satellites::Symbol) = SATELLITES[satellites]
+
+"""
+    SatelliteTable
+
+The quasi-molecular satellites of one Lyman line by Allard's tables, expanded to second order in the densities of the
+hydrogen atoms and protons over the reference densities of the table.
+"""
+struct SatelliteTable
+    upper::Int
+    λ::Vector{Float64}               # Å, ascending
+    c::Matrix{Float64}               # of n, n², p, p² and np, at each wavelength
+    density::NTuple{2,Float64}       # the reference densities of atoms and protons
+    volume::NTuple{2,Float64}        # their interaction volumes
+end
+
+Base.show(io::IO, t::SatelliteTable) = print(io, "SatelliteTable(1→", t.upper, ", ", length(t.λ), " wavelengths)")
+
+function Base.read(path::AbstractString, ::Type{SatelliteTable}; upper::Integer)
+    words = split(replace(read(path, String), 'D' => 'E'))
+    value(i) = parse(Float64, words[i])
+    n = parse(Int, words[1])
+    λ = [value(6k) for k in 1:n]
+    c = [value(6k + j) for j in 1:5, k in 1:n]
+    SatelliteTable(upper, λ, c, (exp10(value(2)), exp10(value(3))), (value(4), value(5)))
+end
+
+const SATELLITE_CACHE = Dict{String,SatelliteTable}()
+
+# the table of the line to the level `upper`, 2 to 4, from the files of a folder
+function select(::Type{SatelliteTable}, folder::AbstractString, upper::Integer)
+    path = abspath(joinpath(folder, SATELLITE_LINES[upper-1].file))
+    get!(() -> read(path, SatelliteTable; upper), SATELLITE_CACHE, path)
+end
+
+# the cross-section at the wavelength λ (Å) per atom in the ground level, for `nh` such atoms
+# and `np` protons per cm³. With `tail`, Lyα goes on beyond its table
+function consult(t::SatelliteTable, λ::Real, nh::Real, np::Real; tail::Bool = false)
+    beyond = λ > last(t.λ)
+    (λ < first(t.λ) || beyond && !(tail && t.upper == 2)) && return 0.0
+    n, p = nh / t.density[1], np / t.density[2]
+    v = n * t.volume[1] + p * t.volume[2]
+    k = clamp(searchsortedlast(t.λ, λ), 1, length(t.λ) - 1)
+    a = beyond ? 1.0 : (λ - t.λ[k]) / (t.λ[k+1] - t.λ[k])
+    at(j) = (1 - a) * t.c[j, k] + a * t.c[j, k+1]
+    σ = (n * at(1) + p * at(3) + n^2 * at(2) + p^2 * at(4) + n * p * at(5)) / (1 + v + v^2 / 2) *
+        SATELLITE_LINES[t.upper-1].strength
+    beyond ? σ / ((λ - SATELLITE_CENTER) / (last(t.λ) - SATELLITE_CENTER))^SATELLITE_POWER : σ
+end

@@ -10,6 +10,15 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `cwd/lyman.7`: the converged model of the same white dwarf with Koester's tables of Lyα and Lyβ (`IHYDDK = 1`,
   `CHMAX = 1e-6`). The tables are those of `../reference/data/dkdata`: not Koester's, but synthetic ones in their format,
   with numbers of our own.
+- `cwd/satellites.7`: the converged model of the same white dwarf with Allard's quasi-molecular satellites
+  (`IQUASI = 2`, `NUNBET = 1`, `IHYDPR = 0`, `CHMAX = 1e-6`). The tables are `../reference/data/l?quasi.dat`: not
+  Allard's, but synthetic ones in their format, with numbers of our own.
+- `satellites/profiles.txt`: the upper level, wavelength, densities (H, protons) and cross-section at points where
+  `ALLARD` of 3.02 was called on those tables by a main program of our own.
+- `satellites/alpha.spec`, `beta.spec`, `alone.spec`: spectra of SYNSPEC 2.01 on `cwd/satellites.7` with those tables
+  (`NUNALP`, `NUNBET`, `NUNGAM` = 1), from 1150 to 1750 A and from 960 to 1150 A with `IHYDPR = 22` and the Stark table
+  `../reference/data/tremblay.dat`, and the first window again without one. `alpha.lines` and `beta.lines` are its line
+  lists. It ends the spectra at 1650 and 1100 A, where the middle line of each list is.
 - `lyman/profiles.txt`: the upper level, wavelength, temperature, densities (electrons, protons, H, H₂) and
   cross-section at points where `LALPDK` and `LBETDK` of 3.02 were called on those tables by a main program of our own.
 - `lyman/alpha.spec`, `beta.spec`, `alone.spec`: spectra of SYNSPEC 2.01 on `cwd/lyman.7` with those tables, from 1100

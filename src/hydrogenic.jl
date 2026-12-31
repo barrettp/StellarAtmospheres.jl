@@ -72,7 +72,8 @@ The lines of the hydrogenic ion of nuclear charge `Z` in the `model` of a star: 
 The profiles are Synspec's approximate Stark profiles, but for the lines of the tables that
 `hydrogenprofile = :lemke` or `:tremblay` (for hydrogen) and `heliumprofile = :schoening` (for He II) name, which are
 read from `dir/data`. `absorb!(χ, η, λ, h)` adds the lines to the extinction and the emissivity of the continuum.
-With `lymanprofile = :koester`, [`synthesize`](@ref) takes [`LymanLines`](@ref) for hydrogen.
+With `lymanprofile = :koester`, [`synthesize`](@ref) takes [`LymanLines`](@ref) for hydrogen, and with `satellites`,
+[`SatelliteLines`](@ref).
 
 The populations of the levels that the model has explicitly are its own, and those of the higher ones are in local
 thermodynamic equilibrium with the next ion.
@@ -355,12 +356,13 @@ reaches(λ₀::Real, λ₁::Real, λ₂::Real, above::Real, below::Real) =
     (λ₀ <= λ₂ && above * λ₀ > λ₁) || (λ₀ >= λ₁ && below * λ₀ < λ₂)
 
 """
-    select(h::StarkLines, λ₁, λ₂) -> Vector{Tuple{Int,Int}}
+    select(h::StarkLines, λ₁, λ₂; always = 1) -> Vector{Tuple{Int,Int}}
 
 The lines of `h` that Synspec counts in a range of vacuum wavelengths from `λ₁` to `λ₂` (Å), by the principal quantum
-numbers of their levels (`HYLSET` and `HE2SET`).
+numbers of their levels (`HYLSET` and `HE2SET`). An approximate profile reaches only so far from its line. The Lyman
+lines up to the level `always` of hydrogen are counted beyond that, for the tables of them that SYNSPEC 2.01 adds apart.
 """
-function select(h::StarkLines{1}, λ₁::Real, λ₂::Real)
+function select(h::StarkLines{1}, λ₁::Real, λ₂::Real; always::Integer = 1)
     lines = Tuple{Int,Int}[]
     ν₁, ν₂ = SERIES_LIGHT / λ₁, SERIES_LIGHT / λ₂
     (ν₂ >= LYMAN_FREQUENCY || any(((a, b),) -> λ₁ > a && λ₂ < b, HYDROGEN_GAPS)) && return lines
@@ -384,7 +386,8 @@ function select(h::StarkLines{1}, λ₁::Real, λ₂::Real)
         end
         first, last = max(min(first, 40), i + 1), max(min(last, 40), i + 2)
         for j in first:last
-            (haskey(h.tables, (i, j)) || reaches(lookup(i, j, 1)[3], λ₁, λ₂, 1.25, 0.75)) && push!(lines, (i, j))
+            (haskey(h.tables, (i, j)) || i == 1 && j <= always ||
+             reaches(lookup(i, j, 1)[3], λ₁, λ₂, 1.25, 0.75)) && push!(lines, (i, j))
         end
     end
     if λ₂ > FAR_INFRARED
@@ -465,11 +468,13 @@ unitfield(::StarkLines{2}) = HELIUM_FIELD
 
 # Add to the absorption `a` and the emission `e` at the wavelengths λ those of the line i → j at depth id, per unit of
 # what `transfer` gives. `state` is carried between the lines, as `switch` needs it
-function profile!(a, e, λ::AbstractVector, h::StarkLines{Z}, (i, j), id::Integer, field::Real, state) where {Z}
+function profile!(a, e, λ::AbstractVector, h::StarkLines{Z}, (i, j), id::Integer, field::Real, state,
+                  perturbed::Bool = false) where {Z}
     down, up = transfer(h, i, j, id)
     if haskey(h.profiles, (i, j))
         table, values = h.tables[(i, j)], view(h.profiles[(i, j)], :, id)
         factor, λ₀, unit = calibrate(h, i, j, field)
+        perturbed && (factor *= spare(behaviour()))
         for k in eachindex(λ, a, e)
             x = log10(max(abs(λ[k] - λ₀), TABLE_CORE) / unit)
             m = segment(table.Δλ, x)
@@ -486,6 +491,7 @@ function profile!(a, e, λ::AbstractVector, h::StarkLines{Z}, (i, j), id::Intege
     βD = DOPPLER_WAVELENGTH[1] * sqrt(WIDTH_MASS[Z] * h.T[id] + h.turbulence) / λ₀ * dβ
     factor = LINE_STRENGTH * fij * dβ
     wings = 3.0 - Z                                   # ions and electrons both act in the wings of hydrogen
+    perturbed && (wings *= SATELLITE_SHARE)
     state = switch(βD, Z, state[2])
     for k in eachindex(λ, a, e)
         β = abs(λ[k] - λ₀) * perβ
@@ -497,14 +503,19 @@ function profile!(a, e, λ::AbstractVector, h::StarkLines{Z}, (i, j), id::Intege
     state
 end
 
+# The share of a Stark table that satellites leave to a line. SYNSPEC 2.01 adds them to the whole of it
+spare(::Behaviour) = SATELLITE_SHARE
+spare(::Tlusty302) = 1.0
+
 # Synspec takes the wavelength of a point from its frequency with a speed of light in single precision
 stretch(::Behaviour) = 1.0
 stretch(::Tlusty) = degrade(SERIES_LIGHT) / SERIES_LIGHT
 
 # add to the extinction χ and the emissivity η at the wavelengths λ and depth id those of the lines of h. `work` holds
-# three vectors as long as λ: where the profiles are taken, and their sums for absorption and emission
+# three vectors as long as λ: where the profiles are taken, and their sums for absorption and emission. The lines from
+# the ground level up to the level `satellites` have their satellites from elsewhere
 function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, h::StarkLines, lines, id::Integer,
-                 work = (similar(λ), similar(λ), similar(λ)))
+                 work = (similar(λ), similar(λ), similar(λ)); satellites::Integer = 1)
     points, a, e = work
     points .= stretch(behaviour()) .* λ
     fill!(a, 0)
@@ -514,7 +525,7 @@ function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, h::
     field = unitfield(h) * sixth * sixth * sixth * sixth
     state = (0.0, 0.0)
     for line in lines
-        state = profile!(a, e, points, h, line, id, field, state)
+        state = profile!(a, e, points, h, line, id, field, state, first(line) == 1 && last(line) <= satellites)
     end
     radiate!(χ, η, λ, a, e, T)
 end
@@ -551,12 +562,17 @@ function LymanLines(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model; gas::
                     dir::AbstractString = root(), kw...)
     nd = length(model.dm)
     composed = compose(spec; kw..., dir, nd)
-    k = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
-    protons = [k === nothing ? inventory(spec, composed, model, id)[1][2] : model.popul[atoms.ions[k].nlast+1, id]
-               for id in 1:nd]
+    protons = proton(spec, composed, atoms, model)
     tables = ntuple(j -> select(LymanTable, joinpath(dir, "data", source(Quasimolecular())), j + 1), 2)
     LymanLines(StarkLines{1}(spec, atoms, model; dir, kw...), tables, protons,
                gas === nothing ? zeros(nd) : copy(gas.h2))
+end
+
+# the density of the protons at each depth
+function proton(spec::Spec, abund::Abundances, atoms::Atoms, model::Model)
+    k = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+    [k === nothing ? inventory(spec, abund, model, id)[1][2] : model.popul[atoms.ions[k].nlast+1, id]
+     for id in eachindex(model.dm)]
 end
 
 # The densities of the perturbers that the tables see. SYNSPEC 2.01 reads Koester's tables once it has read the Stark
@@ -568,9 +584,9 @@ unread(::Tlusty302, h::StarkLines, gas) = isempty(h.tables) ? (; gas.ne, nh = 0.
 istabulated((i, j)) = i == 1 && j <= 3
 
 function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, l::LymanLines, lines, id::Integer,
-                 work = (similar(λ), similar(λ), similar(λ)))
+                 work = (similar(λ), similar(λ), similar(λ)); satellites::Integer = 1)
     h = l.stark
-    absorb!(χ, η, λ, h, Iterators.filter(!istabulated, lines), id, work)
+    absorb!(χ, η, λ, h, Iterators.filter(!istabulated, lines), id, work; satellites)
     any(istabulated, lines) || return χ
     points, a, e = work                      # the points are those that the other lines left
     fill!(a, 0)
@@ -590,12 +606,76 @@ function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, l::
     radiate!(χ, η, λ, a, e, T)
 end
 
+"""
+    SatelliteLines(spec, atoms, model, lines; satellites, dir, kw...)
+
+The lines of hydrogen, [`StarkLines`](@ref) or [`LymanLines`](@ref), with the quasi-molecular satellites of Allard's
+tables `laquasi.dat`, … of `dir/data` on the Lyman lines up to `satellites` = `:lyα`, `:lyβ` or `:lyγ`
+(`NUNALP`, … of SYNSPEC 2.01). Their Stark wings are halved.
+"""
+struct SatelliteLines{H,R<:Real}
+    lines::H
+    tables::Vector{SatelliteTable}          # of Lyα, Lyβ, …
+    protons::Vector{R}
+end
+
+Base.show(io::IO, l::SatelliteLines) = print(io, "SatelliteLines(H I, ", length(l.tables), " with satellites)")
+
+function SatelliteLines(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model, lines; satellites::Symbol,
+                        dir::AbstractString = root(), kw...)
+    admit(:satellites, satellites)
+    composed = compose(spec; kw..., dir, nd = length(model.dm))
+    tables = [select(SatelliteTable, joinpath(dir, "data"), j) for j in 2:extent(satellites)]
+    SatelliteLines(lines, tables, proton(spec, composed, atoms, model))
+end
+
+# the lines of hydrogen without their satellites
+stark(h::StarkLines) = h
+stark(l::LymanLines) = l.stark
+
+# whether the satellites of the line to the level j are already in its profile: Koester's tables have their own, to
+# which SYNSPEC 2.01 adds Allard's
+covered(::Behaviour, ::StarkLines, j::Integer) = false
+covered(::Behaviour, ::LymanLines, j::Integer) = istabulated((1, j))
+covered(::Tlusty302, ::LymanLines, j::Integer) = false
+
+function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, s::SatelliteLines, counted, id::Integer,
+                 work = (similar(λ), similar(λ), similar(λ)))
+    absorb!(χ, η, λ, s.lines, counted.lines, id, work; satellites = length(s.tables) + 1)
+    h = stark(s.lines)
+    perturbed((_, j)) = !covered(behaviour(), s.lines, j)
+    any(perturbed, counted.satellites) || return χ
+    points, a, e = work                      # the points are those that the lines left
+    fill!(a, 0)
+    fill!(e, 0)
+    nh, np = h.population[1, id], s.protons[id]
+    for (i, j) in counted.satellites
+        perturbed((i, j)) || continue
+        down, up = transfer(h, i, j, id)
+        table = s.tables[j-1]
+        for k in eachindex(points, a, e)
+            σ = consult(table, points[k], nh, np; tail = true)
+            a[k] += σ * down
+            e[k] += σ * up
+        end
+    end
+    radiate!(χ, η, λ, a, e, h.T[id])
+end
+
 # the lines of hydrogen or of a hydrogenic ion
-const HydrogenicLines = Union{StarkLines,LymanLines}
+const HydrogenicLines = Union{StarkLines,LymanLines,SatelliteLines}
 
 depths(h::StarkLines) = length(h.T)
 depths(l::LymanLines) = depths(l.stark)
-select(l::LymanLines, λ₁::Real, λ₂::Real) = select(l.stark, λ₁, λ₂)
+depths(s::SatelliteLines) = depths(s.lines)
+select(l::LymanLines, λ₁::Real, λ₂::Real) = select(l.stark, λ₁, λ₂; always = 3)
+
+# the lines, and those of them that have satellites
+function select(s::SatelliteLines, λ₁::Real, λ₂::Real)
+    top = length(s.tables) + 1
+    satellites = [(i, j) for (i, j) in select(stark(s.lines), λ₁, λ₂; always = top) if i == 1 && j <= top]
+    (; lines = select(s.lines, λ₁, λ₂), satellites)
+end
 
 function check(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector, h::HydrogenicLines)
     size(χ) == size(η) == (length(λ), depths(h)) ||
@@ -603,7 +683,7 @@ function check(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector, h::Hy
 end
 
 """
-    absorb!(χ, η, λ, h::Union{StarkLines,LymanLines})
+    absorb!(χ, η, λ, h::Union{StarkLines,LymanLines,SatelliteLines})
 
 Add the lines of `h` to the extinction `χ` and the emissivity `η`, matrices of the vacuum wavelengths `λ` (Å) by the
 depths. Which lines are counted at a wavelength depends on it alone.
@@ -633,11 +713,14 @@ end
 
 # the hydrogenic ions whose lines are added to a spectrum
 function hydrogenic(spec::Spec, atoms::Atoms, model::Model; hydrogen::Bool = true, ionizedhelium::Bool = false,
-                    lymanprofile::Union{Nothing,Symbol} = nothing, kw...)
+                    lymanprofile::Union{Nothing,Symbol} = nothing, satellites::Union{Nothing,Symbol} = nothing, kw...)
     admit(:lymanprofile, lymanprofile)
     gases = HydrogenicLines[]
-    hydrogen && push!(gases, lymanprofile === nothing ? StarkLines{1}(spec, atoms, model; kw...) :
-                             LymanLines(spec, atoms, model; kw...))
+    if hydrogen
+        lines = lymanprofile === nothing ? StarkLines{1}(spec, atoms, model; kw...) :
+                                           LymanLines(spec, atoms, model; kw...)
+        push!(gases, satellites === nothing ? lines : SatelliteLines(spec, atoms, model, lines; satellites, kw...))
+    end
     ionizedhelium && push!(gases, StarkLines{2}(spec, atoms, model; kw...))
     gases
 end

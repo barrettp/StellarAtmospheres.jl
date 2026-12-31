@@ -81,8 +81,8 @@ export LevelChange, WindBlanketing, DepthGrid
 export Ion, Solar, H⁻, Hm
 export AtomicData, LevelData, ContinuumData, LineData, Sampling, Damping, Superline, TabularCollision
 export Occupation, Superlevel, MergedLevel, Dissolution, Electron, Proton, Hydrogen, Target
-export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, Quasimolecular, UserProfile, UnknownProfile, StarkTable,
-       PerturberTable, LymanTable
+export Profile, Doppler, Voigt, Stark, Lemke, Tremblay, Quasimolecular, SatelliteTable, UserProfile, UnknownProfile,
+       StarkTable, PerturberTable, LymanTable
 export OpacityTable, TableSections, absorb!
 export XSection, Hydrogenic, Butler, Detailed, Tabular, InnerShell, OpacityProject, Precomputed, UserDefined, Unknown
 export Abundances, compose, partition, balance, neutralize
