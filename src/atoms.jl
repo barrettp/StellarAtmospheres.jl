@@ -199,13 +199,15 @@ the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the h
 
 `hydrogenprofile = :lemke` gives the lines of hydrogen from the levels 1 to 4 the tabulated profiles of Lemke, and
 `:tremblay` gives those from the levels 1 and 2 up to the level 10 the profiles of Tremblay & Bergeron; with `nothing`
-each line keeps the profile of its data file.
+each line keeps the profile of its data file. `lymanprofile = :koester` gives Lyα and Lyβ the profiles of Koester's
+tables in `dir/data/dkdata`, with their quasi-molecular satellites (`IHYDDK`).
 
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, the `Teff` of its annulus.
 """
 function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, table::Union{Nothing,Symbol} = nothing,
                   sampling::Union{Nothing,Symbol} = nothing,
-                  hydrogenprofile::Union{Nothing,Symbol} = nothing, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
+                  hydrogenprofile::Union{Nothing,Symbol} = nothing, lymanprofile::Union{Nothing,Symbol} = nothing,
+                  νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
                νlmin::Real = 1e13, νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Bool = true,
                irwintable::Symbol = :improved, kw...)
     admit(:table, table); admit(:sampling, sampling)
@@ -239,6 +241,7 @@ function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, tabl
     hydrogenprofile in profiles ||
         throw(ArgumentError("hydrogenprofile is :lemke, :tremblay or nothing, not :$hydrogenprofile"))
     ihydpr = findfirst(==(hydrogenprofile), profiles) - 1     # IHYDPR of TLUSTY
+    admit(:lymanprofile, lymanprofile)
     ihydp0 = 0
     transitions = Transition{Float64}[]
     seen = Set{Tuple{Int,Int}}()                      # ITRA(II, JJ) != 0
@@ -378,6 +381,10 @@ function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, tabl
                     end
                     prof isa Lemke && !exact && (ihydp0 = 1)
                     prof isa Tremblay && !exact && (ihydp0 = 2)
+                    # IHYDDK, which takes Lyα and Lyβ from either
+                    if lymanprofile !== nothing && nquant(ii) == 1 && nquant(jj) <= 3
+                        prof, exact = Quasimolecular(), false
+                    end
                 end
                 p, prof = resample(p, prof, exact, ld.lower, table, k == ielh)
                 k == ielh && (prof = attach(prof, dir, nquant(ii), nquant(jj)))

@@ -72,7 +72,7 @@ end
     end
 
     @testset "Keywords" begin
-        @test length(KEYWORDS) == 236 && length(unique(k[2] for k in KEYWORDS)) == 236
+        @test length(KEYWORDS) == 237 && length(unique(k[2] for k in KEYWORDS)) == 237
         @test all(k -> k[4] isa k[3] && Base.isidentifier(string(k[2])), KEYWORDS)
         kw = parse(Keywords, "IFRYB=1,IFMOL=1,IHYDPR=2\nIPRINT=3, ITEK=40 IACC=40\nTAUDIV=1.e-2 CHMAX=1.D-5")
         @test kw == (rybicki = :simple, molecules = true, hydrogenprofile = :tremblay, kantorovich = 40, ngstart = 40, τdiv = 1e-2, Δmax = 1e-5)
@@ -3876,7 +3876,7 @@ end
             # within the frequencies of the line the wing is the profile of its table, with another strength
             ν = [2.997925e18 / 990]
             own = StellarAtmospheres.shape(β.profile, ν, 0.0, (; ν₀ = β.ν, f = β.f, n = 1, m = 4, z = 1), gas(T, ne))
-            σ = StellarAtmospheres.consult(Tlusty302(), w, T, ne)(ν[1])
+            σ = StellarAtmospheres.consult(Tlusty302(), w, (; T, ne))(ν[1])
             @test σ ≈ only(own) * w.f / β.f rtol = 1e-2
 
             wop, wn = StellarAtmospheres.weigh(levels, ne, T)
@@ -3898,7 +3898,7 @@ end
             l, u = w.lower, w.upper
             back = g[l] / g[u] * pop[u] * wop[l] * exp((w.ν₀ - winged.ν[ij]) * constants().HK / T)
             @test with.abso[ij] - without.abso[ij] ≈
-                  (pop[l] * wop[u] - back) * StellarAtmospheres.consult(Tlusty302(), w, T, ne)(winged.ν[ij]) rtol = 1e-6
+                  (pop[l] * wop[u] - back) * StellarAtmospheres.consult(Tlusty302(), w, (; T, ne))(winged.ν[ij]) rtol = 1e-6
         end
     end
 
@@ -5200,5 +5200,110 @@ end
             synthesize(spec, atoms, model, (5000, 5001), lines; bands, kw...)
         end
         @test all(isfinite, fixed.H) && all(>(0), fixed.H)
+    end
+end
+
+@testset "Koester's tables of Lyα and Lyβ" begin
+    # reference/data/dkdata has synthetic tables in the format of D. Koester's, with numbers of our own;
+    # reference302/lyman has the values of the routines of TLUSTY 3.02 and the spectra of SYNSPEC 2.01 on them, and
+    # reference302/cwd/lyman.7 the model that 3.02 converges to with them (IHYDDK = 1, CHMAX = 1e-6)
+    folder = joinpath(REF, "data", "dkdata")
+    theirs(f) = [parse.(Float64, split(l)) for l in eachline(joinpath(@__DIR__, "reference302", "lyman", f))]
+    spec, kw = read(joinpath(REF, "cwd", "t100g80l.5"), Spec)
+    newer = read(joinpath(@__DIR__, "reference302", "cwd", "lyman.7"), Model)
+    largest(m, f) = maximum(abs.(getfield(m, f) ./ getfield(newer, f) .- 1))
+
+    @testset "keyword" begin
+        @test parse(Keywords, "IHYDDK=1") == (lymanprofile = :koester,)
+        @test parse(Keywords, "IHYDDK=0") == (lymanprofile = nothing,)
+        @test_throws "lymanprofile = :voigt" assemble(spec; dir = REF, kw..., lymanprofile = :voigt)
+    end
+
+    @testset "values of TLUSTY 3.02" begin
+        t = read(joinpath(folder, "ly_alpha_hp2026.tab"), PerturberTable)
+        @test t.density == [15, 17, 18.5, 18, 20] && t.T[1] == [3000, 6000, 12000, 40000]
+        @test size(t.P[1]) == (length(t.λ[1]), 4) && length(t.λ[1]) < length(t.λ[2])
+        # DKPROF takes the densities as they are, the corrected behaviour in order
+        released = behaviour(() -> (select(LymanTable, folder, 2), select(LymanTable, folder, 3)), Tlusty302())
+        sorted = behaviour(() -> select(LymanTable, folder, 2), Corrected())
+        @test released[1].proton.density == t.density && sorted.proton.density == sort(t.density)
+        for (upper, λ, T, ne, np, nh, nh2, σ) in theirs("profiles.txt")
+            @test StellarAtmospheres.consult(released[Int(upper)-1], λ, T, (; ne, np, nh, nh2)) ≈ σ rtol = 1e-12
+        end
+        at(table, np) = StellarAtmospheres.consult(table, 1250.0, 9000.0, (; ne = 1e18, np, nh = 1e16, nh2 = 0.0))
+        @test at(sorted, 1e16) ≈ at(released[1], 1e16) rtol = 1e-12
+        @test !isapprox(at(sorted, 10^18.2), at(released[1], 10^18.2); rtol = 1e-3)
+        @test StellarAtmospheres.consult(released[1].neutral, 1600.0, 1e4, 1e17) == Float32(1e-40)
+        @test sprint(show, t) == "PerturberTable(5 densities)" && sprint(show, released[1]) == "LymanTable(1→2)"
+        # a record may run over several lines, as the temperatures do in Koester's tables: here one value a line
+        preamble, body = split(read(joinpath(folder, "ly_alpha_hp2026.tab"), String), "END\n")
+        count, values = split(body, '\n'; limit = 2)
+        wrapped = mktemp() do path, io
+            write(io, preamble, "END\n", count, '\n', join(split(values), '\n'))
+            close(io)
+            read(path, PerturberTable)
+        end
+        @test all(getfield(wrapped, f) == getfield(t, f) for f in fieldnames(PerturberTable))
+    end
+
+    @testset "lines and far wings" begin
+        atoms = assemble(spec; dir = REF, kw..., lymanprofile = :koester)
+        lines = [t for t in atoms.transitions if t.profile isa Quasimolecular]
+        @test [(atoms.levels[t.lower].n, atoms.levels[t.upper].n) for t in lines] == [(1, 2), (1, 3)]
+        cross = tabulate(atoms, sample(spec, atoms; kw...))
+        @test length(cross.wings) == 2 && all(w -> w.table isa LymanTable, cross.wings)
+        bare = StellarAtmospheres.flank(cross, empty(cross.wings))
+        with, without = (StellarAtmospheres.opacify(atoms, c, newer)[1] for c in (cross, bare))
+        within = [all(w -> w.low <= ν <= w.high, cross.wings) for ν in cross.ν]
+        @test any(within) && !all(within)
+        @test with[within, :] == without[within, :] && all(with .>= without) && any(with .> without)
+        stark = StellarAtmospheres.hydrogenic(spec, atoms, newer; kw..., dir = REF, lymanprofile = :koester)
+        @test sprint(show, only(stark)) == "LymanLines(H I)"
+    end
+
+    @testset "white dwarf against TLUSTY 3.02" begin
+        # approximate profiles for the other lines: 3.02 takes Stark tables for them, which REF does not have whole
+        function chain(lymanprofile)
+            options = (; kw..., hydrogenprofile = nothing, lymanprofile)
+            atoms = assemble(spec; dir = REF, options...)
+            freq = sample(spec, atoms; options...)
+            abund = compose(spec; dir = REF, options...)
+            start = solve(spec, atoms, abund, freq; options...)
+            converge(Rybicki(), spec, atoms, abund, start, freq; options..., Δmax = 1e-6)
+        end
+        c = behaviour(() -> chain(:koester), Tlusty302())
+        @test c.converged && largest(c.model, :temp) < 3e-3 && largest(c.model, :elec) < 3e-2
+        @test largest(behaviour(() -> chain(nothing), Tlusty302()).model, :temp) > 0.1
+        @test behaviour(() -> chain(:koester), Corrected()).converged
+    end
+
+    @testset "spectra of SYNSPEC 2.01" begin
+        # SYNSPEC had three lines, far off or at the middle of the window, which set the intervals of its continuum. It
+        # ends these spectra at the last point of each file, short of the end it was asked for.
+        function departure(name, lines, from, b; options...)
+            rows = theirs(name * ".spec")
+            λ, H = first.(rows), last.(rows)
+            list = read(joinpath(@__DIR__, "reference302", "lyman", lines * ".lines"), LineList)
+            s = behaviour(b) do
+                o = (; kw..., options..., dir = REF)
+                atoms = assemble(spec; o...)
+                chosen = select(list, spec, atoms, newer, [from, λ[end]]; depth = 50, strength = 1e-30, o...)
+                grid = sample(chosen, newer, (from, λ[end]); spacing = 0.5, depth = 50, o...)
+                synthesize(spec, atoms, newer, grid; o...)
+            end
+            same = length(s.λ) == length(λ) && maximum(abs.(s.λ .- λ)) < 1e-4
+            same, same ? maximum(abs.(s.H ./ H .- 1)) : Inf
+        end
+        koester = (; lymanprofile = :koester)
+        for (name, from) in (("alpha", 1100.0), ("beta", 960.0))
+            same, worst = departure(name, name, from, Tlusty302(); koester...)
+            @test same
+            @test worst < 1e-3
+            @test departure(name, name, from, Tlusty302())[2] > 0.5
+        end
+        @test departure("alone", "alpha", 1100.0, Tlusty302(); koester..., hydrogenprofile = nothing)[2] < 3e-3
+        # Synspec 54 scales the spacing of the points with the wavelength, which SYNSPEC 2.01 does not
+        @test !departure("alpha", "alpha", 1100.0, Tlusty208(); koester...)[1]
+        @test !departure("alpha", "alpha", 1100.0, Corrected(); koester...)[1]
     end
 end

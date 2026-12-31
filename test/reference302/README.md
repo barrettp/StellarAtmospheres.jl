@@ -7,6 +7,16 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
 - `cwd/t100g80l.7`: the converged LTE model of a convective white dwarf of 10000 K.
 - `cwd/grey.7`: its grey model after the hydrostatic step of the Rybicki scheme (`NITER = 0`), without the refinement
   of the convective layers (`ICONRS = 1000`).
+- `cwd/lyman.7`: the converged model of the same white dwarf with Koester's tables of Lyα and Lyβ (`IHYDDK = 1`,
+  `CHMAX = 1e-6`). The tables are those of `../reference/data/dkdata`: not Koester's, but synthetic ones in their format,
+  with numbers of our own.
+- `lyman/profiles.txt`: the upper level, wavelength, temperature, densities (electrons, protons, H, H₂) and
+  cross-section at points where `LALPDK` and `LBETDK` of 3.02 were called on those tables by a main program of our own.
+- `lyman/alpha.spec`, `beta.spec`, `alone.spec`: spectra of SYNSPEC 2.01 on `cwd/lyman.7` with those tables, from 1100
+  to 1225 A and from 960 to 1030 A with the Stark table `../reference/data/tremblay.dat` as its `data/tremblay.dat`
+  (`IHYDPR = 22`), and the first window again without a Stark table (`IHYDPR = 0`). `alpha.lines` and `beta.lines` are
+  its line lists, of three lines of our own each. With so few, it ends a spectrum short of the end asked for (1350 and
+  1100 A).
 - `optab/g55l.7`, `optab/g55nryb.7`: the converged models of a star of 5500 K with the opacity table, in LTE and with H, Mg
   and Ca out of LTE.
 - `hhe/grey.7`: the LTE-grey model that `hhe35lt.5` starts from (`NITER=0`).

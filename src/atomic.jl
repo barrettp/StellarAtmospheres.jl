@@ -313,7 +313,7 @@ Damping(Γnat, s₁, s₂, s₃, ΓvdW) = Damping(Γnat, (s₁, s₂, s₃), Γv
     Profile
 
 The absorption profile of a line, which `IPROF` selects: [`Doppler`](@ref), [`Voigt`](@ref), [`Stark`](@ref),
-[`Lemke`](@ref), [`Tremblay`](@ref), or one that is [`UserProfile`](@ref) or [`UnknownProfile`](@ref).
+[`Lemke`](@ref), [`Tremblay`](@ref), [`Quasimolecular`](@ref), or one that is [`UserProfile`](@ref) or [`UnknownProfile`](@ref).
 """
 abstract type Profile end
 
@@ -344,15 +344,26 @@ struct Tremblay <: Tabulated
 end
 Tremblay() = Tremblay(nothing)
 
+"Lyman α or β profile from the `table` of Koester, with the satellites of H₂⁺ and H₂ (`IPROF` = ±5)."
+struct Quasimolecular <: Tabulated
+    table::Union{Nothing,LymanTable}
+end
+Quasimolecular() = Quasimolecular(nothing)
+
 # the file of the tables of a profile
 source(::Lemke) = "lemke.dat"
 source(::Tremblay) = "tremblay.dat"
+source(::Quasimolecular) = "dkdata"
 
 # the profile with the table of its line, of the principal quantum numbers n and m, if `dir` has it
 attach(p::Profile, dir::AbstractString, n::Integer, m::Integer) = p
 function attach(p::Tabulated, dir::AbstractString, n::Integer, m::Integer)
     path = joinpath(dir, "data", source(p))
     isfile(path) ? typeof(p)(get(select(StarkTable, path), (n, m), nothing)) : p
+end
+function attach(p::Quasimolecular, dir::AbstractString, n::Integer, m::Integer)
+    folder = joinpath(dir, "data", source(p))
+    isdir(folder) ? Quasimolecular(select(LymanTable, folder, m)) : p
 end
 
 "A profile that a user-supplied routine gives (`IPROF` ≥ 10); not supported."

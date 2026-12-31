@@ -72,6 +72,7 @@ The lines of the hydrogenic ion of nuclear charge `Z` in the `model` of a star: 
 The profiles are Synspec's approximate Stark profiles, but for the lines of the tables that
 `hydrogenprofile = :lemke` or `:tremblay` (for hydrogen) and `heliumprofile = :schoening` (for He II) name, which are
 read from `dir/data`. `absorb!(χ, η, λ, h)` adds the lines to the extinction and the emissivity of the continuum.
+With `lymanprofile = :koester`, [`synthesize`](@ref) takes [`LymanLines`](@ref) for hydrogen.
 
 The populations of the levels that the model has explicitly are its own, and those of the higher ones are in local
 thermodynamic equilibrium with the next ion.
@@ -515,6 +516,11 @@ function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, h::
     for line in lines
         state = profile!(a, e, points, h, line, id, field, state)
     end
+    radiate!(χ, η, λ, a, e, T)
+end
+
+# add the sums a and e of what the lines absorb and emit with, less the stimulated emission
+function radiate!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, a::AbstractVector, e::AbstractVector, T::Real)
     K = constants()
     for (k, j) in enumerate(eachindex(χ, η))
         ν = K.LIGHT / λ[k]
@@ -525,21 +531,87 @@ function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, h::
     χ
 end
 
-function check(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector, h::StarkLines)
-    size(χ) == size(η) == (length(λ), length(h.T)) ||
-        throw(DimensionMismatch("χ and η must be $(length(λ)) wavelengths by $(length(h.T)) depths"))
+"""
+    LymanLines(spec, atoms, model; gas = nothing, dir, kw...)
+
+The lines of hydrogen with Lyα and Lyβ from Koester's tables of `dir/data/dkdata` in place of their Stark profiles
+(`IHYDDK` of SYNSPEC 2.01). The other keywords are those of [`StarkLines`](@ref); the H₂ molecules that broaden Lyα are
+those of the `gas`.
+"""
+struct LymanLines{R<:Real}
+    stark::StarkLines{1,R}
+    tables::NTuple{2,LymanTable}            # of Lyα and Lyβ
+    protons::Vector{R}
+    molecules::Vector{R}                    # H₂
+end
+
+Base.show(io::IO, ::LymanLines) = print(io, "LymanLines(H I)")
+
+function LymanLines(spec::Spec{<:Real,<:Star}, atoms::Atoms, model::Model; gas::Union{Nothing,Gas} = nothing,
+                    dir::AbstractString = root(), kw...)
+    nd = length(model.dm)
+    composed = compose(spec; kw..., dir, nd)
+    k = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+    protons = [k === nothing ? inventory(spec, composed, model, id)[1][2] : model.popul[atoms.ions[k].nlast+1, id]
+               for id in 1:nd]
+    tables = ntuple(j -> select(LymanTable, joinpath(dir, "data", source(Quasimolecular())), j + 1), 2)
+    LymanLines(StarkLines{1}(spec, atoms, model; dir, kw...), tables, protons,
+               gas === nothing ? zeros(nd) : copy(gas.h2))
+end
+
+# The densities of the perturbers that the tables see. SYNSPEC 2.01 reads Koester's tables once it has read the Stark
+# tables of IHYDPR: without those, the electrons alone broaden Lyα and Lyβ
+unread(::Behaviour, h::StarkLines, gas) = gas
+unread(::Tlusty302, h::StarkLines, gas) = isempty(h.tables) ? (; gas.ne, nh = 0.0, np = 0.0, nh2 = 0.0) : gas
+
+# whether Koester's tables replace the profile of the line i → j
+istabulated((i, j)) = i == 1 && j <= 3
+
+function absorb!(χ::AbstractVector, η::AbstractVector, λ::AbstractVector, l::LymanLines, lines, id::Integer,
+                 work = (similar(λ), similar(λ), similar(λ)))
+    h = l.stark
+    absorb!(χ, η, λ, h, Iterators.filter(!istabulated, lines), id, work)
+    any(istabulated, lines) || return χ
+    points, a, e = work                      # the points are those that the other lines left
+    fill!(a, 0)
+    fill!(e, 0)
+    T = h.T[id]
+    gas = unread(behaviour(), h, (; ne = h.ne[id], nh = h.population[1, id], np = l.protons[id], nh2 = l.molecules[id]))
+    for (i, j) in lines
+        istabulated((i, j)) || continue
+        down, up = transfer(h, i, j, id)
+        table = l.tables[j-1]
+        for k in eachindex(points, a, e)
+            σ = consult(table, points[k], T, gas)
+            a[k] += σ * down
+            e[k] += σ * up
+        end
+    end
+    radiate!(χ, η, λ, a, e, T)
+end
+
+# the lines of hydrogen or of a hydrogenic ion
+const HydrogenicLines = Union{StarkLines,LymanLines}
+
+depths(h::StarkLines) = length(h.T)
+depths(l::LymanLines) = depths(l.stark)
+select(l::LymanLines, λ₁::Real, λ₂::Real) = select(l.stark, λ₁, λ₂)
+
+function check(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector, h::HydrogenicLines)
+    size(χ) == size(η) == (length(λ), depths(h)) ||
+        throw(DimensionMismatch("χ and η must be $(length(λ)) wavelengths by $(depths(h)) depths"))
 end
 
 """
-    absorb!(χ, η, λ, h::StarkLines)
+    absorb!(χ, η, λ, h::Union{StarkLines,LymanLines})
 
 Add the lines of `h` to the extinction `χ` and the emissivity `η`, matrices of the vacuum wavelengths `λ` (Å) by the
 depths. Which lines are counted at a wavelength depends on it alone.
 """
-function absorb!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real}, h::StarkLines)
+function absorb!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real}, h::HydrogenicLines)
     check(χ, η, λ, h)
     lines = [select(h, x, x) for x in λ]
-    spread(length(h.T)) do id, _
+    spread(depths(h)) do id, _
         work = (zeros(1), zeros(1), zeros(1))
         for j in eachindex(λ)
             isempty(lines[j]) || absorb!(view(χ, j:j, id), view(η, j:j, id), view(λ, j:j), h, lines[j], id, work)
@@ -549,20 +621,23 @@ function absorb!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Re
 end
 
 # the same for one interval of Synspec, whose ascending wavelengths λ share the lines that are counted
-function blend!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real}, h::StarkLines)
+function blend!(χ::AbstractMatrix, η::AbstractMatrix, λ::AbstractVector{<:Real}, h::HydrogenicLines)
     check(χ, η, λ, h)
     lines = select(h, first(λ), last(λ))
     isempty(lines) && return χ, η
-    spread(length(h.T)) do id, _
+    spread(depths(h)) do id, _
         absorb!(view(χ, :, id), view(η, :, id), λ, h, lines, id)
     end
     χ, η
 end
 
 # the hydrogenic ions whose lines are added to a spectrum
-function hydrogenic(spec::Spec, atoms::Atoms, model::Model; hydrogen::Bool = true, ionizedhelium::Bool = false, kw...)
-    gases = StarkLines[]
-    hydrogen && push!(gases, StarkLines{1}(spec, atoms, model; kw...))
+function hydrogenic(spec::Spec, atoms::Atoms, model::Model; hydrogen::Bool = true, ionizedhelium::Bool = false,
+                    lymanprofile::Union{Nothing,Symbol} = nothing, kw...)
+    admit(:lymanprofile, lymanprofile)
+    gases = HydrogenicLines[]
+    hydrogen && push!(gases, lymanprofile === nothing ? StarkLines{1}(spec, atoms, model; kw...) :
+                             LymanLines(spec, atoms, model; kw...))
     ionizedhelium && push!(gases, StarkLines{2}(spec, atoms, model; kw...))
     gases
 end

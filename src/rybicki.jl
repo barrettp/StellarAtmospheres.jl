@@ -184,8 +184,9 @@ function differentiate(atoms::Atoms, composition::Composition, table::Union{Cros
     popul = disturb(populations, atoms, displaced.abund, model, composition.abund, shifted; bergfc, popzero)
     shifted = Model(shifted, popul)
     base, neutrals = expose(behaviour(), table, atoms, composition, displaced, model; bergfc, popzero, populations)
-    χ, η, σ = opacify(atoms, table, base; bergfc, neutrals, sources...)
-    χ′, η′, σ′ = opacify(atoms, table, shifted; bergfc, neutrals = scatterers(table, displaced), sources...)
+    protons = linger(behaviour(), displaced.abund, nd, T[nd], pg[nd] / (K.BOLTZMANN * T[nd]), model.elec[nd])
+    χ, η, σ = opacify(atoms, table, base; bergfc, neutrals, protons, sources...)
+    χ′, η′, σ′ = opacify(atoms, table, shifted; bergfc, neutrals = scatterers(table, displaced), protons, sources...)
     ρ, ρ′ = reshape(model.dens, 1, nd), reshape(dens, 1, nd)
     divisor = scaling(table, behaviour(), composition.abund.molecules)
     τ = [δ * unit(divisor, model.temp, id) for id in 1:nd]'
@@ -199,6 +200,12 @@ function differentiate(atoms::Atoms, composition::Composition, table::Union{Cros
     end
     Slope(a, e, s, dχ, dη, dσ)
 end
+
+# The proton density that the far wings of Lyα and Lyβ take at every depth of both models that are differentiated, or
+# nothing for their own. OPACTR of 3.02 leaves ANP as ELDENS sets it at the deepest displaced depth, and does not set it
+# again for the undisplaced model, with which the radiation field is solved
+linger(::Behaviour, abund::Abundances, id::Integer, T::Real, N::Real, ne::Real) = nothing
+linger(::Tlusty302, abund::Abundances, id::Integer, T::Real, N::Real, ne::Real) = neutralize(abund, id, T, N, ne / N)[5]
 
 # The model and the neutrals whose opacities are differentiated, and with which the radiation field is solved. OPACTR
 # brings the molecules to the displaced temperature and does not bring them back: TLUSTY's radiative equilibrium takes the

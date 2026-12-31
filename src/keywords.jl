@@ -27,6 +27,7 @@ const KEYWORDS = (
     (:radstr, :radius, Float64, 0.0, "stellar radius in solar radii"),
     (:bergfc, :bergfc, Float64, 1.0, "pseudocontinuum factor; guide text and table disagree on its default [unverified]"),
     (:ihydpr, :hydrogenprofile, Int, 0, "hydrogen line broadening: 0 per line (nothing), 1 Lemke tables (:lemke), 2 Tremblay-Bergeron (:tremblay)"),
+    (:ihyddk, :lymanprofile, Int, 0, "Lyα and Lyβ from the tables of Koester (:koester), or nothing (0); 3.02 only"),
     (:iirwin, :irwin, Int, 1, "Irwin partition functions for T below 16000 K"),
     (:icompt, :scattering, Int, 0, "include Compton scattering"),
     (:izscal, :zscale, Int, 0, "disk vertical scale: 0 column mass, 1 geometric"),

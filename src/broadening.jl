@@ -88,3 +88,143 @@ function evaluate(b::Behaviour, s::StarkTable, i::Integer, lt::Real, le::Real)
     high = interpolate(b, s.T[t], hot[1], s.T[t+1], hot[2], lt)
     interpolate(b, s.ne[e], low, s.ne[e+1], high, le)
 end
+
+# Koester's tables of the broadening of Lyα and Lyβ (DKINI, DKPROF, LALPDK and LBETDK of TLUSTY 3.02)
+const LYMAN_FIELD = (degrade(1.254e-9), degrade(0.666667))  # factor and power of ne of the field of the electrons
+const LYMAN_SLOPE = degrade(5.7565)                         # of their wing, in the natural logarithm of the offset
+const LYMAN_MOLECULES = degrade(1e-10)                      # H₂ per H atom below which H₂ broadens nothing
+const LYMAN_MISSING = degrade(1e-40)                        # the cross-section beyond the wavelengths of a table
+const LYMAN_NORMALIZATION = 18                              # the decades between a table and its cross-section
+# by the upper level: the wavelength (Å), 8.853e-29 λ² f, the least offset over the field and the factor and the
+# logarithm of the wing of the electrons, and the files of the perturbers H, H⁺ and H₂
+const LYMAN_LINES = (
+    (λ₀ = degrade(1215.67), strength = Float64(1215.67f0^2 * 88.53f0 * 0.4162f0 * 1.0f-30),
+     floor = degrade(1.04194e-3), electrons = (Float64(1.34896f0 / 3), Float64(2.3025851f0 * 3.0039f0)),
+     files = ("ly_alpha_hh.tab", "ly_alpha_hp2026.tab", "ly_alpha_h2.tab")),
+    (λ₀ = degrade(1025.73), strength = Float64(1025.73f0^2 * 88.53f0 * 0.0791f0 * 1.0f-30),
+     floor = degrade(1.5258e-3), electrons = (1.0, Float64(2.3025851f0 * 3.25358f0)),
+     files = ("ly_beta_hh2026.tab", "ly_beta_hp2026.tab")))
+
+"""
+    PerturberTable
+
+One of Koester's tables of a Lyman line and a kind of perturber: at the density `10^density[d]` cm⁻³, `P[d][i, t]` is
+the common logarithm of the profile at the wavelength `λ[d][i]` (Å) and the temperature `T[d][t]`.
+`read(path, PerturberTable)` reads a file such as `data/dkdata/ly_alpha_hh.tab`.
+"""
+struct PerturberTable
+    density::Vector{Float64}
+    λ::Vector{Vector{Float64}}
+    T::Vector{Vector{Float64}}
+    P::Vector{Matrix{Float64}}
+end
+
+Base.show(io::IO, t::PerturberTable) = print(io, "PerturberTable(", length(t.density), " densities)")
+
+function Base.read(path::AbstractString, ::Type{PerturberTable})
+    open(path) do io
+        while !eof(io) && !occursin(r"^END|^....---", readline(io))
+        end
+        # the values of the next record, of n at least
+        function record(n)
+            words = split(readline(io))
+            while length(words) < n
+                append!(words, split(readline(io)))
+            end
+            words
+        end
+        table = PerturberTable(Float64[], Vector{Float64}[], Vector{Float64}[], Matrix{Float64}[])
+        for _ in 1:parse(Int, record(1)[1])
+            head = record(3)
+            nλ, nT = parse(Int, head[2]), parse(Int, head[3])
+            while length(head) < 3 + nT
+                append!(head, split(readline(io)))
+            end
+            λ, P = zeros(nλ), zeros(nλ, nT)
+            for i in 1:nλ
+                w = record(nT + 1)
+                λ[i] = parse(Float64, w[1])
+                P[i, :] .= parse.(Float64, view(w, 2:nT+1))
+            end
+            push!(table.density, parse(Float64, head[1]))
+            push!(table.λ, λ)
+            push!(table.T, parse.(Float64, view(head, 4:3+nT)))
+            push!(table.P, P)
+        end
+        table
+    end
+end
+
+# the first of the two points of x that v is between, and the share of the second, held at the ends of x. The bisection
+# is that of LOCAT, which picks its own interval where the points are out of order
+function clasp(x::AbstractVector, v::Real)
+    n = length(x)
+    v <= first(x) && return 1, 0.0
+    v >= last(x) && return n - 1, 1.0
+    l, u = 0, n + 1
+    while u - l > 1
+        m = (l + u) >> 1
+        (last(x) > first(x)) == (v >= x[m]) ? (l = m) : (u = m)
+    end
+    l, (v - x[l]) / (x[l+1] - x[l])
+end
+
+# the logarithm at the density d, linear in wavelength and temperature
+function evaluate(t::PerturberTable, d::Integer, λ::Real, T::Real)
+    i, a = clasp(t.λ[d], λ)
+    j, b = clasp(t.T[d], T)
+    P = t.P[d]
+    (1 - b) * ((1 - a) * P[i, j] + a * P[i+1, j]) + b * ((1 - a) * P[i, j+1] + a * P[i+1, j+1])
+end
+
+# the profile at the wavelength λ for the temperature T and the density n of the perturbers, linear in the logarithm
+# between the densities of the table and proportional to n beyond them (DKPROF)
+function consult(t::PerturberTable, λ::Real, T::Real, n::Real)
+    x = log10(n)
+    d, b = clasp(t.density, x)
+    first(t.λ[d]) <= λ <= last(t.λ[d]) || return LYMAN_MISSING
+    exp10((1 - b) * evaluate(t, d, λ, T) + b * evaluate(t, d + 1, λ, T) + x - LYMAN_NORMALIZATION)
+end
+
+"""
+    LymanTable
+
+The broadening of Lyα or Lyβ by Koester's tables: by neutral hydrogen, by protons, for Lyα by H₂, and by the
+electrons with a wing of their own.
+"""
+struct LymanTable
+    upper::Int
+    neutral::PerturberTable
+    proton::PerturberTable
+    molecule::Union{Nothing,PerturberTable}
+end
+
+Base.show(io::IO, t::LymanTable) = print(io, "LymanTable(1→", t.upper, ")")
+
+# the densities of ly_alpha_hp2026.tab are out of order, which DKPROF takes as they are
+collate(::Behaviour, t::PerturberTable) = (p = sortperm(t.density); PerturberTable(t.density[p], t.λ[p], t.T[p], t.P[p]))
+collate(::Tlusty, t::PerturberTable) = t
+
+const PERTURBER_CACHE = Dict{String,PerturberTable}()
+
+select(::Type{PerturberTable}, path::AbstractString) =
+    get!(() -> read(path, PerturberTable), PERTURBER_CACHE, abspath(path))
+
+# the tables of the line to the level `upper`, 2 or 3, from the files of a folder
+function select(::Type{LymanTable}, folder::AbstractString, upper::Integer)
+    files = LYMAN_LINES[upper-1].files
+    part(i) = collate(behaviour(), select(PerturberTable, joinpath(folder, files[i])))
+    LymanTable(upper, part(1), part(2), length(files) > 2 ? part(3) : nothing)
+end
+
+# the cross-section at the wavelength λ (Å) for the temperature T and the densities of `gas`: of the electrons `ne`,
+# the hydrogen atoms in their ground level `nh`, the protons `np` and the molecules `nh2`
+function consult(l::LymanTable, λ::Real, T::Real, gas)
+    line = LYMAN_LINES[l.upper-1]
+    σ = consult(l.neutral, λ, T, gas.nh) + consult(l.proton, λ, T, gas.np)
+    l.molecule !== nothing && gas.nh2 > LYMAN_MOLECULES * gas.nh && (σ += consult(l.molecule, λ, T, gas.nh2))
+    field = LYMAN_FIELD[1] * gas.ne^LYMAN_FIELD[2]
+    α = log10(max(abs(λ - line.λ₀) / field, line.floor))
+    scale, offset = line.electrons
+    (σ + scale * exp(offset - LYMAN_SLOPE * α) / field) * line.strength
+end

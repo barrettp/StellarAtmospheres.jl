@@ -350,9 +350,10 @@ function synthesize(::Tlusty, spec::Spec, atoms::Atoms, model::Model, grid::Spec
         for h in stark
             blend!(χₕ, ηₕ, view(grid.λ, points), h)
         end
+        start = grid.λ[first(points)] / 10                   # nm
         near = isempty(molecular) ? Int[] :
                window(molecular, view(grid.λ, points), view(ν, points),
-                      margin(grid.spacing, grid.λ[first(points)] / 10, middle), cutoff)
+                      margin(dilate(Tlusty208(), grid.spacing, start, middle), start), cutoff)
         interval!(view(H, points), Val(length(model.dm)), angles, view(ν, points), atoms, settled, χ, η, σ, χₕ, ηₕ,
                   grid.lines, filter(i -> kept[i], members), n, broadening, molecular, near, gas, strength, vturb)
     end

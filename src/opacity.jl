@@ -420,7 +420,7 @@ mute(::Behaviour, ::Type{<:Program}, ν::Real, σ::Real) = σ
 mute(::Tlusty302, ::Type{Structure}, ν::Real, σ::Real) = ν > RAYLEIGH_HE_CUT ? zero(σ) : σ
 
 # The far wing of the Lyman line from the level `lower` to the level `upper` of hydrogen, outside the frequencies from
-# `low` to `high` of the line itself
+# `low` to `high` of the line itself. One of Koester's tables has no f, λ₀ or heating of its own
 struct Wing
     lower::Int
     upper::Int
@@ -430,7 +430,7 @@ struct Wing
     low::Float64
     high::Float64
     heating::Float64                 # the temperature that the microturbulence adds
-    table::StarkTable{Float64}       # the profile of the line
+    table::Union{StarkTable{Float64},LymanTable}      # the profile of the line
 end
 
 """
@@ -444,7 +444,7 @@ H₂.
 For each continuum, `edge` is its edge frequency, `charge` that of its ion, `pseudo` whether it has a
 pseudo-continuum and `merged` the number of its merged level, 0 if it is not one.
 `correlation` is the coefficient that [`dissolve`](@ref) takes for the pseudo-continua. `wings` are the far wings of
-Lyman lines that 3.02 adds to the continuum.
+Lyman lines that `OPADD` adds to the continuum, outside the frequencies of the lines.
 [`tabulate`](@ref) computes them.
 """
 struct CrossSections{T<:Real,B}
@@ -547,7 +547,7 @@ Continuum(n::Integer, ::Type{T} = Float64) where {T} = Continuum(zeros(T, n), ze
 # The quantities of one depth that the sweep over the frequencies takes, computed once for all of them: temperature,
 # electron density, level populations, the populations that absorb and emit in each continuum, the merged levels, and
 # the lines that act there with their populations
-struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P,W}
+struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P,W,N<:Real}
     T::R
     ne::R
     pop::V
@@ -557,14 +557,15 @@ struct Layer{R<:Real,V<:AbstractVector,A<:AbstractVector,D,L,P,W}
     lines::L
     populations::P
     wings::W
+    protons::N                       # their density, as the far wings of Lyα and Lyβ take it
 end
 
 function condense(atoms::Atoms, table::CrossSections, T::Real, ne::Real, pop::AbstractVector, wop::AbstractVector,
-                  wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; lines = nothing)
+                  wnhint::AbstractVector, g::AbstractVector, sbf::AbstractVector; lines = nothing, protons = nothing)
     abtra, emtra = emitters(atoms, table, T, ne, pop, wop, g, sbf)
     T, ne = promote(float(T), float(ne))
     Layer(T, ne, pop, abtra, emtra, merge(atoms, T, wnhint, g), lines, emitters(atoms, lines, T, pop, wop, g),
-          emitters(atoms, table.wings, T, pop, wop, g))
+          emitters(atoms, table.wings, T, pop, wop, g), protons === nothing ? proton(atoms, pop) : protons)
 end
 
 # the absorbing and emitting populations of the lines of the wings at one depth, as those of `emitters` for the lines
@@ -572,18 +573,35 @@ emitters(atoms::Atoms, wings::Vector{Wing}, T::Real, pop::AbstractVector, wop::A
     [(pop[w.lower] * wop[w.upper],
       g[w.lower] / g[w.upper] * pop[w.upper] * wop[w.lower] * exp(w.ν₀ * constants().HK / T)) for w in wings]
 
-# add the opacity and emissivity of the far wings at one depth
+# the density of the protons, the level above the last one of H I
+function proton(atoms::Atoms, pop::AbstractVector)
+    ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
+    ih === nothing ? zero(eltype(pop)) : pop[atoms.ions[ih].nlast+1]
+end
+
+# The proton density that the far wings of Lyα and Lyβ take at the depth `id` of a model. OPADD of 3.02 passes them ANP
+# of its module MODELQ, which holds that of the deepest depth from whichever routine ran last
+protonate(::Behaviour, atoms::Atoms, model::Model, id::Integer) = proton(atoms, view(model.popul, :, id))
+protonate(::Tlusty302, atoms::Atoms, model::Model, id::Integer) = proton(atoms, view(model.popul, :, length(model.dm)))
+
+# add the opacity and emissivity of the far wings at one depth, of hydrogen atoms `nh` in their ground level and
+# molecules `nh2`
 function flank!(abso::AbstractVector, emis::AbstractVector, table::CrossSections, layer::Layer,
-                points::AbstractUnitRange{<:Integer})
+                points::AbstractUnitRange{<:Integer}, nh::Real, nh2::Real)
+    gas = (; layer.T, layer.ne, nh, np = layer.protons, nh2)
     for (w, (abtra, emtra)) in zip(table.wings, layer.wings)
-        σ = consult(behaviour(), w, layer.T, layer.ne)
-        for (i, ij) in enumerate(points)
-            ν = table.ν[ij]
-            w.low <= ν <= w.high && continue
-            s = σ(ν)
-            abso[i] += abtra * s
-            emis[i] += emtra * s
-        end
+        skirt!(abso, emis, consult(behaviour(), w, gas), w, abtra, emtra, table.ν, points)
+    end
+end
+
+# one wing of cross-section σ, outside its line
+function skirt!(abso::AbstractVector, emis::AbstractVector, σ::F, w::Wing, abtra::Real, emtra::Real,
+                ν::AbstractVector, points::AbstractUnitRange{<:Integer}) where {F}
+    for (i, ij) in enumerate(points)
+        w.low <= ν[ij] <= w.high && continue
+        s = σ(ν[ij])
+        abso[i] += abtra * s
+        emis[i] += emtra * s
     end
 end
 
@@ -654,12 +672,12 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
     for ion in atoms.ions
         brake!(abso, emis, tally, ion, atoms.levels[ion.nlast].n, table, layer, points, gf; ffedge)
     end
-    flank!(abso, emis, table, layer, points)
     ih = findfirst(i -> i.atom == 1 && i.iz == 1, atoms.ions)
     ah = ih === nothing ? neutrals.hydrogen : pop[atoms.ions[ih].nfirst]      # H I ground state
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     ahe = ihe === nothing ? neutrals.helium : pop[atoms.ions[ihe].nfirst]     # He I ground state
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
+    flank!(abso, emis, table, layer, points, ah, neutrals.h2)
     for (i, ij) in enumerate(points)
         fr = table.ν[ij]
         xkf = exp(-hkt1 * fr)
