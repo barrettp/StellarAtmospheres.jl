@@ -43,7 +43,6 @@ thermal(T::Real, vturb::Real) = sqrt(THERMAL_SPEED2 * T + (vturb * 1.0e5)^2)
 # the spacing (nm) of the points of an interval from the wavelength `start`, in a spectrum of the middle wavelength
 # `middle` (both nm): Synspec takes `spacing` (Å) to be that of the middle and scales it with the wavelength, which
 # SYNSPEC 2.01 no longer does for the atomic lines (INISET), though it does for those of molecules (MOLSET)
-dilate(::Behaviour, spacing::Real, start::Real, middle::Real) = spacing / 10 * start / middle
 dilate(::Tlusty, spacing::Real, start::Real, middle::Real) = spacing * ANGSTROM_NM * start / middle
 dilate(::Tlusty302, spacing::Real, start::Real, middle::Real) = spacing * ANGSTROM_NM
 
