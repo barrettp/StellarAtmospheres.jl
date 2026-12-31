@@ -35,6 +35,7 @@ const WIDTH_SPACING = 4.3e-8                        # spacing over wavelength an
 const INTERVAL_SPACING = degrade(3.0e16)            # Å⁻¹ of spacing into Hz, as INISET has it
 const NEAREST_CENTER = degrade(0.14)                # of the spacing, the least distance between two points
 const NEAREST_WIDTH = degrade(0.15)                 # the same in Doppler widths, after the first line of an interval
+const ANGSTROM_NM = degrade(0.1)                    # nm in an Å, as INIBL0 takes the spacing
 
 # the thermal velocity of an atom of mass 12 with the turbulent velocity vturb (km/s), cm/s
 thermal(T::Real, vturb::Real) = sqrt(THERMAL_SPEED2 * T + (vturb * 1.0e5)^2)
@@ -43,7 +44,8 @@ thermal(T::Real, vturb::Real) = sqrt(THERMAL_SPEED2 * T + (vturb * 1.0e5)^2)
 # `middle` (both nm): Synspec takes `spacing` (Å) to be that of the middle and scales it with the wavelength, which
 # SYNSPEC 2.01 no longer does for the atomic lines (INISET), though it does for those of molecules (MOLSET)
 dilate(::Behaviour, spacing::Real, start::Real, middle::Real) = spacing / 10 * start / middle
-dilate(::Tlusty302, spacing::Real, start::Real, middle::Real) = spacing / 10
+dilate(::Tlusty, spacing::Real, start::Real, middle::Real) = spacing * ANGSTROM_NM * start / middle
+dilate(::Tlusty302, spacing::Real, start::Real, middle::Real) = spacing * ANGSTROM_NM
 
 # a spacing `space` (nm) as a frequency at the wavelength `start` (nm), by which `INISET` widens the reach of a line
 margin(space::Real, start::Real) = INTERVAL_SPACING / start^2 * space

@@ -2210,6 +2210,25 @@ end
         @test compare(Tlusty302()) < 5e-4
         @test compare(Tlusty208()) > 0.05
     end
+    # SYNSPEC 2.01 takes the spacing of the points times a single-precision 0.1: where lines are a whole number of
+    # spacings apart, it sets one point fewer between them
+    @testset "points of SYNSPEC 2.01" begin
+        rows = [parse.(Float64, split(l)) for l in eachline(joinpath(@__DIR__, "reference302", "hhe", "points.spec"))]
+        behaviour(Tlusty302()) do
+            spec, kw = read(joinpath(REF, "hhe", "hhe35nl.5"), Spec)
+            a = assemble(spec; dir = REF, kw...)
+            model = read(joinpath(REF, "hhe", "hhe35nl.7"), Model)
+            list = read(joinpath(REF, "hhe", "hhe35nl.list"), LineList)
+            s = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+                chosen = select(list, spec, a, model, [1400.0, 1410.0]; depth = 50, dir = REF, kw...)
+                grid = sample(chosen, model, (1400, 1410); spacing = 0.01, depth = 50, dir = REF, kw...)
+                synthesize(spec, a, model, grid; dir = REF, kw...)
+            end
+            @test length(s.λ) == length(rows)
+            @test all(isapprox.(s.λ, first.(rows); atol = 2e-4))
+            @test all(isapprox.(s.H, last.(rows); rtol = 5e-3))
+        end
+    end
     @testset "hhe35lt" begin
         dir = joinpath(@__DIR__, "reference302", "hhe")
         close(m, r, tol) = all(isapprox.(m, r; rtol = tol))

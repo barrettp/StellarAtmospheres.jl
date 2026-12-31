@@ -34,6 +34,8 @@ Models computed with TLUSTY 3.02 as released (gfortran `-O2 -fno-automatic`), fr
   line list had strong Fe II lines across that window, which SYNSPEC needs to compute it and which the file leaves out.
 - `hhe/helium.spec`: every twentieth point of the spectrum that SYNSPEC 2.01 computes from 6550 to 6575 Å, in vacuum
   wavelengths, for `../reference/hhe/hhe35nl.7` with the lines of `ha.list` and the table profiles of He II (`IHE2PR = 1`).
+- `hhe/points.spec`: the spectrum that SYNSPEC 2.01 computes from 1400 to 1410 Å for `../reference/hhe/hhe35nl.7` with
+  the lines of `hhe35nl.list`.
 - `hhe/hhe35lt.7`: the converged LTE model.
 - `hhe/hhe9convr.7`: the model of the input of that name in `../reference`, converged to `CHMAX = 1e-7`. At the default
   of 1e-3, 3.02 stops while the flux of the deepest layers is 1% off.
