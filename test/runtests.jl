@@ -5399,6 +5399,21 @@ end
         @test departure("alpha", "alpha", 1150.0) > 0.5
     end
 
+    @testset "Stark wings that satellites halve" begin
+        options = (; kw..., dir = REF)
+        h = only(StellarAtmospheres.hydrogenic(spec, assemble(spec; options...), newer; options...))
+        line(satellites) = StellarAtmospheres.absorb!(zeros(2), zeros(2), [1218.0, 1230.0], h, [(1, 2)], 30; satellites)
+        # of a table: SYNSPEC 2.01 adds the satellites to the whole of it
+        corrected = behaviour(() -> line(1), Corrected())
+        @test all(corrected .> 0) && behaviour(() -> line(2), Corrected()) ≈ corrected ./ 2
+        @test behaviour(() -> line(2), Tlusty302()) == behaviour(() -> line(1), Tlusty302())
+        # of the approximate profile of a line that does not vary with depth, on a grid of opacity sampling
+        lyα = (; ν₀ = 2.466e15, f = 0.4162, n = 1, m = 2, z = 1)
+        wing(more) = StellarAtmospheres.wings(StellarAtmospheres.Stark(), [2.0e15], 1.0e11, lyα,
+                                              (; ne = 1e17, crossover = Ref(0.0), σ = 1.0, more...))
+        @test only(wing((;))) > 0 && wing((; share = 0.5)) ≈ wing((;)) ./ 2
+    end
+
     @testset "beyond the Stark profiles" begin
         options = (; kw..., dir = REF, hydrogenprofile = nothing)
         atoms = assemble(spec; options...)
