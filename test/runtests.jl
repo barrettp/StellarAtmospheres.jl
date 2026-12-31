@@ -2255,6 +2255,19 @@ end
             agree(iterate_(Feautrier(), load("hhe/hhe35nc.5"), lt), "hhe/hhe35nc.7", 3e-4, 1e-2)
             nc = newer("hhe/hhe35nc.7")
             agree(iterate_(Feautrier(), load("hhe/hhe35nl.5"), nc), "hhe/hhe35nl.7", 2e-5, 2e-4)
+        # the seventh iteration is Ng's: 3.02 shares the extrapolated level groups in the ratios of the populations
+        # that the Λ iteration ended with, and keeps the mean intensities of the same populations
+        seventh, theirs = iterate_(Feautrier(), load("hhe/hhe35nl.5"), nc; niter = 7), newer("hhe/hhe35nlng.7")
+        agree(seventh, "hhe/hhe35nlng.7", 1e-5, 6e-5)
+        # every population, as the groups differ in levels with some 1e-18 of the atoms
+        @test all(isapprox.(seventh.popul, theirs.popul; rtol = 6e-5))
+        p, final = load("hhe/hhe35nl.5"), newer("hhe/hhe35nl.7")
+        for (b, current) in ((Tlusty302(), true), (Tlusty208(), false))
+            e = behaviour(b) do
+                linearize(Feautrier(), p.spec, p.a, p.abund, final, p.freq; p.k..., abund = p.abund, entering = nc).equilibrium
+            end
+            @test (e.intensity == e.radiation.J[e.points, :]) == current
+        end
             # 3.02 diverges with the differential form at the surface, whose derivatives lack the Eddington factor: the
             # row of its equation is compared as the first iteration has it
             p, surface = load("hhe/hhe35nc.5"), (; τdiv = 0.0, lowerboundary = 70)
