@@ -7,7 +7,7 @@ const KEYWORD_INDEX = Dict{Symbol,Int}(
 # The keywords that functions take as true or false. In a keyword file a number switches them on: any positive one, or
 # for some any but zero, or for one any that is not negative, as TLUSTY tests them.
 const KEYWORD_POSITIVE = (:irwin, :molecules, :entropy, :scattering, :bfinterp, :hydrocorr, :hminus, :h2plus, :heminus,
-    :ch, :oh, :ciah2h2, :ciah2he, :ciah2h, :ciahhe, :keepopacity, :quasi, :turbpressure, :radiationpressure,
+    :ch, :oh, :ciah2h2, :ciah2he, :ciah2h, :ciahhe, :keepopacity, :turbpressure, :radiationpressure,
     :updatemass,
     :fixmodel, :ndre, :ifalih)
 const KEYWORD_NONZERO = (:h2minus, :rayleighH, :rayleighH2, :rayleighHe, :ifmoff, :logderivatives)
@@ -16,6 +16,7 @@ const KEYWORD_UNSIGNED = (:h2pluscons, :overlayer)
 # the keywords that functions take as a name, or `nothing` for none: the names in the order of the numbers from 0 up
 const KEYWORD_NAMES = (; hydrogenprofile = (nothing, :lemke, :tremblay),
     lymanprofile = (nothing, :koester),
+    satellites = (nothing, :lyα, :lyβ, :lyγ),
     lowerbc = (:approximate, :firstorder, :secondorder, :exact),
     λcorrection = (:total, :thermal, nothing, :scattering),
     hcollisions = (nothing, :przybilla, :giovanardi),

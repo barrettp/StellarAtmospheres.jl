@@ -350,6 +350,34 @@ struct Quasimolecular <: Tabulated
 end
 Quasimolecular() = Quasimolecular(nothing)
 
+# A Lyman line of hydrogen with quasi-molecular satellites, which leave half of the Stark wings of `profile` to it.
+# `tables` are those whose satellites the populations of this line weigh
+struct Perturbed{P<:Profile} <: Profile
+    profile::P
+    tables::Vector{SatelliteTable}
+end
+
+# the profile of a line without its satellites, and the share of its Stark wings that they leave to it
+plain(p) = p                                        # a continuum has none
+plain(p::Perturbed) = p.profile
+share(::Profile) = 1.0
+share(gas::NamedTuple) = get(gas, :share, 1.0)      # the whole, where nothing says
+share(p::Perturbed) = p.profile isa Quasimolecular ? 1.0 : SATELLITE_SHARE
+
+# the profile of the line from the ground level of hydrogen to the level m, with the satellites of the lines up to
+# `satellites` from the tables of `dir/data`
+function perturb(::Behaviour, p::Profile, satellites::Union{Nothing,Symbol}, dir::AbstractString, m::Integer)
+    m <= extent(satellites) ? Perturbed(p, [select(SatelliteTable, joinpath(dir, "data"), m)]) : p
+end
+# Koester's tables have satellites of their own
+perturb(::Corrected, p::Quasimolecular, satellites::Union{Nothing,Symbol}, dir::AbstractString, m::Integer) = p
+# 3.02 weighs those of Lyβ with the populations of Lyα, and reads none of Lyγ
+function perturb(::Tlusty302, p::Profile, satellites::Union{Nothing,Symbol}, dir::AbstractString, m::Integer)
+    top = min(extent(satellites), 3)
+    m <= top || return p
+    Perturbed(p, m == 2 ? [select(SatelliteTable, joinpath(dir, "data"), j) for j in 2:top] : SatelliteTable[])
+end
+
 # the file of the tables of a profile
 source(::Lemke) = "lemke.dat"
 source(::Tremblay) = "tremblay.dat"

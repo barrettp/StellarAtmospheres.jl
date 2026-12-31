@@ -182,7 +182,7 @@ function shape(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
     wings = OSCILLATOR_SIGMA_SP * strength * dβ
     core = rectify(behaviour(), OSCILLATOR_SIGMA_SP * (line.f - strength) * (1 / Δν) * (1 / SQRT_PI))
     a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
-    factor = helium ? 1.0 : 2.0
+    factor = helium ? 1.0 : 2.0 * share(gas)
     map(ν) do ν
         β = dβ * abs(ν - line.ν₀)
         v = (ν - line.ν₀) * (1 / Δν)
@@ -205,7 +205,7 @@ function wings(p::Stark, ν::AbstractVector, Δν::Real, line, gas)
     dβ = λ * λ * (1 / constants().LIGHT) / (field * shift)
     βD = Δν * dβ
     a, gas.crossover[] = switch(βD, line.z, gas.crossover[])
-    factor = helium ? 1.0 : 2.0
+    factor = helium ? 1.0 : 2.0 * share(gas)
     [approximate(p, dβ * abs(ν - line.ν₀), βD, a, gas.crossover[], factor) * (gas.σ * line.f * dβ) for ν in ν]
 end
 # A tabulated profile (LINPRO with IP = 3 or 4), linear in the logarithm of the wavelength offset between the values of
@@ -214,7 +214,7 @@ function shape(p::Tabulated, ν::AbstractVector, Δν::Real, line, gas)
     gas.T === nothing && return zeros(length(ν))
     p.table === nothing &&
         throw(ArgumentError("the hydrogen line $(line.n)→$(line.m) needs its table in data/$(source(p)) of `dir`"))
-    consult(behaviour(), p.table, ν, line, gas)
+    consult(behaviour(), p.table, ν, line, gas) .*= share(gas)
 end
 
 consult(::Behaviour, l::LymanTable, ν::AbstractVector, line, gas) = [consult(l, TABLE_LIGHT / ν, gas.T, gas) for ν in ν]
@@ -271,10 +271,33 @@ function flank(b::Behaviour, atoms::Atoms, freq::Frequencies; ξ::Real)
     ground = atoms.ions[ih].nfirst
     for (k, t) in enumerate(atoms.transitions)
         isline(t) && t.ion == ih && t.lower == ground && !isempty(freq.range[k]) || continue
-        w = fringe(b, t.profile, t, t.upper - ground + 1, extrema(view(freq.ν, freq.range[k])), ξ)
+        w = fringe(b, plain(t.profile), t, t.upper - ground + 1, extrema(view(freq.ν, freq.range[k])), ξ)
         w === nothing || push!(wings, w)
+        s = satellite(t.profile, t)
+        s === nothing || push!(wings, s)
     end
     wings
+end
+
+# the satellites of a line, at every frequency
+satellite(p, t::Transition) = nothing
+satellite(p::Perturbed, t::Transition) =
+    isempty(p.tables) ? nothing : Wing(t.lower, t.upper, t.ν, t.f, 0.0, Inf, -Inf, 0.0, p.tables)
+
+# the cross-sections of the grey model, whose opacity 3.02 takes from OPACF0, which has no satellites
+unperturbed(::Behaviour, x::CrossSections) = x
+unperturbed(::Tlusty302, x::CrossSections) = flank(x, filter(w -> !(w.table isa Vector{SatelliteTable}), x.wings))
+
+# TLUSTY has them between these wavelengths, and only as far as the tables go
+function consult(::Behaviour, tables::Vector{SatelliteTable}, w::Wing, gas)
+    ν -> sum(t -> consult(t, TABLE_LIGHT / ν, gas.nh, gas.here; tail = true), tables)
+end
+function consult(::Tlusty302, tables::Vector{SatelliteTable}, w::Wing, gas)
+    ν -> begin
+        λ = TABLE_LIGHT / ν
+        first(SATELLITE_WINDOW) <= λ <= last(SATELLITE_WINDOW) || return 0.0
+        sum(t -> consult(t, λ, gas.nh, gas.here), tables)
+    end
 end
 
 # the far wing of the line t to the level n, whose own frequencies are from `low` to `high`, if it has one
@@ -295,7 +318,7 @@ end
 # whether the profile of a line is computed at every depth. TLUSTY has no other for a tabulated profile, which is
 # empty where its line does not vary with depth
 varies(::Tlusty, t::Transition) = t.sampling.varying
-varies(::Corrected, t::Transition) = t.sampling.varying || t.profile isa Tabulated
+varies(::Corrected, t::Transition) = t.sampling.varying || plain(t.profile) isa Tabulated
 
 shape(p::Profile, ν::AbstractVector, Δν::Real, line, gas) =
     throw(ArgumentError("$(nameof(typeof(p))) line profiles are not implemented"))
@@ -411,18 +434,19 @@ function shape(::Nothing, atoms::Atoms, k::Integer, ν::AbstractVector, run)
             Γ = damp(t.profile, atoms, upper, t.ν, T, ne, nh, nhe)
             np = ih === nothing ? 0.0 : model.popul[atoms.ions[ih].nlast+1, id]
             nh2 = run.h2 === nothing ? 0.0 : run.h2[id]
-            gas = (; ne, T, ξ, Γ, σ = OSCILLATOR_SIGMA_SP, crossover, nh, np, nh2)
-            φ[:, id] .= shape(t.profile, ν, broaden(t.ν, T, mass, ξ), line, gas)
+            gas = (; ne, T, ξ, Γ, σ = OSCILLATOR_SIGMA_SP, crossover, nh, np, nh2, share = share(t.profile))
+            φ[:, id] .= shape(plain(t.profile), ν, broaden(t.ν, T, mass, ξ), line, gas)
         end
-    elseif fills(behaviour(), t.profile)
+    elseif fills(behaviour(), plain(t.profile))
         T_std = t.sampling.T_std
         Γ = damp(t.profile, atoms, upper, t.ν, T_std, 0.0, 0.0, 0.0)     # before there is a model
-        gas = (; run.ne, T = nothing, ξ, Γ, σ = OSCILLATOR_SIGMA, crossover)
+        gas = (; run.ne, T = nothing, ξ, Γ, σ = OSCILLATOR_SIGMA, crossover, share = share(t.profile))
         # the Stark profiles are computed again with the model, at Teff
-        φ .= shape(t.profile, ν, broaden(t.ν, t.profile isa Stark ? run.teff : T_std, mass, ξ), line, gas)
+        temp = plain(t.profile) isa Stark ? run.teff : T_std
+        φ .= shape(plain(t.profile), ν, broaden(t.ν, temp, mass, ξ), line, gas)
     end
     # the ends of a line are zero unless the data file asks for the exact values
-    !clips(behaviour()) || t.exact || (t.profile isa Stark && !t.sampling.varying) || (φ[[1, end], :] .= 0)
+    !clips(behaviour()) || t.exact || (plain(t.profile) isa Stark && !t.sampling.varying) || (φ[[1, end], :] .= 0)
     φ
 end
 
@@ -477,7 +501,7 @@ end
 
 # the density of H₂ at each depth, which broadens Lyα in the tables of Koester, or nothing where no line takes it
 function dissociate(atoms::Atoms, abund::Abundances, model::Model)
-    abund.molecules && any(t -> t.profile isa Quasimolecular, atoms.transitions) || return nothing
+    abund.molecules && any(t -> plain(t.profile) isa Quasimolecular, atoms.transitions) || return nothing
     [n.h2 for n in react!(Composition(abund), atoms, model).neutrals]
 end
 
@@ -500,14 +524,15 @@ function renew!(p::LineProfiles, spec::Spec, atoms::Atoms, abund::Abundances, mo
 end
 
 """
-    tabulate(spec, atoms, abund, model, freq; ξ = 0, quasi = false, bergfc = 1) -> LineProfiles
+    tabulate(spec, atoms, abund, model, freq; ξ = 0, bergfc = 1) -> LineProfiles
 
 The profiles of the explicit lines of `model` at the points of `freq`, each at its own points and, interpolated in
 frequency, at the points of others within it. TLUSTY computes those of the classical lines once, from the model that the
 iterations start with, and those of the merged superlines again as the temperature changes. `ξ` is the microturbulent
 velocity, as in [`sample`](@ref), and `bergfc` that of the occupation probabilities. The classical profiles are those of
 Doppler, Voigt, the approximate Stark broadening and, for hydrogen, the tables of Lemke and of Tremblay & Bergeron
-([`StarkTable`](@ref)); quasi-molecular satellites (`quasi = true`) are not implemented. The merged superlines of
+([`StarkTable`](@ref)); the quasi-molecular satellites of
+[`assemble`](@ref) come with the continuum. The merged superlines of
 hydrogen have opacity distribution functions, which are zero
 under `Tlusty208()`. On the grid of opacity sampling the classical lines are those of 0.75 `Teff` with their ends zeroed
 (`LINSPL`), and the superlines are sums at the points of the grid; `renew!` recomputes the latter where the
@@ -516,8 +541,7 @@ grid, and the Doppler one on a sampled grid. The lines of the iron-peak ions are
 [`blanket`](@ref) makes them, and with `iron = missing` there are none.
 """
 function tabulate(spec::Spec, atoms::Atoms, abund::Abundances, model::Model, freq::Frequencies; ξ::Real = 0.0,
-                  quasi::Bool = false, bergfc::Real = 1.0, iron = nothing, kw...)
-    !quasi || throw(ArgumentError("quasi-molecular satellites (quasi = true) are not implemented"))
+                  bergfc::Real = 1.0, iron = nothing, kw...)
     run = (; prepare(spec, abund, model; ξ, bergfc)..., h2 = dissociate(atoms, abund, model))
     iron === nothing && (iron = blanket(spec, atoms, model, freq; ξ, kw...))       # the cross-sections of this model
     lines = [k for (k, t) in enumerate(atoms.transitions)
@@ -627,8 +651,8 @@ function shape(::Sampled, ::Nothing, atoms::Atoms, k::Integer, ν::AbstractVecto
     Δν = broaden(t.ν, T, ELEMENTS[ion.atom].weight * constants().HMASS, run.ξ)
     Γ = damp(t.profile, atoms, upper, t.ν, T, 0.0, 0.0, 0.0)
     ne = run.grav > 0 ? SAMPLING_DENSITY * run.grav : 1e14
-    gas = (; ne, T = nothing, run.ξ, Γ, σ = OSCILLATOR_SIGMA_SP, run.crossover)
-    profile = recast(behaviour(), t.profile)
+    gas = (; ne, T = nothing, run.ξ, Γ, σ = OSCILLATOR_SIGMA_SP, run.crossover, share = share(t.profile))
+    profile = recast(behaviour(), plain(t.profile))
     φ = profile isa Stark ? wings(profile, ν, Δν, line, gas) : shape(profile, ν, Δν, line, gas)
     t.exact || (φ[[begin, end]] .= 0)
     repeat(φ, 1, length(run.model.dm))

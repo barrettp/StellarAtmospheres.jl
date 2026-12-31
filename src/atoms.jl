@@ -200,14 +200,16 @@ the default oscillator strengths, and the cutoffs `cutlym` and `cutbal` of the h
 `hydrogenprofile = :lemke` gives the lines of hydrogen from the levels 1 to 4 the tabulated profiles of Lemke, and
 `:tremblay` gives those from the levels 1 and 2 up to the level 10 the profiles of Tremblay & Bergeron; with `nothing`
 each line keeps the profile of its data file. `lymanprofile = :koester` gives Lyα and Lyβ the profiles of Koester's
-tables in `dir/data/dkdata`, with their quasi-molecular satellites (`IHYDDK`).
+tables in `dir/data/dkdata`, with their quasi-molecular satellites (`IHYDDK`). `satellites = :lyα`, `:lyβ` or `:lyγ`
+adds those of Allard's tables `laquasi.dat`, … of `dir/data` to the Lyman lines up to that one (`IQUASI`), and
+halves their Stark wings; `Tlusty302()` has none of Lyγ.
 
 The standard temperature of line profiles that do not give one is `0.75 Teff`; for a disk, the `Teff` of its annulus.
 """
 function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, table::Union{Nothing,Symbol} = nothing,
                   sampling::Union{Nothing,Symbol} = nothing,
                   hydrogenprofile::Union{Nothing,Symbol} = nothing, lymanprofile::Union{Nothing,Symbol} = nothing,
-                  νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
+                  satellites::Union{Nothing,Symbol} = nothing, νcutlyman::Real = 0.0, νcutbalmer::Real = 0.0,
                νlmin::Real = 1e13, νlmax::Real = 0.0, νlinemax::Real = 4.5, irwin::Bool = true,
                irwintable::Symbol = :improved, kw...)
     admit(:table, table); admit(:sampling, sampling)
@@ -241,7 +243,7 @@ function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, tabl
     hydrogenprofile in profiles ||
         throw(ArgumentError("hydrogenprofile is :lemke, :tremblay or nothing, not :$hydrogenprofile"))
     ihydpr = findfirst(==(hydrogenprofile), profiles) - 1     # IHYDPR of TLUSTY
-    admit(:lymanprofile, lymanprofile)
+    admit(:lymanprofile, lymanprofile); admit(:satellites, satellites)
     ihydp0 = 0
     transitions = Transition{Float64}[]
     seen = Set{Tuple{Int,Int}}()                      # ITRA(II, JJ) != 0
@@ -388,6 +390,8 @@ function assemble(spec::Spec; dir::AbstractString = root(), data = nothing, tabl
                 end
                 p, prof = resample(p, prof, exact, ld.lower, table, k == ielh)
                 k == ielh && (prof = attach(prof, dir, nquant(ii), nquant(jj)))
+                k == ielh && nquant(ii) == 1 &&
+                    (prof = perturb(behaviour(), prof, satellites, dir, nquant(jj)))
                 if off
                     mode = 0
                 else

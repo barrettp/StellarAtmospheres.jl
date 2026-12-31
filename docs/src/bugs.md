@@ -17,7 +17,8 @@ structure agrees there with this package. H-He LTE-grey models from 10000 K to 3
 1e-5. The converged models of 35000 K in LTE and out of LTE, with and without lines, and those of the made-up metals
 agree to 1e-5 in the structure and 1e-4 in the populations, and those of the made-up iron to 1e-4 and 2e-3, in 3.02's
 numbers of iterations. With Koester's tables of Lyα and Lyβ (`IHYDDK = 1`) the white dwarf of
-10000 K agrees to 3e-5 in temperature and 2e-4 in electron density, and its spectra around Lyα and Lyβ to 5e-4 with SYNSPEC 2.01. The continuum spectrum of the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to
+10000 K agrees to 3e-5 in temperature and 2e-4 in electron density, and its spectra around Lyα and Lyβ to 5e-4 with SYNSPEC 2.01. With Allard's quasi-molecular satellites (`IQUASI = 2`) it agrees to 4e-5 and 3e-4, and its
+spectra to 2e-3. The continuum spectrum of the model of 15000 K from 3660 to 3700 Å agrees with SYNSPEC 2.01 to
 1e-4. The damping widths of He I lines agree with 3.02 to 1e-15, the populations of a non-LTE model with Mg lines before
 its first iteration to 1e-3, and the He II 4 → 6 line with SYNSPEC 2.01 to 2e-4. The changes to the collisional rates of
 hydrogen, the Rayleigh scattering of a model with a table, H₂⁻, the H₂-H absorption of spectra and the choice of lines
@@ -149,10 +150,16 @@ the refinement the temperatures differ by 1e-3 and the electron densities by 8e-
 | with Koester's tables of Lyα and Lyβ (`IHYDDK`), their far wings take the protons of the deepest depth, in the opacity and in the derivatives of the Rybicki scheme (`OPADD` and `OPACTR` pass on an `ANP` that another routine left): 7% in the temperature of that white dwarf | the protons of each depth |
 | `DKPROF` takes the densities of a table in the order of its file, and `ly_alpha_hp2026.tab` has 18.5 before 18.0 | in order |
 | SYNSPEC 2.01 reads Koester's tables only when it reads Stark tables as well (`IHYDPR`): without them the electrons alone broaden Lyα and Lyβ | the tables |
+| `quasim` weighs Allard's satellites of Lyβ (`IQUASI` = 2) with the populations of Lyα | those of Lyβ |
+| the grey model takes its opacity from `OPACF0`, which has no satellites, and the profiles of the lines are computed from that model | the satellites in it |
+| SYNSPEC 2.01 adds Allard's satellites to the whole of a Stark table, which counts the broadening by protons twice; TLUSTY halves the table | half of it |
+| SYNSPEC 2.01 adds Allard's satellites to Koester's tables, which have their own | Koester's alone |
 
 Not reproduced, of 3.02 and SYNSPEC 2.01: `VOIGT` takes π and √π in single precision, which shows only where the
 damping parameter is so small (4e-9 for a He I line without natural width) that the function is mostly round-off: 23% in
-one population, 12% with the same constants. With
+one population, 12% with the same constants. `IQUASI` = 2 without `NUNBET` halves the wings of Lyβ and reads none of its
+satellites (`satellites = :lyβ` reads them). SYNSPEC 2.01 opens the tables of Lyγ and Hα on the unit of that of Lyα, and
+its `lhquasi.dat` of Hα is not in the format that it reads: the satellites of Hα are not ported. With
 approximate profiles for He II and He I (`IFHE2 > 0`, `IHE1PR = IHE2PR = 0`) SYNSPEC 2.01 stops with a segmentation
 fault, as `HE2LIN` reads `ILHE2(0)` of an array that is not allocated; the port computes those lines. 3.02 adds the far
 Lyman wings to the levels 4 to 9 even where hydrogen has fewer levels, reading past its arrays: with three levels the
@@ -211,7 +218,7 @@ IX do not reach there.
 | Cross-sections | the Opacity Project fits of `ibf` 9 (they need the file `RBF.DAT`), the inner-shell cross-sections (`InnerShell`, `ibf` 15); evaluating one of these, or a user-defined or unknown switch, throws |
 | Opacity tables | their use outside the Rybicki scheme and complete linearization with a held structure (no lambda iterations, and beside explicit levels no LTE-grey model), Rayleigh scattering from a table (`ifrayl < 0`), tables whose densities depend on the temperature, tables in binary form, reading every n-th temperature, density or frequency, and taking `IFMOL` and `TMOLIM` from the table as TLUSTY does (`molecules` is as the input or the call has it) |
 | Frequency grid | lines with opacity distribution functions in the grids of other than opacity sampling (mode 3 or 4: without sampling they have no points, as in TLUSTY), opacity sampling with a table, lines with Compton scattering |
-| Line profiles | the Xenomorph tables (`ihxenb`), user profiles, Allard's quasi-molecular satellites (`quasi`; those of Koester's tables are there, with `lymanprofile = :koester`), `IGCOMB` with those tables, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`sampling = :dense`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
+| Line profiles | the Xenomorph tables (`ihxenb`), user profiles, the quasi-molecular satellites of Hα and the temperature-dependent ones of Lyα, `IGCOMB` with Koester's tables, partial redistribution, the selection of lines by their strength (`LINSEL`) and more than one line per grid point (`sampling = :dense`) in opacity sampling; the iron lines of opacity sampling at other depths than the default three (`jidn`) and their occupation probabilities with `iwsup` 3 |
 | LTE-grey model | the iron lines of opacity sampling in its Rosseland mean (TLUSTY computes their cross-sections before there is a model), the given mass scale (`idgrey = 3`), external irradiation |
 | Molecules | in complete linearization that solves for the structure and the lambda iterations (TLUSTY's complete linearization diverges with them) and in disks; the hydrogen and helium of elements without explicit levels in the opacity of the iterations of models without molecules |
 | Radiative transfer | other formal solvers, external irradiation, disks without symmetry about the central plane |

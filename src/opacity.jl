@@ -430,7 +430,7 @@ struct Wing
     low::Float64
     high::Float64
     heating::Float64                 # the temperature that the microturbulence adds
-    table::Union{StarkTable{Float64},LymanTable}      # the profile of the line
+    table::Union{StarkTable{Float64},LymanTable,Vector{SatelliteTable}}      # the profile of the line
 end
 
 """
@@ -584,11 +584,11 @@ end
 protonate(::Behaviour, atoms::Atoms, model::Model, id::Integer) = proton(atoms, view(model.popul, :, id))
 protonate(::Tlusty302, atoms::Atoms, model::Model, id::Integer) = proton(atoms, view(model.popul, :, length(model.dm)))
 
-# add the opacity and emissivity of the far wings at one depth, of hydrogen atoms `nh` in their ground level and
-# molecules `nh2`
+# add the opacity and emissivity of the far wings at one depth, of hydrogen atoms `nh` in their ground level, the
+# protons `here` and molecules `nh2`
 function flank!(abso::AbstractVector, emis::AbstractVector, table::CrossSections, layer::Layer,
-                points::AbstractUnitRange{<:Integer}, nh::Real, nh2::Real)
-    gas = (; layer.T, layer.ne, nh, np = layer.protons, nh2)
+                points::AbstractUnitRange{<:Integer}, nh::Real, here::Real, nh2::Real)
+    gas = (; layer.T, layer.ne, nh, np = layer.protons, here, nh2)
     for (w, (abtra, emtra)) in zip(table.wings, layer.wings)
         skirt!(abso, emis, consult(behaviour(), w, gas), w, abtra, emtra, table.ν, points)
     end
@@ -677,7 +677,7 @@ function sweep!(c::Continuum, tally, atoms::Atoms, table::CrossSections, layer::
     ihe = findfirst(i -> i.atom == 2, atoms.ions)
     ahe = ihe === nothing ? neutrals.helium : pop[atoms.ions[ihe].nfirst]     # He I ground state
     ahp = ih === nothing ? 0.0 : pop[atoms.ions[ih].nlast+1]    # protons: the level above the last one of H I
-    flank!(abso, emis, table, layer, points, ah, neutrals.h2)
+    flank!(abso, emis, table, layer, points, ah, ahp, neutrals.h2)
     for (i, ij) in enumerate(points)
         fr = table.ν[ij]
         xkf = exp(-hkt1 * fr)

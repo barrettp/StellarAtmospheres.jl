@@ -12,7 +12,8 @@
 # and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert`
 # (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `fills` and `recast` (profiles.jl), `unbound`
-# (composition.jl), `persist` (saha.jl), `excite` and `straddles` (convection.jl), and `store`, `spell`, `reckon`,
+# (composition.jl), `persist` (saha.jl), `excite` and `straddles` (convection.jl), `perturb` (atomic.jl), `unperturbed`
+# (profiles.jl), `spare` and `covered` (hydrogenic.jl), and `store`, `spell`, `reckon`,
 # `recount`, `redirect`, `attract` and `admit` below.
 
 """

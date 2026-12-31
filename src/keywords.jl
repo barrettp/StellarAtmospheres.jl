@@ -131,7 +131,7 @@ const KEYWORDS = (
     (:irsch2, :rayleighH2, Int, 1, "Rayleigh scattering by H2"),
     (:irsche, :rayleighHe, Int, 1, "Rayleigh scattering by He"),
     (:keepop, :keepopacity, Int, 0, "do not drop switches that the opacity table already covers"),
-    (:iquasi, :quasi, Int, 0, "quasi-explicit species"),
+    (:iquasi, :satellites, Int, 0, "quasi-molecular satellites up to Lyα (:lyα), Lyβ or Lyγ, or nothing (0)"),
     (:nunalp, :nsatα, Int, 3, "number of Lyman-α satellite entries"),
     (:nunbet, :nsatβ, Int, 0, "number of Lyman-β satellite entries"),
     (:tqmprf, :Tquasi, Float64, 0.0, "fixed temperature for the quasi-molecular profiles (testing)"),

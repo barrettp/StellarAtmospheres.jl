@@ -89,7 +89,8 @@ function appraise(freq::Frequencies, atoms::Atoms, work::Abundances; bergfc::Rea
                   spec::Spec, ξ::Real, bfinterp::Bool, kw...)
     profiles = shades(behaviour()) ? shade(spec, atoms, work, freq; ξ, bergfc) : nothing
     # the same at all depths
-    crosssections = profiles === nothing ? tabulate(atoms, freq.ν) : tabulate(atoms, freq; bfinterp, ξ)
+    crosssections = profiles === nothing ? tabulate(atoms, freq.ν) :
+                    unperturbed(behaviour(), tabulate(atoms, freq; bfinterp, ξ))
     points = gauge(behaviour(), freq)           # the points of the mean
     function (id, T, s)
         heavy = s.rho / work.wmm[id]
