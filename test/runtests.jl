@@ -1454,6 +1454,13 @@ end
     @testset "cool atmosphere" begin
         # TEFF = 7000 K: the surface is at 5700 K, with H⁻, H₂⁺ and the hydrogen molecule; both models against TLUSTY 208
         @test absorb(MolecularIon(), 1e15, 5700.0, 1e17, 1e12) > 0 && absorb(MolecularIon(), 1e15, 10000.0, 1e17, 1e12) == 0 && absorb(MolecularIon(), 4e15, 5700.0, 1e17, 1e12) == 0
+        # TLUSTY cuts H₂⁺ off above 9000 K, where Corrected() fades it out
+        @test StellarAtmospheres.fade(Tlusty208(), 9000.0) == 1 && StellarAtmospheres.fade(Tlusty302(), nextfloat(9000.0)) == 0
+        behaviour(Corrected()) do
+            κ(T) = absorb(MolecularIon(), 1e15, T, 1e17, 1e12)
+            @test κ(nextfloat(9000.0)) ≈ κ(9000.0) > 0 && κ(9100.0) == 0
+            @test StellarAtmospheres.fade(Corrected(), 9050.0) == 0.5
+        end
         for (name, reference) in (("hhe7lt", "ltegrey7"), ("hhe7conv", "ltegrey7conv"))
             cs, ckw = read(joinpath(REF, "hhe", name * ".5"), Spec)
             cm = grey(cs, ckw)
@@ -4085,14 +4092,15 @@ end
             @test atmass(c.model, theirs, :temp) < 3e-5 && atmass(c.model, theirs, :dens) < 3e-5
             @test atmass(c.model, theirs, :elec) < 3e-4
             # Corrected() computes the line profiles of each model, where TLUSTY holds those of the model that it starts
-            # from. Started again from its own result until that no longer changes, TLUSTY comes to the corrected model
+            # from. Started again from its own result until that no longer changes, TLUSTY comes to the corrected model,
+            # but for the H₂⁺ opacity above 9000 K, which warms these depths by up to 0.2%
             @test behaviour(chain, DEFAULT_BEHAVIOUR).converged
             again = read(joinpath(dir, "again.7"), Model)
             start = read(joinpath(dir, "grey.7"), Model)            # on the masses of TLUSTY's models
             c = behaviour(() -> chain((args...) -> start), DEFAULT_BEHAVIOUR)
             @test c.converged
             @test atmass(c.model, theirs, :elec) > 0.1
-            @test atmass(c.model, again, :temp) < 1e-3 && atmass(c.model, again, :elec) < 1e-2
+            @test atmass(c.model, again, :temp) < 2e-3 && atmass(c.model, again, :elec) < 2e-2
             # TLUSTY 3.02 as released, which is 500 K cooler at the surface
             newer = read(joinpath(@__DIR__, "reference302", "cwd", "t100g80l.7"), Model)
             c = behaviour(chain, Tlusty302())

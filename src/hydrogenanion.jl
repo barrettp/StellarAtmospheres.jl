@@ -101,7 +101,9 @@ end
     absorb(::MolecularIon, ν, T, ah, ahp) -> κ
 
 The H₂⁺ bound-free and free-free absorption coefficient (`ioph2p` in OPADD) for `ah` hydrogen atoms and `ahp`
-protons per cm³, with the fits of Bates (1951) after Kurucz. It only acts below 9000 K and 3.28e15 Hz.
+protons per cm³, with the fits of Bates (1951) after Kurucz. It acts below 3.28e15 Hz and up to 9000 K, where TLUSTY
+cuts it off; [`Corrected`](@ref) fades it out linearly from there to 9100 K, as a model needs an opacity that is
+continuous in temperature.
 """
 function absorb(::MolecularIon, ν::Real, T::Real, ah::Real, ahp::Real)
     x = ν * FREQUENCY_UNIT
@@ -110,5 +112,12 @@ function absorb(::MolecularIon, ν::Real, T::Real, ah::Real, ahp::Real)
     cs1 = store(b, evaluate(H2PLUS_CS1, x) * K.EV_H2PLUS / K.BOLTZMANN)
     cs0 = store(b, evaluate(H2PLUS_CS0, log(ν)))
     x2 = -cs1 / T + cs0
-    x2 > -150 && ν < H2PLUS_NU_MAX && T <= H2PLUS_T_MAX ? ah * exp(x2) * ahp : 0.0
+    share = fade(b, T)
+    x2 > -150 && ν < H2PLUS_NU_MAX && share > 0 ? share * ah * exp(x2) * ahp : 0.0
 end
+
+# The share of the H₂⁺ absorption that is left at the temperature `T`. Cut off at once, as by TLUSTY, a model with a
+# depth at that temperature may have no solution
+const H2PLUS_T_WIDTH = 100.0
+fade(::Behaviour, T::Real) = clamp(1 - (T - H2PLUS_T_MAX) / H2PLUS_T_WIDTH, 0, 1)
+fade(::Tlusty, T::Real) = T <= H2PLUS_T_MAX ? 1.0 : 0.0

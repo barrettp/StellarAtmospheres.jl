@@ -12,8 +12,8 @@
 # and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert`
 # (linearization.jl), `exclude`, `oppose`, `lag` and `refreshes` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `fills` and `recast` (profiles.jl), `unbound`
-# (composition.jl), `persist` (saha.jl), `excite`, `straddles` and `reveal` (convection.jl), `perturb` (atomic.jl), `unperturbed`
-# (profiles.jl), `spare` and `covered` (hydrogenic.jl), and `store`, `spell`, `reckon`,
+# (composition.jl), `persist` (saha.jl), `excite`, `straddles` and `reveal` (convection.jl), `fade` (hydrogenanion.jl),
+# `perturb` (atomic.jl), `unperturbed` (profiles.jl), `spare` and `covered` (hydrogenic.jl), and `store`, `spell`, `reckon`,
 # `recount`, `redirect`, `attract` and `admit` below.
 
 """
@@ -109,7 +109,8 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
 - without molecules, the hydrogen and helium of an element without explicit levels are all its nuclei, ionized ones
   too, in the sources of their atoms;
 - Synspec 54 scales the spacing of the points of a spectrum with the wavelength;
-- it centers the He II lines of the series from 3 with the limit in air, 227.7776 Å.
+- it centers the He II lines of the series from 3 with the limit in air, 227.7776 Å;
+- the H₂⁺ opacity stops at once above 9000 K.
 """
 struct Tlusty208 <: Tlusty end
 
@@ -130,8 +131,8 @@ counts in the net cooling; the force of lines is measured against the gravity at
 it are chosen, the extrapolated mean intensities taken and an extrapolated level group shared out, from the model
 itself; every group whose levels are all left out of the rate equations is pinned to its population; there is no opacity
 beyond the frequencies of an opacity table; He I and H₂ scatter in a model with a table; every Rosseland mean counts the
-Rayleigh scattering; and the derivatives of the convective flux at the lower face of a layer are those of that face and
-depth.
+Rayleigh scattering; the derivatives of the convective flux at the lower face of a layer are those of that face and
+depth; and the H₂⁺ opacity fades out above 9000 K, where TLUSTY cuts it off at once.
 """
 struct Corrected <: Behaviour end
 
