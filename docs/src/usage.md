@@ -161,7 +161,7 @@ Saha-Boltzmann factors with the upper sums, and the LTE populations of the expli
 The continuum opacity (`absorb`, `correct`, `fit`, `average`) gives the absorption, emission and scattering coefficients
 at a set of frequencies and the Rosseland and Planck means, as `OPACF0` and `MEANOP` do for the LTE-grey model:
 hydrogenic and He I bound-free with the pseudo-continuum dissolution, merged levels, free-free, Thomson and Rayleigh
-scattering, He⁻, H⁻ below 20000 K (`absorb(Anion(), …)`, `iophmi`) and H₂⁺ below 9000 K (`absorb(MolecularIon(), …)`).
+scattering, He⁻, H⁻ below 20000 K (`absorb(Anion(), …)`, `iophmi`) and H₂⁺ below 9000 K, or 9100 K under `Corrected()` (`absorb(MolecularIon(), …)`).
 The bound-free cross-sections, except those of merged levels, do not depend on depth: `tabulate(atoms, ν)` computes them
 once, and `absorb(atoms, table, T, …)` uses the table, as `solve` does at all its depth points.
 

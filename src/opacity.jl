@@ -615,9 +615,9 @@ populations `pop` and the outputs `wop`, `wnhint`, `g` and `sbf` of [`weigh`](@r
 bound-free (with the dissolved fraction of the pseudo-continua and the merged levels), free-free and Thomson parts
 of `OPACF0`, plus the additional sources that `OPADD` switches on with `irsct` and `irsche` (Rayleigh scattering by
 H I and He I, into the scattering coefficient only), `iophem` (He⁻ free-free) and `iophmi` (H⁻ bound-free and
-free-free, `absorb(Anion(), …)`, below 20000 K only), `ioph2p` (H₂⁺, `absorb(MolecularIon(), …)`, below 9000 K). `ffedge = true` is
-`ifmoff`. `lines = view(profiles, id)` adds the opacity of the lines of [`LineProfiles`](@ref) at the depth `id`, for a
-`table` of the same frequency grid.
+free-free, `absorb(Anion(), …)`, below 20000 K only), `ioph2p` (H₂⁺, `absorb(MolecularIon(), …)`, below 9000 K, or 9100 K under
+`Corrected()`). `ffedge = true` is `ifmoff`. `lines = view(profiles, id)` adds the opacity of the lines of
+[`LineProfiles`](@ref) at the depth `id`, for a `table` of the same frequency grid.
 
 With the `neutrals` of an equilibrium with molecules, `rayleighH2` (`irsch2`, scattering by H₂), `h2minus`, `ch`, `oh`
 and the collision-induced `ciah2h2`, `ciah2he`, `ciah2h` and `ciahhe`, which need the tables `induced`, switch on the
