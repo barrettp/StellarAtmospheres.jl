@@ -2144,6 +2144,8 @@ end
         @test S.climb(old, ion) == ion.icup > 0 == S.climb(new, ion)
         @test S.heat(new, 1.0, 2.0, 1e-3) == 2 && S.heat(old, 1.0, 2.0, 60.0) == 0
         @test S.heat(old, 1.0, 2.0, 1e-3) ≈ 2 * (1 - exp(-1e-3))
+        @test S.heat(Corrected(), 1.0, 2.0, 60.0) == 2 && S.heat(Corrected(), 1.0, 2.0, 0.0) == 0
+        @test S.reveal(Corrected(), 3.0) == 3 && S.reveal(old, 3.0) == 0 == S.reveal(new, 3.0)
         λ² = (light / ν)^2
         rayleigh(c) = (5.799e-13 + (1.422e-6 + c / λ²) / λ²) / λ²^2
         @test S.scatter(new, S.OpacityTable, ν, light) ≈ rayleigh(2.78) rtol = 1e-6

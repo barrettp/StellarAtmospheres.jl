@@ -12,7 +12,7 @@
 # and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert`
 # (linearization.jl), `exclude`, `oppose`, `lag` and `refreshes` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `fills` and `recast` (profiles.jl), `unbound`
-# (composition.jl), `persist` (saha.jl), `excite` and `straddles` (convection.jl), `perturb` (atomic.jl), `unperturbed`
+# (composition.jl), `persist` (saha.jl), `excite`, `straddles` and `reveal` (convection.jl), `perturb` (atomic.jl), `unperturbed`
 # (profiles.jl), `spare` and `covered` (hydrogenic.jl), and `store`, `spell`, `reckon`,
 # `recount`, `redirect`, `attract` and `admit` below.
 
@@ -57,6 +57,8 @@ Reproduce TLUSTY 208, which the tests need in order to agree with it to rounding
   Irwin's tables end;
 - the electron density of the equation of state is iterated only until it changes by 1e-3, which can put the specific
   heat of convection 15% off;
+- the derivative of the radiation pressure in the convective derivatives is zero from τ = 50 on and, as the LTE-grey
+  model has no optical depth for it yet, at every depth of that model;
 - a continuum without a threshold takes the cross-section of the one before it, scaled for the charge a second time;
 - the pseudo-continuum of hydrogen ends at an edge that is read with a level number where a transition number is meant,
   from the third level on;
