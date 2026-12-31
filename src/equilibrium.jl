@@ -320,6 +320,11 @@ lag(::Corrected, model::Model, entering) = model
 lag(::Tlusty, model::Model, ::Nothing) = model
 lag(::Tlusty, model::Model, entering::Model) = entering
 
+# Whether OPAINI runs again after the Λ iterations, as it does in 3.02: the mean intensities of Ng's extrapolation and
+# the shares of an extrapolated level group are then those of the populations they ended with, and RADPRE alone lags
+refreshes(::Behaviour) = false
+refreshes(::Tlusty302) = true
+
 # Whether each frequency counts in the radiative force at each depth (RADPRE): where the force per unit mass exceeds the
 # allowed fraction of the gravity, the points of lines are left out, the largest contributions first, until it does not.
 # The two deepest points keep all.
@@ -572,7 +577,8 @@ function prepare(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances,
     index = spec.lte ? nothing : assign(levels, length(atoms.levels))
 
     e = Equilibrium(Linearized(nx, nd), Linearized(nx, nd), Linearized(nx, nd), zeros(2, nd), zeros(2), τ, reint, redif,
-                    levels, points, counted, radiation, seen.J[points, :], kinetics)
+                    levels, points, counted, radiation,
+                    (refreshes(behaviour()) ? radiation : seen).J[points, :], kinetics)
     frequencies = kept === nothing ? points : kept          # those whose derivatives are returned
     dχ, dη = zeros(nx, nd, length(frequencies)), zeros(nx, nd, length(frequencies))
     work = Derivatives(atoms, model, levels, nν)

@@ -99,7 +99,7 @@ function extrapolate(x₀::AbstractArray, x₁::AbstractArray, x₂::AbstractArr
 end
 
 # The variables that Ng's extrapolation takes: those of the linearization, with the mean intensities that TLUSTY's
-# RESOLV stores. It stores them after RADPRE, whose formal solutions are not those the equations are built from.
+# RESOLV stores, after RADPRE: in 208 those of RADPRE's formal solutions, in 3.02 those of the equations.
 function memorize(l::Linearization)
     ψ = copy(l.ψ)
     ψ[axes(l.equilibrium.intensity, 1), :] .= l.equilibrium.intensity
@@ -277,7 +277,7 @@ function converge(method::Feautrier, spec::Spec, atoms::Atoms, abund::Abundances
             l = linear(model, p, true, i)
             # TLUSTY shares each extrapolated total among the levels in the ratios of its latest OPAINI (SBPSI)
             ψ = extrapolate(memorize(l), past[end], past[end-1], past[end-2])
-            model = relax(remake(lag(b, model, recall(s)), ψ, l), p, loops)
+            model = relax(remake(lag(b, model, refreshes(b) ? nothing : recall(s)), ψ, l), p, loops)
         end
         l = linear(model, p, p.reused, i)
         record!(s, l, atoms, abund, model; p.kept, p.zeroing, popzch)

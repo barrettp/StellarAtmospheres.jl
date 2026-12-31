@@ -10,7 +10,7 @@
 # `amplify` (linearization.jl), `shades`, `discard` and `logarithmic` (ltegrey.jl), `compress`, `beneath`, `deepest`,
 # `attenuate`, `subtract`, `nudge`, `pin`, `skips`, `inherit` and `adjust` (rybicki.jl), `clips`, `fringe`, `contract`
 # and `rectify` (profiles.jl), `project` and `hold` (slab.jl), `keep`, `decide`, `incline` and `divert`
-# (linearization.jl), `exclude`, `oppose` and `lag` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
+# (linearization.jl), `exclude`, `oppose`, `lag` and `refreshes` (equilibrium.jl), `ispinned` (kinetics.jl), `halts`
 # (frequencies.jl), `suffices`, `taper` and `remakes` (iteration.jl), `fills` and `recast` (profiles.jl), `unbound`
 # (composition.jl), `persist` (saha.jl), `excite` and `straddles` (convection.jl), `perturb` (atomic.jl), `unperturbed`
 # (profiles.jl), `spare` and `covered` (hydrogenic.jl), and `store`, `spell`, `reckon`,
