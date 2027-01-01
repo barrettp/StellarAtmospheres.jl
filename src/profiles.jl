@@ -101,6 +101,9 @@ end
 
 # the shift and the oscillator strength of the Stark component n → m, and the wavelength of the line in Å (STARK0)
 function lookup(n::Integer, m::Integer, z::Integer)
+    # STARK0 divides by m² − n²
+    m > n || throw(ArgumentError("the approximate Stark profile needs an upper level of higher principal quantum " *
+                                 "number, not n = $n to $m"))
     k = m - n
     n², m² = n * n, m * m
     low = n <= size(STARK_SHIFT, 2)

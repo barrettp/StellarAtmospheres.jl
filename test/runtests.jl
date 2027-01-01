@@ -2340,6 +2340,16 @@ end
                 end
             end
 
+            # the approximate Stark profile needs a higher principal quantum number above; the toy Mg has a line
+            # between levels of n = 3, for which 3.02 writes NaN
+            stark = mktempdir()
+            cp(joinpath(REF, "data"), joinpath(stark, "data"))
+            for file in ("toyline.dat", "toyline2.dat")
+                path = joinpath(stark, "data", file)
+                write(path, replace(read(path, String), r"(-1 +)0( )" => s"\g<1>2\2"))
+            end
+            @test_throws "not n = 3 to 3" iterate_(Feautrier(), load("metals/toyline.5"; dir = stark), metal)
+
             agree(grey(load("molecules/cool.5")), "molecules/cool.7", 2e-4, 2e-4)
             agree(grey(load("molecules/cool.5"; hmix = 1.0)), "molecules/convective.7", 2e-3, 1e-5)
             # without molecules and without levels of helium, whose atoms 3.02 then leaves out
